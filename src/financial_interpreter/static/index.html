@@ -18,6 +18,7 @@
           <span id="syncStatus" class="status-pill neutral">Verificando conexão</span>
           <button id="syncBtn" class="button primary">Sincronizar agora</button>
           <button id="bradescoBtn" class="button secondary">Importar dados</button>
+          <button id="settingsBtn" class="icon-button" type="button" aria-label="Abrir configurações" title="Configurações">⚙</button>
         </div>
       </header>
 
@@ -43,8 +44,9 @@
         <button class="tab-button active" data-view-tab="review" type="button">Revisar transações</button>
         <button class="tab-button" data-view-tab="import" type="button">Importar dados</button>
         <button class="tab-button" data-view-tab="classification" type="button">Categorizar</button>
-        <button class="tab-button" data-view-tab="rules" type="button">Regras</button>
-        <button class="tab-button" data-view-tab="manual" type="button">Lançamento manual</button>
+          <button class="tab-button" data-view-tab="rules" type="button">Regras</button>
+          <button class="tab-button" data-view-tab="manual" type="button">Lançamento manual</button>
+          <button class="tab-button" data-view-tab="settings" type="button">Configurações</button>
       </nav>
 
       <section id="reviewView" class="panel">
@@ -111,7 +113,7 @@
             <p class="panel-description">Envie uma ou mais faturas PDF do Bradesco. O mesmo arquivo pode ser processado novamente sem criar transações duplicadas.</p>
           </div>
         </div>
-        <div class="import-form">
+          <div class="import-form">
           <label id="pdfDropzone" class="dropzone">
             <input id="pdfFiles" type="file" accept="application/pdf,.pdf" multiple hidden />
             <span class="dropzone-icon">↑</span>
@@ -126,6 +128,19 @@
               <button id="processPdfsBtn" class="button primary" type="button" disabled>Processar PDFs</button>
             </div>
           </div>
+          <div class="sheet-history-card">
+            <div>
+              <span class="step-kicker">HISTÓRICO AGREGADO</span>
+              <h3>Interpretar a planilha atual</h3>
+              <p class="panel-description">Lê a aba de categorias e separa fórmulas como <code>=243+21,7</code> em lançamentos individuais. Fórmulas ambíguas ficam sinalizadas para revisão.</p>
+            </div>
+            <div class="sheet-history-controls">
+              <label class="field-label">Aba de origem <input id="historyWorksheet" type="text" value="Listas de itens" /></label>
+              <label class="field-label">Ano dos meses <input id="historyYear" type="number" value="2026" min="2000" max="2100" /></label>
+              <button id="importSheetHistoryBtn" class="button secondary" type="button">Ler histórico do Sheets</button>
+            </div>
+            <div id="sheetHistoryResult" class="import-result" aria-live="polite"></div>
+          </div>
         </div>
       </section>
 
@@ -137,6 +152,12 @@
             <p class="panel-description">Conclua uma etapa de cada vez. As sugestões da Pluggy não substituem sua classificação.</p>
           </div>
           <button id="refreshClassificationBtn" class="button secondary" type="button">Atualizar fila</button>
+          <label class="view-mode-control">Visualização
+            <select id="classificationViewMode">
+              <option value="standard" selected>Padrão</option>
+              <option value="tree">Árvore</option>
+            </select>
+          </label>
         </div>
         <nav class="classification-stage-tabs" aria-label="Etapas de classificação">
           <button class="classification-stage active" data-classification-step="transaction" type="button"><span>1</span><span><strong>Categoria da transação</strong><small>Qual é o assunto?</small></span><b id="transactionStageCount">0</b></button>
@@ -160,8 +181,54 @@
             </div>
             <p id="classificationDestinationHint" class="destination-hint">Arraste um cartão para uma categoria ou selecione o cartão e clique no destino.</p>
             <div id="classificationDestinations" class="classification-destination-grid"></div>
+            <div id="classificationTree" class="classification-tree" hidden></div>
           </aside>
         </div>
+      </section>
+
+      <section id="settingsView" class="panel" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">PREFERÊNCIAS E CONEXÕES</p>
+            <h2>Configurações</h2>
+            <p class="panel-description">Overrides salvos aqui têm prioridade sobre o <code>.env</code>. Segredos são guardados no Keychain do macOS e nunca são exibidos.</p>
+          </div>
+        </div>
+        <form id="settingsForm" class="settings-form">
+          <div class="settings-grid">
+            <section class="settings-group">
+              <div class="form-section-heading"><span>Google Sheets</span><small>Planilha de origem e destino</small></div>
+              <label class="field-label">ID da planilha <input data-setting="google_sheets_id" type="text" placeholder="ID do Google Sheets" /></label>
+              <label class="field-label">Aba de destino <input data-setting="google_worksheet" type="text" placeholder="Transacoes" /></label>
+              <label class="field-label">Aba do histórico <input data-setting="historical_worksheet" type="text" placeholder="Listas de itens" /></label>
+              <label class="field-label">Ano do histórico <input data-setting="historical_year" type="number" min="2000" max="2100" /></label>
+              <label class="field-label">Arquivo OAuth <input data-setting="google_credentials_file" type="text" placeholder="config/google-credentials.json" /></label>
+            </section>
+            <section class="settings-group">
+              <div class="form-section-heading"><span>Pluggy API</span><small>Fonte principal</small></div>
+              <label class="field-label">URL da API <input data-setting="pluggy_api_url" type="url" /></label>
+              <label class="field-label">Client ID <input data-setting="pluggy_client_id" type="text" /></label>
+              <label class="field-label">Client Secret <input data-secret-setting="pluggy_client_secret" type="password" placeholder="Configurado no Keychain ou no .env" /></label>
+              <label class="field-label">IDs dos itens <input data-setting="pluggy_item_ids" type="text" placeholder="item-1,item-2" /></label>
+            </section>
+            <section class="settings-group">
+              <div class="form-section-heading"><span>Meu Pluggy</span><small>Fallback local</small></div>
+              <label class="field-label">URL <input data-setting="meu_pluggy_url" type="url" /></label>
+              <label class="field-label">E-mail <input data-secret-setting="meu_pluggy_email" type="email" placeholder="Configurado no Keychain ou no .env" /></label>
+              <label class="field-label">Senha <input data-secret-setting="meu_pluggy_password" type="password" placeholder="Configurado no Keychain ou no .env" /></label>
+              <label class="field-label">Perfil do navegador <input data-setting="playwright_user_data_dir" type="text" /></label>
+              <label class="field-label setting-checkbox"><input data-setting="playwright_headless" type="checkbox" /> Navegador headless</label>
+            </section>
+          </div>
+          <div class="settings-actions">
+            <span id="settingsStatus" class="muted">Valores carregados do ambiente.</span>
+            <button class="button primary" type="submit">Salvar configurações</button>
+          </div>
+        </form>
+        <section class="accounts-section">
+          <div class="form-section-heading"><span>Contas e cartões</span><small>O alias muda só a apresentação; o ID original é preservado.</small></div>
+          <div id="accountsList" class="accounts-list"></div>
+        </section>
       </section>
 
       <section id="rulesView" class="panel" hidden>

@@ -80,13 +80,13 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 
 ### Fase 5 — Configurações e aliases
 
-- [ ] Criar tela de configurações com Pluggy, Meu Pluggy, Google Sheets, preferências e contas.
-- [ ] Mostrar valores do `.env` mascarados e com indicação de origem.
+- [x] Criar tela de configurações com Pluggy, Meu Pluggy, Google Sheets, preferências e contas.
+- [x] Mostrar valores do `.env` mascarados e com indicação de origem.
 - [ ] Permitir substituir/remover overrides.
-- [ ] Guardar tokens e segredos no Keychain.
+- [x] Guardar tokens e segredos no Keychain.
 - [ ] Adicionar teste de conexão e reautorização Google.
-- [ ] Permitir nomear contas UUID, contas nomeadas, cartões e contas manuais.
-- [ ] Mostrar alias no review, classificação e exportação, preservando o ID original.
+- [x] Permitir nomear contas UUID, contas nomeadas, cartões e contas manuais.
+- [x] Mostrar alias no review, classificação e exportação, preservando o ID original.
 
 ### Fase 6 — Regras e classificação
 
@@ -95,19 +95,19 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 - [ ] Tornar criação de regras idempotente.
 - [ ] Manter categorias sugeridas pela Pluggy visíveis até decisão autoritativa.
 - [ ] Manter classificação em três etapas.
-- [ ] Adicionar seletor de visualização padrão/árvore.
-- [ ] Implementar árvore da esquerda para a direita e drop apenas em folhas.
-- [ ] Destacar apenas destinos compatíveis durante o arraste.
-- [ ] Preservar período e ordenação da tela inicial.
-- [ ] Oferecer clique como alternativa ao drag-and-drop.
+- [x] Adicionar seletor de visualização padrão/árvore.
+- [x] Implementar árvore da esquerda para a direita e drop apenas em folhas.
+- [x] Destacar apenas destinos compatíveis durante o arraste.
+- [x] Preservar período e ordenação da tela inicial.
+- [x] Oferecer clique como alternativa ao drag-and-drop.
 
 ### Fase 7 — Revisão e aparência
 
-- [ ] Remover edição de categoria da tela de revisão.
-- [ ] Mostrar caminho de classificação como breadcrumb somente leitura.
-- [ ] Formatar datas como `dd/mm/aaaa` sem deslocamento de timezone.
-- [ ] Uniformizar `select` e textbox com o mesmo estilo visual.
-- [ ] Exibir fonte, alias, status e detalhes Pluggy sem sobrecarregar a tabela.
+- [x] Remover edição de categoria da tela de revisão.
+- [x] Mostrar caminho de classificação como breadcrumb somente leitura.
+- [x] Formatar datas como `dd/mm/aaaa` sem deslocamento de timezone.
+- [x] Uniformizar `select` e textbox com o mesmo estilo visual.
+- [x] Exibir fonte, alias, status e detalhes Pluggy sem sobrecarregar a tabela.
 - [ ] Validar a experiência na janela standalone/WebKit.
 
 ### Fase 8 — Verificação final

@@ -211,58 +211,69 @@ def create_app(
                 changed += 1
         return changed
     pluggy_was_injected = pluggy_connector is not None
+    sheets_was_injected = sheets_client is not None
     pluggy_mode = "injected" if pluggy_was_injected else None
-    pluggy_client_id = getattr(settings, "pluggy_client_id", None)
-    pluggy_client_secret = secret_value("pluggy_client_secret")
-    pluggy_item_ids = getattr(settings, "pluggy_item_ids", ())
-    api_configured = bool(
-        pluggy_client_id and pluggy_client_secret and pluggy_item_ids
-    )
     browser_fallback = None
-    if (
-        pluggy_connector is None
-        and getattr(settings, "playwright_user_data_dir", None)
-        and settings.playwright_user_data_dir.exists()
-    ):
-        browser_fallback = MeuPluggyBrowserConnector(
-            keychain,
-            MeuPluggyConfig(
-                overview_url=getattr(settings, "meu_pluggy_url", MeuPluggyConfig().overview_url),
-                login_method=getattr(settings, "meu_pluggy_login_method", "code"),
-                user_data_dir=settings.playwright_user_data_dir,
-                headless=settings.playwright_headless,
-                user_key=settings.meu_pluggy_user_key,
-                email=secret_value("meu_pluggy_email"),
-                password_key=settings.meu_pluggy_password_key,
-                password=secret_value("meu_pluggy_password"),
-            ),
-            collector=MeuPluggyPageCollector(),
-        )
-    if pluggy_connector is None and api_configured:
-        pluggy_connector = PluggyApiConnector(
-            PluggyApiConfig(
-                api_url=settings.pluggy_api_url,
-                client_id=pluggy_client_id,
-                client_secret=pluggy_client_secret,
-                item_ids=pluggy_item_ids,
+    api_configured = False
+
+    def configure_integrations() -> None:
+        nonlocal api_configured, browser_fallback, pluggy_connector, pluggy_mode, sheets_client
+        if not pluggy_was_injected:
+            pluggy_connector = None
+            browser_fallback = None
+            pluggy_mode = None
+            pluggy_client_id = getattr(settings, "pluggy_client_id", None)
+            pluggy_client_secret = secret_value("pluggy_client_secret")
+            pluggy_item_ids = getattr(settings, "pluggy_item_ids", ())
+            api_configured = bool(
+                pluggy_client_id and pluggy_client_secret and pluggy_item_ids
             )
-        )
-        pluggy_mode = "api"
-    elif pluggy_connector is None and browser_fallback is not None:
-        pluggy_connector = browser_fallback
-        browser_fallback = None
-        pluggy_mode = "browser"
-    if sheets_client is None and settings.google_sheets_id:
-        sheets_client = GoogleSheetsClient(
-            keychain,
-            GoogleSheetsConfig(
-                spreadsheet_id=settings.google_sheets_id,
-                credentials_file=getattr(
-                    settings, "google_credentials_file", Path("config/google-credentials.json")
-                ),
-                worksheet=getattr(settings, "google_worksheet", "Transacoes"),
-            ),
-        )
+            profile = getattr(settings, "playwright_user_data_dir", None)
+            if profile and profile.exists():
+                browser_fallback = MeuPluggyBrowserConnector(
+                    keychain,
+                    MeuPluggyConfig(
+                        overview_url=getattr(settings, "meu_pluggy_url", MeuPluggyConfig().overview_url),
+                        login_method=getattr(settings, "meu_pluggy_login_method", "code"),
+                        user_data_dir=profile,
+                        headless=getattr(settings, "playwright_headless", True),
+                        user_key=getattr(settings, "meu_pluggy_user_key", "meu-pluggy-email"),
+                        email=secret_value("meu_pluggy_email"),
+                        password_key=getattr(settings, "meu_pluggy_password_key", "meu-pluggy-password"),
+                        password=secret_value("meu_pluggy_password"),
+                    ),
+                    collector=MeuPluggyPageCollector(),
+                )
+            if api_configured:
+                pluggy_connector = PluggyApiConnector(
+                    PluggyApiConfig(
+                        api_url=getattr(settings, "pluggy_api_url", "https://api.pluggy.ai"),
+                        client_id=pluggy_client_id,
+                        client_secret=pluggy_client_secret,
+                        item_ids=pluggy_item_ids,
+                    )
+                )
+                pluggy_mode = "api"
+            elif browser_fallback is not None:
+                pluggy_connector = browser_fallback
+                browser_fallback = None
+                pluggy_mode = "browser"
+        if not sheets_was_injected:
+            sheets_client = None
+            sheets_id = getattr(settings, "google_sheets_id", None)
+            if sheets_id:
+                sheets_client = GoogleSheetsClient(
+                    keychain,
+                    GoogleSheetsConfig(
+                        spreadsheet_id=sheets_id,
+                        credentials_file=getattr(
+                            settings, "google_credentials_file", Path("config/google-credentials.json")
+                        ),
+                        worksheet=getattr(settings, "google_worksheet", "Transacoes"),
+                    ),
+                )
+
+    configure_integrations()
 
     app = FastAPI(title="Interpretador Financeiro", version="0.1.0")
     static_dir = Path(__file__).with_name("static")
@@ -340,6 +351,7 @@ def create_app(
 
     @app.put("/api/settings")
     def update_settings(request: SettingsUpdate):
+        nonlocal settings
         for key, value in (request.values or {}).items():
             if key not in setting_fields:
                 raise HTTPException(status_code=400, detail=f"Configuração não permitida: {key}")
@@ -354,6 +366,15 @@ def create_app(
             else:
                 keychain.delete(secret_key)
                 store.set_setting(key, None)
+        if hasattr(base_settings, "with_overrides"):
+            settings = base_settings.with_overrides(
+                {
+                    key: item["value"]
+                    for key, item in store.list_settings().items()
+                    if not item["is_secret"] and item["value"] is not None
+                }
+            )
+            configure_integrations()
         return settings_payload()
 
     @app.get("/api/accounts")

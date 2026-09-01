@@ -1,14 +1,15 @@
-const state = { transactions: [], selected: new Set(), selectedFiles: [], categoryCatalog: {}, rules: [], manualTemplates: [], classificationSelectedId: null, classificationStep: "transaction", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
+const state = { transactions: [], selected: new Set(), selectedFiles: [], categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
 const $ = (selector) => document.querySelector(selector);
 
 function today() {
-  return new Date().toISOString().slice(0, 10);
+  const value = new Date();
+  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
 }
 
 function monthStart() {
   const value = new Date();
   value.setDate(value.getDate() - 90);
-  return value.toISOString().slice(0, 10);
+  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
 }
 
 function escapeHtml(value) {
@@ -51,7 +52,23 @@ function sortedTransactions() {
 }
 
 function transactionLabel(item) {
-  return `${item.date} — ${item.description || "Sem descrição"}`;
+  return `${displayDate(item.date)} — ${item.description || "Sem descrição"}`;
+}
+
+function displayDate(value) {
+  const text = String(value ?? "");
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : text;
+}
+
+function accountLabel(item) {
+  const account = state.accounts.find((candidate) => candidate.account_id === item.account_id);
+  return account?.alias || account?.marketing_name || account?.api_name || account?.institution || item.account_id;
+}
+
+function classificationPath(item) {
+  const values = [item.expense_category, item.transaction_category, item.transaction_subcategory].filter(Boolean);
+  return values.length ? values.join(" › ") : "Ainda não classificada";
 }
 
 function renderSummary() {
@@ -73,10 +90,10 @@ function renderTable() {
   body.innerHTML = sortedTransactions().map((item) => `
     <tr>
       <td><input class="row-check" type="checkbox" data-id="${escapeHtml(item.id)}" ${state.selected.has(item.id) ? "checked" : ""} /></td>
-      <td>${escapeHtml(item.date)}</td>
+      <td>${escapeHtml(displayDate(item.date))}</td>
       <td><div class="description">${escapeHtml(item.description)}</div><div class="muted">${escapeHtml(item.source)}</div></td>
-      <td>${escapeHtml(item.account_id)}</td>
-      <td><div class="category-cell"><input class="category-input" data-category-id="${escapeHtml(item.id)}" value="${escapeHtml(item.category || "")}" placeholder="Sua categoria" />${item.source_category ? `<small>Fonte: ${escapeHtml(item.source_category)}</small>` : ""}</div></td>
+      <td><div>${escapeHtml(accountLabel(item))}</div><small class="muted">${escapeHtml(item.account_id)}</small></td>
+      <td><div class="category-cell"><span class="readonly-category">${escapeHtml(classificationPath(item))}</span>${item.source_category ? `<small>Sugestão Pluggy: ${escapeHtml(item.source_category)}</small>` : ""}</div></td>
       <td class="amount ${Number(item.amount) >= 0 ? "credit" : ""}">${amount(item.amount)}</td>
       <td><span class="badge ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span></td>
       <td><button class="row-action" data-toggle-excluded-id="${escapeHtml(item.id)}" data-excluded="${item.excluded}">${item.excluded ? "Reconsiderar" : "Desconsiderar"}</button></td>
@@ -85,10 +102,6 @@ function renderTable() {
     const id = event.target.dataset.id;
     event.target.checked ? state.selected.add(id) : state.selected.delete(id);
     renderSummary();
-  }));
-  body.querySelectorAll(".category-input").forEach((input) => input.addEventListener("change", async (event) => {
-    try { await request(`/api/transactions/${event.target.dataset.categoryId}/category`, { method: "POST", body: JSON.stringify({ category: event.target.value || null }) }); await loadTransactions(); showMessage("Categoria atualizada."); }
-    catch (error) { showMessage(error.message, true); }
   }));
   body.querySelectorAll("[data-toggle-excluded-id]").forEach((button) => button.addEventListener("click", async (event) => {
     const target = event.currentTarget;
@@ -111,6 +124,70 @@ async function loadTransactions() {
   renderSummary();
   renderTable();
   renderClassification();
+}
+
+async function loadAccounts() {
+  const data = await request("/api/accounts");
+  state.accounts = data.items || [];
+  renderTable();
+  renderClassification();
+  renderAccounts();
+}
+
+function renderAccounts() {
+  const root = $("#accountsList");
+  root.innerHTML = state.accounts.length ? state.accounts.map((account) => `
+    <article class="account-card">
+      <div class="account-copy">
+        <strong>${escapeHtml(account.alias || account.marketing_name || account.api_name || account.institution || "Conta sem nome")}</strong>
+        <small>${escapeHtml(account.account_id)} · ${escapeHtml(account.source || "origem desconhecida")}</small>
+      </div>
+      <label class="field-label">Nome exibido
+        <input class="account-alias-input" data-account-id="${escapeHtml(account.account_id)}" value="${escapeHtml(account.alias || "")}" placeholder="Ex.: Conta principal" />
+      </label>
+    </article>`).join("") : `<div class="classification-empty">As contas aparecerão aqui depois da primeira sincronização da Pluggy.</div>`;
+  root.querySelectorAll(".account-alias-input").forEach((input) => input.addEventListener("change", async (event) => {
+    try {
+      await request(`/api/accounts/${encodeURIComponent(event.target.dataset.accountId)}/alias`, {
+        method: "PUT",
+        body: JSON.stringify({ alias: event.target.value || null }),
+      });
+      await loadAccounts();
+      showMessage("Nome da conta atualizado.");
+    } catch (error) { showMessage(`Não foi possível salvar o nome da conta: ${error.message}`, true); }
+  }));
+}
+
+async function loadSettings() {
+  const data = await request("/api/settings");
+  state.settings = data.items || [];
+  state.settings.forEach((setting) => {
+    const input = document.querySelector(`[data-setting="${setting.key}"]`) || document.querySelector(`[data-secret-setting="${setting.key}"]`);
+    if (!input) return;
+    if (input.type === "checkbox") input.checked = setting.value === "true";
+    else if (setting.secret) {
+      input.value = "";
+      input.placeholder = setting.masked_value ? `${setting.masked_value} · ${setting.source}` : "Não configurado";
+    } else input.value = setting.value || "";
+  });
+  $("#settingsStatus").textContent = "Valores carregados. Segredos permanecem mascarados.";
+}
+
+async function saveSettings(event) {
+  event.preventDefault();
+  const values = {};
+  const secrets = {};
+  document.querySelectorAll("[data-setting]").forEach((input) => {
+    values[input.dataset.setting] = input.type === "checkbox" ? String(input.checked) : input.value;
+  });
+  document.querySelectorAll("[data-secret-setting]").forEach((input) => {
+    if (input.value.trim()) secrets[input.dataset.secretSetting] = input.value.trim();
+  });
+  try {
+    await request("/api/settings", { method: "PUT", body: JSON.stringify({ values, secrets }) });
+    await Promise.all([loadSettings(), loadHealth()]);
+    showMessage("Configurações salvas. As conexões foram atualizadas para a próxima sincronização.");
+  } catch (error) { showMessage(`Não foi possível salvar as configurações: ${error.message}`, true); }
 }
 
 async function loadClassificationTransactions() {
@@ -173,15 +250,15 @@ function renderClassification() {
   $("#classificationCount").textContent = pending.length;
   const titles = { transaction: "ESCOLHA A CATEGORIA DA TRANSAÇÃO", expense: "RESOLVA AS CATEGORIAS AMBÍGUAS", subcategory: "DETALHE AS SUBCATEGORIAS" };
   $("#classificationQueueTitle").textContent = titles[state.classificationStep];
-  const start = $("#startDate").value || "início";
-  const end = $("#endDate").value || "hoje";
+  const start = displayDate($("#startDate").value) || "início";
+  const end = displayDate($("#endDate").value) || "hoje";
   $("#classificationContext").textContent = `${start} até ${end} · ${state.sortOrder === "desc" ? "mais recentes primeiro" : "mais antigas primeiro"}`;
   queue.innerHTML = pending.length ? pending.map((item) => `
     <article class="classification-card ${item.id === state.classificationSelectedId ? "selected" : ""}" draggable="true" data-classification-id="${escapeHtml(item.id)}">
       <div class="card-description">${escapeHtml(item.description || "Sem descrição")}</div>
       ${item.source_category ? `<div class="source-suggestion">Sugestão da fonte: ${escapeHtml(item.source_category)}</div>` : ""}
       ${item.transaction_category ? `<div class="classification-path">${escapeHtml(item.transaction_category)}${item.expense_category ? ` › ${escapeHtml(item.expense_category)}` : ""}</div>` : ""}
-      <div class="card-meta"><span>${escapeHtml(item.date)} · ${escapeHtml(item.account_id)}</span><span class="card-amount">${amount(item.amount)}</span></div>
+      <div class="card-meta"><span>${escapeHtml(displayDate(item.date))} · ${escapeHtml(accountLabel(item))}</span><span class="card-amount">${amount(item.amount)}</span></div>
     </article>`).join("") : `<div class="classification-empty">Nenhuma transação aguarda esta etapa no período selecionado.</div>`;
 
   queue.querySelectorAll("[data-classification-id]").forEach((card) => {
@@ -236,7 +313,16 @@ function attachClassificationDestinations() {
 
 function renderClassificationDestinations(transactionId = null) {
   const root = $("#classificationDestinations");
+  const tree = $("#classificationTree");
   const selected = state.transactions.find((item) => item.id === transactionId);
+  if (state.classificationView === "tree") {
+    root.hidden = true;
+    tree.hidden = false;
+    renderClassificationTree(selected);
+    return;
+  }
+  root.hidden = false;
+  tree.hidden = true;
   if (state.classificationStep === "transaction") {
     $("#classificationDestinationTitle").textContent = "Categorias de transação";
     $("#classificationDestinationHint").textContent = "Distribua os lançamentos por assunto. A classificação da fonte aparece apenas como sugestão.";
@@ -254,6 +340,67 @@ function renderClassificationDestinations(transactionId = null) {
     root.innerHTML = visibleGroups.map(([group, subcategories]) => `<div class="destination-group"><h4>${escapeHtml(group)}</h4>${subcategories.map((subcategory) => destinationButton(subcategory, subcategory, true)).join("")}</div>`).join("") || `<p class="step-placeholder">Nenhuma subcategoria disponível neste grupo.</p>`;
   }
   attachClassificationDestinations();
+}
+
+function treeLeafCompatible(item, expense, transaction, subcategory) {
+  if (!item) return false;
+  if (item.transaction_category && item.transaction_category !== transaction) return false;
+  if (item.expense_category && item.expense_category !== expense) return false;
+  if (item.transaction_subcategory && item.transaction_subcategory !== subcategory) return false;
+  return true;
+}
+
+function renderClassificationTree(selected) {
+  const root = $("#classificationTree");
+  const tree = Object.entries(state.categoryCatalog).map(([expense, groups]) => `
+    <section class="tree-expense-node">
+      <h4>${escapeHtml(expense)}</h4>
+      <div class="tree-transaction-column">
+        ${Object.entries(groups).map(([transaction, subcategories]) => `
+          <section class="tree-transaction-node">
+            <h5>${escapeHtml(transaction)}</h5>
+            <div class="tree-subcategory-column">
+              ${subcategories.map((subcategory) => {
+                const enabled = treeLeafCompatible(selected, expense, transaction, subcategory);
+                return `<button class="tree-leaf ${enabled ? "compatible" : "incompatible"}" type="button" data-tree-expense="${escapeHtml(expense)}" data-tree-transaction="${escapeHtml(transaction)}" data-tree-subcategory="${escapeHtml(subcategory)}" ${enabled ? "" : "disabled"}>${escapeHtml(subcategory)}</button>`;
+              }).join("")}
+            </div>
+          </section>`).join("")}
+      </div>
+    </section>`).join("");
+  root.innerHTML = tree || `<div class="tree-placeholder">Selecione ou arraste uma transação para liberar os destinos compatíveis.</div>`;
+  root.querySelectorAll("[data-tree-subcategory]:not(:disabled)").forEach((leaf) => {
+    leaf.addEventListener("dragover", (event) => { event.preventDefault(); leaf.classList.add("dragover"); });
+    leaf.addEventListener("dragleave", () => leaf.classList.remove("dragover"));
+    leaf.addEventListener("drop", async (event) => {
+      event.preventDefault();
+      leaf.classList.remove("dragover");
+      await applyTreeClassification(event.dataTransfer.getData("text/plain"), leaf);
+    });
+    leaf.addEventListener("click", async () => {
+      if (!state.classificationSelectedId) {
+        showMessage("Selecione uma transação antes de escolher o destino.", true);
+        return;
+      }
+      await applyTreeClassification(state.classificationSelectedId, leaf);
+    });
+  });
+}
+
+async function applyTreeClassification(transactionId, leaf) {
+  try {
+    await request(`/api/transactions/${transactionId}/classification`, {
+      method: "POST",
+      body: JSON.stringify({
+        expense_category: leaf.dataset.treeExpense,
+        transaction_category: leaf.dataset.treeTransaction,
+        transaction_subcategory: leaf.dataset.treeSubcategory,
+      }),
+    });
+    state.classificationSelectedId = null;
+    await loadTransactions();
+    showMessage(`Classificação salva em ${leaf.dataset.treeSubcategory}.`);
+  } catch (error) { showMessage(`Não foi possível classificar: ${error.message}`, true); }
 }
 
 async function loadCategories() {
@@ -483,6 +630,26 @@ async function processLocalPdfs() {
   finally { $("#importLocalBtn").disabled = false; }
 }
 
+async function importSheetHistory() {
+  $("#importSheetHistoryBtn").disabled = true;
+  $("#sheetHistoryResult").textContent = "Lendo a aba de histórico...";
+  try {
+    const result = await request("/api/import/google-sheet-history", {
+      method: "POST",
+      body: JSON.stringify({
+        worksheet: $("#historyWorksheet").value.trim() || null,
+        year: Number($("#historyYear").value) || null,
+      }),
+    });
+    const summary = result.summary || {};
+    $("#sheetHistoryResult").textContent = `${summary.entries || 0} componentes lidos · ${summary.inserted || 0} novos · ${summary.updated || 0} atualizados · ${summary.removed || 0} removidos · ${summary.issues || 0} fórmulas para revisar.`;
+    showMessage("Histórico do Google Sheets interpretado com idempotência.");
+  } catch (error) {
+    $("#sheetHistoryResult").textContent = "";
+    showMessage(`Não foi possível ler o histórico: ${error.message}`, true);
+  } finally { $("#importSheetHistoryBtn").disabled = false; }
+}
+
 async function joinSelected() {
   const selectedItems = state.transactions.filter((item) => state.selected.has(item.id));
   if (selectedItems.length < 2) { showMessage("Selecione pelo menos duas transações para juntar.", true); return; }
@@ -524,6 +691,7 @@ $("#endDate").value = today();
 $("#sortOrder").addEventListener("change", (event) => { state.sortOrder = event.target.value; renderTable(); renderClassification(); });
 $("#syncBtn").addEventListener("click", sync);
 $("#bradescoBtn").addEventListener("click", importBradesco);
+$("#settingsBtn").addEventListener("click", () => setView("settings"));
 $("#generateBtn").addEventListener("click", () => loadTransactions().catch((error) => showMessage(error.message, true)));
 $("#joinBtn").addEventListener("click", joinSelected);
 $("#splitBtn").addEventListener("click", splitSelected);
@@ -532,7 +700,7 @@ $("#clearBtn").addEventListener("click", () => { state.selected.clear(); renderS
 $("#selectAll").addEventListener("change", (event) => { state.transactions.forEach((item) => event.target.checked ? state.selected.add(item.id) : state.selected.delete(item.id)); renderSummary(); renderTable(); });
 
 function setView(view) {
-  const views = { review: "#reviewView", import: "#importView", classification: "#classificationView", rules: "#rulesView", manual: "#manualView" };
+  const views = { review: "#reviewView", import: "#importView", classification: "#classificationView", rules: "#rulesView", manual: "#manualView", settings: "#settingsView" };
   Object.entries(views).forEach(([name, selector]) => { $(selector).hidden = name !== view; });
   document.querySelectorAll("[data-view-tab]").forEach((tab) => tab.classList.toggle("active", tab.dataset.viewTab === view));
   if (view === "classification") renderClassification();
@@ -555,6 +723,9 @@ document.querySelectorAll("[data-classification-step]").forEach((tab) => tab.add
 $("#processPdfsBtn").addEventListener("click", processPdfs);
 $("#importLocalBtn").addEventListener("click", processLocalPdfs);
 $("#refreshClassificationBtn").addEventListener("click", () => loadTransactions().catch((error) => showMessage(error.message, true)));
+$("#classificationViewMode").addEventListener("change", (event) => { state.classificationView = event.target.value; state.classificationSelectedId = null; renderClassification(); });
+$("#importSheetHistoryBtn").addEventListener("click", importSheetHistory);
+$("#settingsForm").addEventListener("submit", saveSettings);
 $("#ruleTransactionCategory").addEventListener("change", updateRuleExpenseOptions);
 $("#ruleExpenseCategory").addEventListener("change", updateRuleSubcategoryOptions);
 $("#manualTemplate").addEventListener("change", (event) => applyManualTemplate(event.target.value));
@@ -590,10 +761,11 @@ $("#manualForm").addEventListener("submit", async (event) => {
 });
 $("#ruleForm").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
+  const form = event.currentTarget;
+  const payload = Object.fromEntries(new FormData(form).entries());
   try {
     const result = await request("/api/classification-rules", { method: "POST", body: JSON.stringify(payload) });
-    event.currentTarget.reset();
+    form.reset();
     initializeRuleSelectors();
     await Promise.all([loadRules(), loadTransactions()]);
     showMessage(`Regra criada e aplicada a ${result.affected || 0} transações.`);
@@ -602,7 +774,7 @@ $("#ruleForm").addEventListener("submit", async (event) => {
 resetManualForm();
 
 async function initialize() {
-  await Promise.all([loadHealth(), loadTransactions(), loadCategories(), loadRules(), loadManualTemplates()]);
+  await Promise.all([loadHealth(), loadTransactions(), loadCategories(), loadRules(), loadManualTemplates(), loadAccounts(), loadSettings()]);
   if (state.pluggyConfigured) await sync();
 }
 
