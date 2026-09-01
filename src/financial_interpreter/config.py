@@ -39,6 +39,11 @@ class Settings:
     def from_env(cls) -> Settings:
         env_file = os.getenv("FINANCIAL_INTERPRETER_ENV_FILE")
         load_dotenv(env_file or None)
+        worksheet = os.getenv("GOOGLE_WORKSHEET", cls.google_worksheet)
+        # ``database`` foi usado por versões anteriores; a aba oficial atual
+        # é Transacoes e não devemos enviar lançamentos para a aba antiga.
+        if worksheet.casefold() == "database":
+            worksheet = cls.google_worksheet
         return cls(
             database_path=Path(os.getenv("FINANCIAL_DATABASE_PATH", str(cls.database_path))),
             meu_pluggy_url=os.getenv("MEU_PLUGGY_URL", cls.meu_pluggy_url),
@@ -59,7 +64,7 @@ class Settings:
                 os.getenv("GOOGLE_CREDENTIALS_FILE", str(cls.google_credentials_file))
             ),
             google_sheets_id=os.getenv("GOOGLE_SHEETS_ID") or None,
-            google_worksheet=os.getenv("GOOGLE_WORKSHEET", cls.google_worksheet),
+            google_worksheet=worksheet,
             historical_worksheet=os.getenv(
                 "GOOGLE_HISTORICAL_WORKSHEET", cls.historical_worksheet
             ),
