@@ -56,6 +56,26 @@ uvicorn financial_interpreter.web:app --reload --port 8765
 
 Depois, abra `http://127.0.0.1:8765` no navegador.
 
+### Fluxo de uso
+
+Ao abrir a aplicação, use `Sincronizar agora` para consultar o Pluggy. Na tela
+`Importar dados`, PDFs do Bradesco e CSVs podem ser processados novamente sem
+duplicar lançamentos. Em seguida, revise o período, classifique as transações
+nas três etapas (categoria de transação, categoria de despesa e subcategoria),
+confira a prévia e use `Atualizar Google Sheets`. O envio grava somente os
+lançamentos tratados na aba `Transacoes`; reabrir, sincronizar ou exportar de
+novo é idempotente.
+
+### Configurações
+
+A aba `Configurações` mostra os valores encontrados no `.env` (com segredos
+mascarados), permite cadastrar overrides locais e nomear contas ou cartões. Um
+override salvo pela interface tem precedência sobre o `.env`; limpar o override
+faz a aplicação voltar a usar o ambiente. Tokens OAuth, senhas e códigos de
+acesso ficam no Keychain do macOS e não são exibidos em texto aberto. A própria
+tela oferece `Testar conexões` e `Reautorizar Google` para diagnosticar ou
+renovar a integração sem editar arquivos.
+
 ### Aplicativo nativo macOS
 
 Para abrir o interpretador em uma janela própria, sem depender de uma aba do navegador:
@@ -103,3 +123,21 @@ colunas de data, descrição, valor (ou débito/crédito), conta, moeda, direç�
 identificador e categoria sugerida. Linhas inválidas ficam em `issues` para
 revisão; repetir o mesmo arquivo conserva os mesmos identificadores e não cria
 duplicatas.
+
+### Histórico agregado da planilha
+
+O leitor de histórico interpreta as fórmulas aditivas das células mensais e
+converte cada parcela em uma entrada individual, preservando a hierarquia de
+despesa, categoria de transação e subcategoria. Para um arquivo local:
+
+```bash
+financial-interpreter import-sheet-history \
+  --file docs-local/PlanilhadeControleFinanceiro2026.xlsx \
+  --sheet 'Listas de itens' \
+  --year 2026 \
+  --output /tmp/historico.json
+```
+
+Expressões literais como `=243+21,7` são decompostas com precisão decimal;
+referências ou funções não suportadas permanecem ambíguas para revisão, sem
+serem transformadas em transações inventadas.

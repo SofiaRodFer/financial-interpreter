@@ -2,7 +2,7 @@
 
 ## 1. Visão geral
 
-Aplicação pessoal para consolidar informações financeiras de diferentes instituições, interpretar transações, permitir ajustes manuais e registrar os dados tratados diretamente na aba `database` do Google Sheets da usuária.
+Aplicação pessoal para consolidar informações financeiras de diferentes instituições, interpretar transações, permitir ajustes manuais e registrar os dados tratados diretamente na aba `Transacoes` do Google Sheets da usuária.
 
 O sistema deve automatizar a coleta e o tratamento tanto quanto possível, mas preservar a possibilidade de revisão humana antes de qualquer exportação.
 
@@ -36,8 +36,8 @@ Substituir o cadastro manual de compras e movimentações por um fluxo no qual a
 - Separação de transações.
 - Exclusão lógica de transações.
 - Pré-visualização antes da exportação.
-- Escrita e atualização da aba `database` de um Google Sheets.
-- Criação da aba `database` quando ela não existir.
+- Escrita e atualização da aba `Transacoes` de um Google Sheets.
+- Criação da aba `Transacoes` quando ela não existir.
 
 ### Fora do escopo inicial
 
@@ -65,7 +65,7 @@ Revisar transações
       ↓
 Juntar, separar, classificar ou excluir
       ↓
-Atualizar a aba database do Google Sheets
+Atualizar a aba Transacoes do Google Sheets
 ```
 
 ## 5. Requisitos funcionais
@@ -131,7 +131,7 @@ O sistema deve:
 - informar quando a autorização tiver sido revogada ou expirada;
 - permitir selecionar a planilha e a aba de destino.
 
-O aplicativo deve escrever somente na aba `database`, preservando as demais abas, fórmulas, estilos e conteúdos da planilha.
+O aplicativo deve escrever somente na aba `Transacoes`, preservando as demais abas, fórmulas, estilos e conteúdos da planilha.
 
 ### RF-03 — Painel inicial
 
@@ -165,7 +165,7 @@ Ao gerar os dados, o sistema deve apresentar uma prévia com o estado de cada tr
 - consolidada;
 - dividida.
 
-Quando houver um Google Sheets conectado, a comparação com lançamentos anteriores deve ser feita usando o conteúdo da aba `database` e o registro local de exportações.
+Quando houver um Google Sheets conectado, a comparação com lançamentos anteriores deve ser feita usando o conteúdo da aba `Transacoes` e o registro local de exportações.
 
 ### RF-05 — Normalização
 
@@ -310,14 +310,14 @@ Antes da exportação, o sistema deve mostrar um resumo contendo:
 - valor total de transferências internas;
 - quantidade de itens pendentes de revisão.
 
-O sistema só deve permitir a atualização final quando não houver erro estrutural e deve evitar inserir a mesma transação duas vezes na aba `database`.
+O sistema só deve permitir a atualização final quando não houver erro estrutural e deve evitar inserir a mesma transação duas vezes na aba `Transacoes`.
 
 O envio deve ser feito diretamente pela API do Google Sheets, sem exigir download, edição manual ou novo upload do arquivo.
 
 O sistema deve:
 
 - localizar a planilha e a aba de destino configuradas;
-- criar a aba `database` se ela não existir;
+- criar a aba `Transacoes` se ela não existir;
 - adicionar somente registros novos;
 - atualizar registros previamente exportados quando houver alteração confirmada;
 - não alterar outras abas da planilha;
@@ -333,7 +333,7 @@ Após a exportação, deve registrar:
 - transações incluídas;
 - versão dos dados exportados.
 
-### RF-13 — Estrutura da aba `database`
+### RF-13 — Estrutura da aba `Transacoes`
 
 A aplicação deve trabalhar com uma estrutura de colunas configurável, mas deverá suportar no mínimo:
 
@@ -421,9 +421,9 @@ O parser deve preservar o PDF original e registrar o nome do arquivo, período i
 
 ### Planilha de referência
 
-O arquivo `docs-local/PlanilhadeControleFinanceiro2026.xlsx` contém abas de listas, salário, vencimento de CDBs, crescimento de investimentos e testes. Não foi identificada uma aba `database` no arquivo de exemplo.
+O arquivo `docs-local/PlanilhadeControleFinanceiro2026.xlsx` contém abas de listas, salário, vencimento de CDBs, crescimento de investimentos e testes. Não foi identificada uma aba `Transacoes` no arquivo de exemplo.
 
-Por isso, a integração com o Google Sheets deve criar a aba `database` quando necessário, sem interferir nas abas existentes. A estrutura exata das colunas deve ser definida antes da primeira atualização real.
+Por isso, a integração com o Google Sheets deve criar a aba `Transacoes` quando necessário, sem interferir nas abas existentes. A estrutura exata das colunas deve ser definida antes da primeira atualização real.
 
 ### Fontes alternativas
 
@@ -444,30 +444,36 @@ O primeiro MVP será considerado funcional quando conseguir:
 2. mostrar a data da última sincronização;
 3. ler transações de um período;
 4. identificar transações novas e já exportadas;
-5. permitir editar categorias e descrições;
+5. permitir editar descrições e classificar as transações nas telas próprias de classificação;
 6. juntar transações e calcular o valor líquido;
 7. separar uma transação em várias categorias;
 8. excluir transações da exportação;
-9. atualizar diretamente a aba `database` de um Google Sheets;
+9. atualizar diretamente a aba `Transacoes` de um Google Sheets;
 10. executar a atualização novamente sem duplicar os lançamentos;
 11. preservar os dados originais e o histórico das alterações.
 
-## 9. Decisões ainda pendentes
+## 9. Decisões consolidadas e pendências residuais
 
-- Nome e formato exato das colunas da aba `database`.
-- ID ou URL da planilha Google Sheets.
-- Nome da aba de destino, inicialmente `database`.
-- Estrutura e ordem exatas das colunas da aba `database`.
-- Se deverá existir uma exportação XLSX de contingência.
-- Instituições e contas que deverão ser sincronizadas primeiro.
-- Categorias iniciais da planilha.
-- Regra para tratar lançamentos pendentes de cartão.
-- Frequência de sincronização automática enquanto a aplicação estiver aberta.
-- Comportamento desejado quando o Meu Pluggy exigir MFA ou nova autorização.
+As decisões de produto e o contrato técnico já implementados são:
+
+- a planilha configurada é identificada pelo ID salvo nas configurações, e a aba de destino é `Transacoes`;
+- o cabeçalho da aba é controlado pelo conector, preservando colunas adicionais e todas as outras abas;
+- a aplicação tenta a API oficial do Pluggy antes do fallback Meu Pluggy;
+- a classificação automática da Pluggy é apenas sugestão; regras da usuária e decisões manuais são autoritativas;
+- a revisão não edita categorias diretamente: a classificação acontece em três etapas, com visualização padrão ou árvore;
+- pagamentos de fatura e transferências próprias ficam visíveis para auditoria, mas são classificados como autotransferências e não são exportados como despesas;
+- a idempotência usa identificadores estáveis de origem e hash de conteúdo, inclusive nas importações repetidas;
+- a autenticação, os tokens e os overrides locais seguem a precedência interface > `.env` > padrão, com segredos no Keychain quando disponível.
+
+Permanecem como evoluções opcionais, sem bloquear o MVP já implementado:
+
+- exportação XLSX de contingência;
+- agendamento periódico enquanto a aplicação estiver aberta;
+- melhorias específicas para fluxos de MFA ou nova autorização do Meu Pluggy.
 
 ## 10. Ordem recomendada de implementação
 
-1. Definir as colunas da aba `database`.
+1. Definir as colunas da aba `Transacoes`.
 2. Criar o modelo interno de transações.
 3. Implementar uma fonte de teste com dados fictícios.
 4. Implementar revisão, classificação, junção, separação e exclusão.
@@ -603,12 +609,12 @@ Os testes não devem usar a conta financeira real.
 
 A autorização do Google Sheets será feita uma única vez por OAuth em uma aplicação local. O token de renovação será armazenado no Keychain do macOS. A aplicação deve renovar o acesso automaticamente e solicitar nova autorização somente quando necessário.
 
-### 13.2 — Atualização da aba `database`
+### 13.2 — Atualização da aba `Transacoes`
 
 O conector deve:
 
 1. localizar a planilha configurada;
-2. verificar se a aba `database` existe;
+2. verificar se a aba `Transacoes` existe;
 3. criá-la caso necessário;
 4. ler os identificadores já registrados;
 5. montar somente as linhas novas ou alteradas;
@@ -618,7 +624,7 @@ O conector deve:
 
 Em caso de falha no meio do envio, uma nova tentativa deve consultar novamente a aba antes de escrever, evitando duplicidades.
 
-O conector deve alterar somente a aba `database` e nunca sobrescrever as demais abas da planilha.
+O conector deve alterar somente a aba `Transacoes` e nunca sobrescrever as demais abas da planilha.
 
 ## 14. Interface inicial
 
@@ -648,7 +654,7 @@ Cada linha deve mostrar:
 - data;
 - descrição;
 - conta ou cartão;
-- categoria editável;
+- caminho de classificação somente leitura;
 - valor;
 - status;
 - ação de exclusão.

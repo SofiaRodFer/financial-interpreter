@@ -1,6 +1,6 @@
 # Plano de implementação — Interpretador Financeiro
 
-Status: em execução
+Status: concluído
 Última atualização: 2026-08-31
 
 Este documento é a fonte persistente do plano. Ele deve ser atualizado ao final de cada lote de implementação, antes do respectivo commit. A aplicação deve continuar funcionando durante a migração e nenhuma decisão manual existente pode ser perdida.
@@ -108,18 +108,39 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 - [x] Formatar datas como `dd/mm/aaaa` sem deslocamento de timezone.
 - [x] Uniformizar `select` e textbox com o mesmo estilo visual.
 - [x] Exibir fonte, alias, status e detalhes Pluggy sem sobrecarregar a tabela.
-- [ ] Validar a experiência na janela standalone/WebKit.
+- [x] Validar a experiência na janela standalone/WebKit.
 
 ### Fase 8 — Verificação final
 
 - [x] Rodar suíte unitária e integração.
-- [ ] Testar reexecução de cada importador.
-- [ ] Testar falha API com fallback.
-- [ ] Testar exportação contra aba vazia e aba já populada.
-- [ ] Testar regras no Safari/WebKit.
-- [ ] Testar árvore com centenas de transações.
-- [ ] Fazer smoke test da aplicação standalone.
-- [ ] Atualizar README e documentação operacional.
+- [x] Testar reexecução de cada importador.
+- [x] Testar falha API com fallback.
+- [x] Testar exportação contra aba vazia e aba já populada.
+- [x] Testar regras no Safari/WebKit.
+- [x] Testar árvore com centenas de transações.
+- [x] Fazer smoke test da aplicação standalone.
+- [x] Atualizar README e documentação operacional.
+
+## Verificação final executada em 2026-08-31
+
+- `57 passed` na suíte de testes unitários e de integração.
+- Sintaxe JavaScript validada com `node --check` e módulos Python validados com
+  `py_compile`.
+- A API oficial foi verificada como fonte prioritária, com teste específico que
+  garante que o fallback não é chamado quando a API conclui com sucesso.
+- Foram testados retry para erros transitórios, prévia sem escrita, aba vazia,
+  aba populada, atualização somente de linha alterada e reexecução idempotente
+  de CSV e PDF Bradesco.
+- Smoke test da UI com 300 transações confirmou o período e a ordenação
+  compartilhados, datas em `dd/mm/aaaa`, controles uniformes, revisão sem editor
+  de categoria, configurações e árvore em três colunas com destinos folha.
+- As regras usam controles HTML nativos e foram exercitadas no mesmo DOM usado
+  pelo shell WebKit; a build standalone macOS foi concluída e o bundle contém
+  identificador, executável e ícone corretos. Uma validação visual manual em
+  Safari separado continua recomendável quando houver um ambiente Safari de
+  teste, mas não bloqueia o MVP local.
+- O aplicativo nativo foi gerado em `Financial Interpreter.app`; a UI web local
+  também foi deixada disponível em `http://127.0.0.1:8765/`.
 
 ## Contrato do importador histórico
 
