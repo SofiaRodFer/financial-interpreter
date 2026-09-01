@@ -47,10 +47,33 @@ class Transaction:
     excluded: bool = False
     parent_id: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)
+    occurred_at: str | None = None
+    source_created_at: str | None = None
+    source_updated_at: str | None = None
+    source_category_id: str | None = None
+    provider_code: str | None = None
+    provider_id: str | None = None
+    operation_type: str | None = None
+    operation_type_additional_info: str | None = None
+    payment_method: str | None = None
+    payer_name: str | None = None
+    receiver_name: str | None = None
+    merchant_name: str | None = None
+    merchant_business_name: str | None = None
+    merchant_cnpj: str | None = None
+    merchant_category: str | None = None
+    installment_number: int | None = None
+    total_installments: int | None = None
+    total_amount: Decimal | None = None
+    purchase_date: str | None = None
+    exported_at: str | None = None
+    export_hash: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "amount", money(self.amount))
         object.__setattr__(self, "currency", self.currency.upper())
+        if self.total_amount is not None:
+            object.__setattr__(self, "total_amount", money(self.total_amount))
 
     @property
     def direction(self) -> str:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -31,6 +31,7 @@ class PluggyApiSyncResult:
     status: str
     records: list[dict[str, Any]]
     message: str = ""
+    accounts: list[dict[str, Any]] = field(default_factory=list)
 
 
 class PluggyApiConnector:
@@ -40,19 +41,21 @@ class PluggyApiConnector:
         self.config = config
 
     async def sync(self) -> PluggyApiSyncResult:
-        records = await asyncio.to_thread(self._collect)
+        records, accounts = await asyncio.to_thread(self._collect)
         if not records:
             raise PluggyApiError("A API do Pluggy não retornou transações")
-        return PluggyApiSyncResult(status="synchronized", records=records)
+        return PluggyApiSyncResult(status="synchronized", records=records, accounts=accounts)
 
-    def _collect(self) -> list[dict[str, Any]]:
+    def _collect(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         api_key = self._authenticate()
         records: list[dict[str, Any]] = []
+        accounts: list[dict[str, Any]] = []
         for item_id in self.config.item_ids:
-            accounts = self._list_accounts(api_key, item_id)
-            for account in accounts:
+            item_accounts = self._list_accounts(api_key, item_id)
+            for account in item_accounts:
+                accounts.append(self._account_record(item_id, account))
                 records.extend(self._list_transactions(api_key, item_id, account))
-        return records
+        return records, accounts
 
     def _authenticate(self) -> str:
         payload = self._request(
@@ -146,6 +149,13 @@ class PluggyApiConnector:
         else:
             direction = "credit" if str(transaction.get("type", "")).upper() == "CREDIT" else "debit"
             kind = "cash"
+        payment_data = transaction.get("paymentData")
+        payment_data = payment_data if isinstance(payment_data, dict) else {}
+        payer = payment_data.get("payer") if isinstance(payment_data.get("payer"), dict) else {}
+        receiver = payment_data.get("receiver") if isinstance(payment_data.get("receiver"), dict) else {}
+        credit_card = transaction.get("creditCardMetadata")
+        credit_card = credit_card if isinstance(credit_card, dict) else {}
+        merchant = merchant if isinstance(merchant, dict) else {}
         return {
             "source": "pluggy_api",
             "external_id": f"pluggy-api:{transaction_id}",
@@ -157,13 +167,52 @@ class PluggyApiConnector:
             "direction": direction,
             "currency": str(transaction.get("currencyCode") or "BRL"),
             "category": transaction.get("category"),
+            "source_category_id": transaction.get("categoryId"),
+            "status": str(transaction.get("status") or "pending").lower(),
+            "provider_code": transaction.get("providerCode"),
+            "provider_id": transaction.get("providerId"),
+            "operation_type": transaction.get("operationType"),
+            "operation_type_additional_info": transaction.get("operationTypeAdditionalInfo"),
+            "payment_method": payment_data.get("paymentMethod"),
+            "payer_name": payer.get("name"),
+            "receiver_name": receiver.get("name"),
+            "merchant_name": merchant.get("name"),
+            "merchant_business_name": merchant.get("businessName"),
+            "merchant_cnpj": merchant.get("cnpj"),
+            "merchant_category": merchant.get("category"),
+            "installment_number": credit_card.get("installmentNumber"),
+            "total_installments": credit_card.get("totalInstallments"),
+            "total_amount": credit_card.get("totalAmount"),
+            "purchase_date": credit_card.get("purchaseDate"),
+            "source_created_at": PluggyApiConnector._timestamp_value(transaction.get("createdAt")),
+            "source_updated_at": PluggyApiConnector._timestamp_value(transaction.get("updatedAt")),
             "kind": kind,
             "raw": {
                 "source": "pluggy_api",
                 "item_id": item_id,
-                "account": {"id": account.get("id"), "type": account_type},
+                "account": account,
                 "transaction": transaction,
             },
+        }
+
+    @staticmethod
+    def _account_record(item_id: str, account: dict[str, Any]) -> dict[str, Any]:
+        bank_data = account.get("bankData")
+        institution = account.get("institution")
+        if not institution and isinstance(bank_data, dict):
+            institution = bank_data.get("name")
+        return {
+            "account_id": str(account.get("id") or account.get("accountId") or ""),
+            "source": "pluggy_api",
+            "item_id": item_id,
+            "institution": institution,
+            "type": account.get("type"),
+            "subtype": account.get("subtype"),
+            "number": account.get("number"),
+            "api_name": account.get("name"),
+            "marketing_name": account.get("marketingName"),
+            "currency": account.get("currencyCode"),
+            "raw": account,
         }
 
     def _request(

@@ -6,7 +6,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from dataclasses import replace
-from typing import Iterable
+from typing import Any, Iterable
 
 from .classification_rules import ClassificationRule
 from .domain import Transaction, normalize_description
@@ -49,6 +49,27 @@ class TransactionStore:
                     excluded INTEGER NOT NULL DEFAULT 0,
                     parent_id TEXT,
                     raw_json TEXT NOT NULL,
+                    occurred_at TEXT,
+                    source_created_at TEXT,
+                    source_updated_at TEXT,
+                    source_category_id TEXT,
+                    provider_code TEXT,
+                    provider_id TEXT,
+                    operation_type TEXT,
+                    operation_type_additional_info TEXT,
+                    payment_method TEXT,
+                    payer_name TEXT,
+                    receiver_name TEXT,
+                    merchant_name TEXT,
+                    merchant_business_name TEXT,
+                    merchant_cnpj TEXT,
+                    merchant_category TEXT,
+                    installment_number INTEGER,
+                    total_installments INTEGER,
+                    total_amount TEXT,
+                    purchase_date TEXT,
+                    exported_at TEXT,
+                    export_hash TEXT,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
@@ -71,6 +92,27 @@ class TransactionStore:
                 "transaction_category",
                 "transaction_subcategory",
                 "classification_origin",
+                "occurred_at",
+                "source_created_at",
+                "source_updated_at",
+                "source_category_id",
+                "provider_code",
+                "provider_id",
+                "operation_type",
+                "operation_type_additional_info",
+                "payment_method",
+                "payer_name",
+                "receiver_name",
+                "merchant_name",
+                "merchant_business_name",
+                "merchant_cnpj",
+                "merchant_category",
+                "installment_number",
+                "total_installments",
+                "total_amount",
+                "purchase_date",
+                "exported_at",
+                "export_hash",
             ):
                 if column not in columns:
                     connection.execute(f"ALTER TABLE transactions ADD COLUMN {column} TEXT")
@@ -168,6 +210,36 @@ class TransactionStore:
                 )
                 """
             )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS accounts (
+                    account_id TEXT PRIMARY KEY,
+                    source TEXT NOT NULL,
+                    item_id TEXT,
+                    institution TEXT,
+                    type TEXT,
+                    subtype TEXT,
+                    number TEXT,
+                    api_name TEXT,
+                    marketing_name TEXT,
+                    currency TEXT,
+                    alias TEXT,
+                    raw_json TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT,
+                    is_secret INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
 
     def upsert(self, transaction: Transaction, *, preserve_local: bool = True) -> None:
         with self._connect() as connection:
@@ -202,8 +274,15 @@ class TransactionStore:
                     id, source, account_id, occurred_on, description, amount, currency,
                     external_id, source_key, source_category, category, expense_category,
                     transaction_category, transaction_subcategory, classification_origin,
-                    kind, status, excluded, parent_id, raw_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    kind, status, excluded, parent_id, raw_json, occurred_at,
+                    source_created_at, source_updated_at, source_category_id,
+                    provider_code, provider_id, operation_type,
+                    operation_type_additional_info, payment_method, payer_name,
+                    receiver_name, merchant_name, merchant_business_name,
+                    merchant_cnpj, merchant_category, installment_number,
+                    total_installments, total_amount, purchase_date, exported_at,
+                    export_hash
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     source=excluded.source,
                     account_id=excluded.account_id,
@@ -224,6 +303,27 @@ class TransactionStore:
                     excluded=excluded.excluded,
                     parent_id=excluded.parent_id,
                     raw_json=excluded.raw_json,
+                    occurred_at=excluded.occurred_at,
+                    source_created_at=excluded.source_created_at,
+                    source_updated_at=excluded.source_updated_at,
+                    source_category_id=excluded.source_category_id,
+                    provider_code=excluded.provider_code,
+                    provider_id=excluded.provider_id,
+                    operation_type=excluded.operation_type,
+                    operation_type_additional_info=excluded.operation_type_additional_info,
+                    payment_method=excluded.payment_method,
+                    payer_name=excluded.payer_name,
+                    receiver_name=excluded.receiver_name,
+                    merchant_name=excluded.merchant_name,
+                    merchant_business_name=excluded.merchant_business_name,
+                    merchant_cnpj=excluded.merchant_cnpj,
+                    merchant_category=excluded.merchant_category,
+                    installment_number=excluded.installment_number,
+                    total_installments=excluded.total_installments,
+                    total_amount=excluded.total_amount,
+                    purchase_date=excluded.purchase_date,
+                    exported_at=excluded.exported_at,
+                    export_hash=excluded.export_hash,
                     updated_at=CURRENT_TIMESTAMP
                 """,
                 (
@@ -247,6 +347,27 @@ class TransactionStore:
                     int(transaction.excluded),
                     transaction.parent_id,
                     json.dumps(transaction.raw, ensure_ascii=False),
+                    transaction.occurred_at,
+                    transaction.source_created_at,
+                    transaction.source_updated_at,
+                    transaction.source_category_id,
+                    transaction.provider_code,
+                    transaction.provider_id,
+                    transaction.operation_type,
+                    transaction.operation_type_additional_info,
+                    transaction.payment_method,
+                    transaction.payer_name,
+                    transaction.receiver_name,
+                    transaction.merchant_name,
+                    transaction.merchant_business_name,
+                    transaction.merchant_cnpj,
+                    transaction.merchant_category,
+                    transaction.installment_number,
+                    transaction.total_installments,
+                    str(transaction.total_amount) if transaction.total_amount is not None else None,
+                    transaction.purchase_date,
+                    transaction.exported_at,
+                    transaction.export_hash,
                 ),
             )
 
@@ -469,6 +590,27 @@ class TransactionStore:
             excluded=bool(row["excluded"]),
             parent_id=row["parent_id"],
             raw=json.loads(row["raw_json"]),
+            occurred_at=row["occurred_at"],
+            source_created_at=row["source_created_at"],
+            source_updated_at=row["source_updated_at"],
+            source_category_id=row["source_category_id"],
+            provider_code=row["provider_code"],
+            provider_id=row["provider_id"],
+            operation_type=row["operation_type"],
+            operation_type_additional_info=row["operation_type_additional_info"],
+            payment_method=row["payment_method"],
+            payer_name=row["payer_name"],
+            receiver_name=row["receiver_name"],
+            merchant_name=row["merchant_name"],
+            merchant_business_name=row["merchant_business_name"],
+            merchant_cnpj=row["merchant_cnpj"],
+            merchant_category=row["merchant_category"],
+            installment_number=row["installment_number"],
+            total_installments=row["total_installments"],
+            total_amount=Decimal(row["total_amount"]) if row["total_amount"] is not None else None,
+            purchase_date=row["purchase_date"],
+            exported_at=row["exported_at"],
+            export_hash=row["export_hash"],
         )
 
     def list_rules(self) -> list[ClassificationRule]:
@@ -581,3 +723,122 @@ class TransactionStore:
                 "DELETE FROM manual_templates WHERE id = ?", (template_id,)
             )
         return cursor.rowcount > 0
+
+    def save_account(self, account: dict[str, Any]) -> None:
+        account_id = str(account.get("account_id") or "").strip()
+        if not account_id:
+            raise ValueError("Uma conta precisa de account_id")
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO accounts (
+                    account_id, source, item_id, institution, type, subtype,
+                    number, api_name, marketing_name, currency, alias, raw_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                          COALESCE((SELECT alias FROM accounts WHERE account_id = ?), ?), ?)
+                ON CONFLICT(account_id) DO UPDATE SET
+                    source=excluded.source,
+                    item_id=excluded.item_id,
+                    institution=excluded.institution,
+                    type=excluded.type,
+                    subtype=excluded.subtype,
+                    number=excluded.number,
+                    api_name=excluded.api_name,
+                    marketing_name=excluded.marketing_name,
+                    currency=excluded.currency,
+                    raw_json=excluded.raw_json,
+                    updated_at=CURRENT_TIMESTAMP
+                """,
+                (
+                    account_id,
+                    str(account.get("source") or "unknown"),
+                    account.get("item_id"),
+                    account.get("institution"),
+                    account.get("type"),
+                    account.get("subtype"),
+                    account.get("number"),
+                    account.get("api_name"),
+                    account.get("marketing_name"),
+                    account.get("currency"),
+                    account_id,
+                    account.get("alias"),
+                    json.dumps(account.get("raw") or {}, ensure_ascii=False),
+                ),
+            )
+
+    def list_accounts(self) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM accounts ORDER BY COALESCE(alias, api_name, institution, account_id), account_id"
+            ).fetchall()
+        return [
+            {
+                "account_id": row["account_id"],
+                "source": row["source"],
+                "item_id": row["item_id"],
+                "institution": row["institution"],
+                "type": row["type"],
+                "subtype": row["subtype"],
+                "number": row["number"],
+                "api_name": row["api_name"],
+                "marketing_name": row["marketing_name"],
+                "currency": row["currency"],
+                "alias": row["alias"],
+                "raw": json.loads(row["raw_json"]),
+            }
+            for row in rows
+        ]
+
+    def set_account_alias(self, account_id: str, alias: str | None) -> None:
+        account_id = account_id.strip()
+        if not account_id:
+            raise ValueError("Informe a conta")
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO accounts (account_id, source, alias)
+                VALUES (?, 'local', ?)
+                ON CONFLICT(account_id) DO UPDATE SET
+                    alias=excluded.alias,
+                    updated_at=CURRENT_TIMESTAMP
+                """,
+                (account_id, alias.strip() if alias and alias.strip() else None),
+            )
+
+    def set_setting(self, key: str, value: str | None, *, is_secret: bool = False) -> None:
+        with self._connect() as connection:
+            if value is None:
+                connection.execute("DELETE FROM app_settings WHERE key = ?", (key,))
+            else:
+                connection.execute(
+                    """
+                    INSERT INTO app_settings (key, value, is_secret)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET
+                        value=excluded.value,
+                        is_secret=excluded.is_secret,
+                        updated_at=CURRENT_TIMESTAMP
+                    """,
+                    (key, value, int(is_secret)),
+                )
+
+    def get_setting(self, key: str) -> str | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT value FROM app_settings WHERE key = ?", (key,)
+            ).fetchone()
+        return row["value"] if row else None
+
+    def list_settings(self) -> dict[str, dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT key, value, is_secret, updated_at FROM app_settings ORDER BY key"
+            ).fetchall()
+        return {
+            row["key"]: {
+                "value": row["value"],
+                "is_secret": bool(row["is_secret"]),
+                "updated_at": row["updated_at"],
+            }
+            for row in rows
+        }

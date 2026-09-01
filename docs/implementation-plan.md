@@ -32,19 +32,19 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 
 ### Fase 1 — Modelo de dados e configuração
 
-- [ ] Ampliar `Transaction` com timestamp original, status correto, metadados Pluggy, origem da classificação e dados de exportação.
-- [ ] Criar tabela de contas com dados da origem e alias local.
-- [ ] Criar armazenamento de overrides não secretos.
+- [x] Ampliar `Transaction` com timestamp original, status correto, metadados Pluggy, origem da classificação e dados de exportação.
+- [x] Criar tabela de contas com dados da origem e alias local.
+- [x] Criar armazenamento de overrides não secretos.
 - [ ] Centralizar resolução UI > `.env` > default.
-- [ ] Criar migração incremental e backfill de contas existentes.
-- [ ] Preservar decisões manuais, junções, separações, exclusões e regras.
+- [x] Criar migração incremental e backfill de contas existentes.
+- [x] Preservar decisões manuais, junções, separações, exclusões e regras.
 
 ### Fase 2 — Coletor Pluggy e fallback
 
-- [ ] Mapear `POSTED`/`PENDING` e demais campos do payload oficial.
-- [ ] Converter timestamps UTC para `America/Sao_Paulo`, preservando o original.
-- [ ] Persistir contas retornadas pela API.
-- [ ] Manter `paymentData`, `merchant`, `creditCardMetadata` e metadados de operação quando disponíveis.
+- [x] Mapear `POSTED`/`PENDING` e demais campos do payload oficial.
+- [x] Converter timestamps UTC para `America/Sao_Paulo`, preservando o original.
+- [x] Persistir contas retornadas pela API.
+- [x] Manter `paymentData`, `merchant`, `creditCardMetadata` e metadados de operação quando disponíveis.
 - [ ] Aplicar fallback somente quando a sincronização API falhar.
 - [ ] Reconciliar registros antigos do fallback somente com evidência forte, marcando substituição em vez de apagar.
 - [ ] Exibir fonte, status e detalhes técnicos para investigação de transações.

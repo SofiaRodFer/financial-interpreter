@@ -68,6 +68,21 @@ def normalize_transaction(
     source: str,
     account_id: str,
 ) -> Transaction:
+    nested_raw = raw.get("raw") if isinstance(raw.get("raw"), Mapping) else {}
+    nested_transaction = (
+        nested_raw.get("transaction")
+        if isinstance(nested_raw, Mapping) and isinstance(nested_raw.get("transaction"), Mapping)
+        else {}
+    )
+
+    def field(name: str, *aliases: str) -> Any:
+        for candidate in (name, *aliases):
+            if raw.get(candidate) is not None:
+                return raw.get(candidate)
+            if nested_transaction.get(candidate) is not None:
+                return nested_transaction.get(candidate)
+        return None
+
     amount = parse_money(raw.get("amount", 0))
     direction = str(raw.get("direction", "")).lower()
     if direction in {"debit", "débito", "debit_outflow", "expense"}:
@@ -76,7 +91,7 @@ def normalize_transaction(
         amount = abs(amount)
 
     description = str(raw.get("description") or raw.get("description_raw") or "")
-    source_category = raw.get("category") or None
+    source_category = field("category") or None
     category = None
     expense_category = None
     transaction_category = None
@@ -102,7 +117,27 @@ def normalize_transaction(
         transaction_subcategory=transaction_subcategory,
         classification_origin=classification_origin,
         kind=str(raw.get("kind") or "unknown"),
+        status=str(field("status") or "pending").lower(),
         raw=dict(raw),
+        occurred_at=str(field("occurred_at", "date") or "") or None,
+        source_created_at=str(field("source_created_at", "createdAt") or "") or None,
+        source_updated_at=str(field("source_updated_at", "updatedAt") or "") or None,
+        source_category_id=str(field("source_category_id", "categoryId") or "") or None,
+        provider_code=str(field("provider_code", "providerCode") or "") or None,
+        provider_id=str(field("provider_id", "providerId") or "") or None,
+        operation_type=str(field("operation_type", "operationType") or "") or None,
+        operation_type_additional_info=str(field("operation_type_additional_info", "operationTypeAdditionalInfo") or "") or None,
+        payment_method=str(field("payment_method") or "") or None,
+        payer_name=str(field("payer_name") or "") or None,
+        receiver_name=str(field("receiver_name") or "") or None,
+        merchant_name=str(field("merchant_name") or "") or None,
+        merchant_business_name=str(field("merchant_business_name") or "") or None,
+        merchant_cnpj=str(field("merchant_cnpj") or "") or None,
+        merchant_category=str(field("merchant_category") or "") or None,
+        installment_number=field("installment_number", "installmentNumber"),
+        total_installments=field("total_installments", "totalInstallments"),
+        total_amount=field("total_amount", "totalAmount"),
+        purchase_date=str(field("purchase_date", "purchaseDate") or "") or None,
     )
 
 
