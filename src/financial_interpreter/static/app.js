@@ -1,0 +1,512 @@
+const state = { transactions: [], selected: new Set(), selectedFiles: [], categoryCatalog: {}, rules: [], classificationSelectedId: null, classificationStep: "transaction", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
+const $ = (selector) => document.querySelector(selector);
+
+function today() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function monthStart() {
+  const value = new Date();
+  value.setDate(value.getDate() - 90);
+  return value.toISOString().slice(0, 10);
+}
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>'"]/g, (char) => ({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;","\"":"&quot;"}[char]));
+}
+
+function amount(value) {
+  const numeric = Number(value);
+  return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(numeric);
+}
+
+function showMessage(message, error = false) {
+  const node = $("#message");
+  node.textContent = message || "";
+  node.classList.toggle("error", error);
+  $("#lastAction").textContent = message || "Pronto para começar";
+}
+
+async function request(path, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (!(options.body instanceof FormData)) headers["Content-Type"] = "application/json";
+  const response = await fetch(path, { ...options, headers });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = body.detail;
+    const message = Array.isArray(detail)
+      ? detail.map((item) => item.msg || item.message || JSON.stringify(item)).join("; ")
+      : (detail && typeof detail === "object" ? detail.message || JSON.stringify(detail) : detail);
+    throw new Error(message || "Não foi possível completar a operação");
+  }
+  return body;
+}
+
+function sortedTransactions() {
+  const direction = state.sortOrder === "asc" ? 1 : -1;
+  return [...state.transactions].sort((left, right) => {
+    const dateOrder = left.date.localeCompare(right.date) * direction;
+    return dateOrder || left.id.localeCompare(right.id) * direction;
+  });
+}
+
+function transactionLabel(item) {
+  return `${item.date} — ${item.description || "Sem descrição"}`;
+}
+
+function renderSummary() {
+  $("#countTotal").textContent = state.transactions.length;
+  $("#countPending").textContent = state.transactions.filter((item) => (
+    !item.excluded
+    && !["rule", "system"].includes(item.classification_origin)
+    && !(item.classification_origin === "manual" && item.expense_category && item.transaction_category && item.transaction_subcategory)
+  )).length;
+  $("#countExportable").textContent = state.transactions.filter((item) => item.exportable).length;
+  $("#selectionCount").textContent = state.selected.size;
+  $("#joinBtn").disabled = state.selected.size < 2;
+  $("#splitBtn").disabled = state.selected.size !== 1;
+}
+
+function renderTable() {
+  const body = $("#transactionsBody");
+  $("#emptyState").style.display = state.transactions.length ? "none" : "block";
+  body.innerHTML = sortedTransactions().map((item) => `
+    <tr>
+      <td><input class="row-check" type="checkbox" data-id="${escapeHtml(item.id)}" ${state.selected.has(item.id) ? "checked" : ""} /></td>
+      <td>${escapeHtml(item.date)}</td>
+      <td><div class="description">${escapeHtml(item.description)}</div><div class="muted">${escapeHtml(item.source)}</div></td>
+      <td>${escapeHtml(item.account_id)}</td>
+      <td><div class="category-cell"><input class="category-input" data-category-id="${escapeHtml(item.id)}" value="${escapeHtml(item.category || "")}" placeholder="Sua categoria" />${item.source_category ? `<small>Fonte: ${escapeHtml(item.source_category)}</small>` : ""}</div></td>
+      <td class="amount ${Number(item.amount) >= 0 ? "credit" : ""}">${amount(item.amount)}</td>
+      <td><span class="badge ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span></td>
+      <td><button class="row-action" data-toggle-excluded-id="${escapeHtml(item.id)}" data-excluded="${item.excluded}">${item.excluded ? "Reconsiderar" : "Desconsiderar"}</button></td>
+    </tr>`).join("");
+  body.querySelectorAll(".row-check").forEach((checkbox) => checkbox.addEventListener("change", (event) => {
+    const id = event.target.dataset.id;
+    event.target.checked ? state.selected.add(id) : state.selected.delete(id);
+    renderSummary();
+  }));
+  body.querySelectorAll(".category-input").forEach((input) => input.addEventListener("change", async (event) => {
+    try { await request(`/api/transactions/${event.target.dataset.categoryId}/category`, { method: "POST", body: JSON.stringify({ category: event.target.value || null }) }); await loadTransactions(); showMessage("Categoria atualizada."); }
+    catch (error) { showMessage(error.message, true); }
+  }));
+  body.querySelectorAll("[data-toggle-excluded-id]").forEach((button) => button.addEventListener("click", async (event) => {
+    const target = event.currentTarget;
+    const id = target.dataset.toggleExcludedId;
+    const excluded = target.dataset.excluded === "true";
+    try { await request(`/api/transactions/${id}/${excluded ? "restore" : "exclude"}`, { method: "POST" }); state.selected.delete(id); await loadTransactions(); showMessage(excluded ? "Transação considerada novamente." : "Transação desconsiderada da exportação."); }
+    catch (error) { showMessage(error.message, true); }
+  }));
+}
+
+async function loadTransactions() {
+  const start = $("#startDate").value;
+  const end = $("#endDate").value;
+  const query = new URLSearchParams();
+  if (start) query.set("start", start);
+  if (end) query.set("end", end);
+  const data = await request(`/api/transactions?${query}`);
+  state.transactions = data.items;
+  state.selected = new Set([...state.selected].filter((id) => state.transactions.some((item) => item.id === id)));
+  renderSummary();
+  renderTable();
+  renderClassification();
+}
+
+async function loadClassificationTransactions() {
+  renderClassification();
+}
+
+function transactionCategories() {
+  return [...new Set(Object.values(state.categoryCatalog).flatMap((groups) => Object.keys(groups)))]
+    .sort((left, right) => left.localeCompare(right, "pt-BR"));
+}
+
+function expensesFor(transactionCategory) {
+  return Object.keys(state.categoryCatalog).filter((expense) => state.categoryCatalog[expense]?.[transactionCategory]);
+}
+
+function classifiableTransactions() {
+  return sortedTransactions().filter((item) => (
+    !item.excluded
+    && !["consolidated", "split"].includes(item.status)
+    && !["rule", "system"].includes(item.classification_origin)
+  ));
+}
+
+function classificationQueues() {
+  const items = classifiableTransactions();
+  return {
+    transaction: items.filter((item) => item.classification_origin !== "manual" || !item.transaction_category),
+    expense: items.filter((item) => item.classification_origin === "manual" && item.transaction_category && expensesFor(item.transaction_category).length > 1 && !item.expense_category),
+    subcategory: items.filter((item) => item.classification_origin === "manual" && item.transaction_category && item.expense_category && !item.transaction_subcategory),
+  };
+}
+
+function renderClassification() {
+  const queue = $("#classificationCards");
+  const queues = classificationQueues();
+  const allPending = queues[state.classificationStep];
+  $("#transactionStageCount").textContent = queues.transaction.length;
+  $("#expenseStageCount").textContent = queues.expense.length;
+  $("#subcategoryStageCount").textContent = queues.subcategory.length;
+  document.querySelectorAll("[data-classification-step]").forEach((tab) => tab.classList.toggle("active", tab.dataset.classificationStep === state.classificationStep));
+
+  const expenseFilter = $("#classificationExpenseFilter");
+  let pending = allPending;
+  if (state.classificationStep === "subcategory") {
+    const expenses = [...new Set(allPending.map((item) => item.expense_category))];
+    if (!expenses.includes(state.activeSubcategoryExpense)) state.activeSubcategoryExpense = expenses[0] || null;
+    pending = allPending.filter((item) => item.expense_category === state.activeSubcategoryExpense);
+    expenseFilter.hidden = expenses.length === 0;
+    expenseFilter.innerHTML = expenses.map((expense) => `<button type="button" class="expense-filter-button ${expense === state.activeSubcategoryExpense ? "active" : ""}" data-expense-filter="${escapeHtml(expense)}">${escapeHtml(expense)} <span>${allPending.filter((item) => item.expense_category === expense).length}</span></button>`).join("");
+    expenseFilter.querySelectorAll("[data-expense-filter]").forEach((button) => button.addEventListener("click", () => {
+      state.activeSubcategoryExpense = button.dataset.expenseFilter;
+      state.classificationSelectedId = null;
+      renderClassification();
+    }));
+  } else {
+    expenseFilter.hidden = true;
+  }
+
+  if (!pending.some((item) => item.id === state.classificationSelectedId)) state.classificationSelectedId = null;
+  $("#classificationCount").textContent = pending.length;
+  const titles = { transaction: "ESCOLHA A CATEGORIA DA TRANSAÇÃO", expense: "RESOLVA AS CATEGORIAS AMBÍGUAS", subcategory: "DETALHE AS SUBCATEGORIAS" };
+  $("#classificationQueueTitle").textContent = titles[state.classificationStep];
+  const start = $("#startDate").value || "início";
+  const end = $("#endDate").value || "hoje";
+  $("#classificationContext").textContent = `${start} até ${end} · ${state.sortOrder === "desc" ? "mais recentes primeiro" : "mais antigas primeiro"}`;
+  queue.innerHTML = pending.length ? pending.map((item) => `
+    <article class="classification-card ${item.id === state.classificationSelectedId ? "selected" : ""}" draggable="true" data-classification-id="${escapeHtml(item.id)}">
+      <div class="card-description">${escapeHtml(item.description || "Sem descrição")}</div>
+      ${item.source_category ? `<div class="source-suggestion">Sugestão da fonte: ${escapeHtml(item.source_category)}</div>` : ""}
+      ${item.transaction_category ? `<div class="classification-path">${escapeHtml(item.transaction_category)}${item.expense_category ? ` › ${escapeHtml(item.expense_category)}` : ""}</div>` : ""}
+      <div class="card-meta"><span>${escapeHtml(item.date)} · ${escapeHtml(item.account_id)}</span><span class="card-amount">${amount(item.amount)}</span></div>
+    </article>`).join("") : `<div class="classification-empty">Nenhuma transação aguarda esta etapa no período selecionado.</div>`;
+
+  queue.querySelectorAll("[data-classification-id]").forEach((card) => {
+    card.addEventListener("click", () => selectClassificationCard(card.dataset.classificationId));
+    card.addEventListener("dragstart", (event) => {
+      selectClassificationCard(card.dataset.classificationId);
+      event.dataTransfer.setData("text/plain", card.dataset.classificationId);
+      event.dataTransfer.effectAllowed = "move";
+      card.classList.add("dragging");
+      renderClassificationDestinations(card.dataset.classificationId);
+    });
+    card.addEventListener("dragend", () => card.classList.remove("dragging"));
+  });
+  updateSelectedTransactionHint();
+  renderClassificationDestinations(state.classificationSelectedId);
+}
+
+function selectClassificationCard(transactionId) {
+  state.classificationSelectedId = transactionId;
+  $("#classificationCards").querySelectorAll("[data-classification-id]").forEach((card) => card.classList.toggle("selected", card.dataset.classificationId === transactionId));
+  updateSelectedTransactionHint();
+  renderClassificationDestinations(transactionId);
+}
+
+function updateSelectedTransactionHint() {
+  const selected = state.transactions.find((item) => item.id === state.classificationSelectedId);
+  $("#selectedTransactionHint").textContent = selected ? `Selecionada: ${selected.description}` : "Arraste uma transação";
+}
+
+function destinationButton(value, label, enabled = true, detail = "") {
+  return `<button class="classification-destination ${enabled ? "compatible" : "incompatible"}" type="button" data-classification-value="${escapeHtml(value)}" ${enabled ? "" : "disabled"}><strong>${escapeHtml(label)}</strong>${detail ? `<span>${escapeHtml(detail)}</span>` : ""}</button>`;
+}
+
+function attachClassificationDestinations() {
+  $("#classificationDestinations").querySelectorAll("[data-classification-value]:not(:disabled)").forEach((zone) => {
+    zone.addEventListener("dragover", (event) => { event.preventDefault(); zone.classList.add("dragover"); });
+    zone.addEventListener("dragleave", () => zone.classList.remove("dragover"));
+    zone.addEventListener("drop", async (event) => {
+      event.preventDefault();
+      zone.classList.remove("dragover");
+      await applyClassificationStage(event.dataTransfer.getData("text/plain"), zone.dataset.classificationValue);
+    });
+    zone.addEventListener("click", async () => {
+      if (!state.classificationSelectedId) {
+        showMessage("Selecione uma transação antes de escolher o destino.", true);
+        return;
+      }
+      await applyClassificationStage(state.classificationSelectedId, zone.dataset.classificationValue);
+    });
+  });
+}
+
+function renderClassificationDestinations(transactionId = null) {
+  const root = $("#classificationDestinations");
+  const selected = state.transactions.find((item) => item.id === transactionId);
+  if (state.classificationStep === "transaction") {
+    $("#classificationDestinationTitle").textContent = "Categorias de transação";
+    $("#classificationDestinationHint").textContent = "Distribua os lançamentos por assunto. A classificação da fonte aparece apenas como sugestão.";
+    root.innerHTML = transactionCategories().map((category) => destinationButton(category, category)).join("");
+  } else if (state.classificationStep === "expense") {
+    $("#classificationDestinationTitle").textContent = "Categorias de despesa";
+    $("#classificationDestinationHint").textContent = selected ? "Somente os destinos compatíveis permanecem disponíveis para esta transação." : "Comece a arrastar uma transação para revelar os destinos compatíveis.";
+    const compatible = selected ? expensesFor(selected.transaction_category) : Object.keys(state.categoryCatalog);
+    root.innerHTML = Object.keys(state.categoryCatalog).map((expense) => destinationButton(expense, expense, !selected || compatible.includes(expense))).join("");
+  } else {
+    $("#classificationDestinationTitle").textContent = state.activeSubcategoryExpense ? `Subcategorias de ${state.activeSubcategoryExpense}` : "Subcategorias";
+    $("#classificationDestinationHint").textContent = selected ? `Mostrando apenas opções de ${selected.transaction_category}.` : "Selecione uma transação para reduzir as opções ao grupo correspondente.";
+    const groups = state.categoryCatalog[state.activeSubcategoryExpense] || {};
+    const visibleGroups = selected ? [[selected.transaction_category, groups[selected.transaction_category] || []]] : Object.entries(groups);
+    root.innerHTML = visibleGroups.map(([group, subcategories]) => `<div class="destination-group"><h4>${escapeHtml(group)}</h4>${subcategories.map((subcategory) => destinationButton(subcategory, subcategory, true)).join("")}</div>`).join("") || `<p class="step-placeholder">Nenhuma subcategoria disponível neste grupo.</p>`;
+  }
+  attachClassificationDestinations();
+}
+
+async function loadCategories() {
+  const data = await request("/api/categories");
+  state.categoryCatalog = data.categories || {};
+  initializeRuleSelectors();
+  renderClassification();
+}
+
+async function applyClassificationStage(transactionId, value) {
+  if (!transactionId) return;
+  const paths = { transaction: "transaction-category", expense: "expense-category", subcategory: "subcategory" };
+  try {
+    await request(`/api/transactions/${transactionId}/classification/${paths[state.classificationStep]}`, {
+      method: "POST",
+      body: JSON.stringify({ value }),
+    });
+    state.classificationSelectedId = null;
+    await loadTransactions();
+    showMessage(`Etapa salva em ${value}.`);
+  } catch (error) { showMessage(`Não foi possível classificar: ${error.message}`, true); }
+}
+
+function setSelectOptions(select, values, selectedValue = null) {
+  select.innerHTML = values.map((value) => `<option value="${escapeHtml(value)}" ${value === selectedValue ? "selected" : ""}>${escapeHtml(value)}</option>`).join("");
+}
+
+function updateRuleExpenseOptions() {
+  const transactionCategory = $("#ruleTransactionCategory").value;
+  const expenses = expensesFor(transactionCategory);
+  setSelectOptions($("#ruleExpenseCategory"), expenses);
+  updateRuleSubcategoryOptions();
+}
+
+function updateRuleSubcategoryOptions() {
+  const transactionCategory = $("#ruleTransactionCategory").value;
+  const expenseCategory = $("#ruleExpenseCategory").value;
+  setSelectOptions($("#ruleTransactionSubcategory"), state.categoryCatalog[expenseCategory]?.[transactionCategory] || []);
+}
+
+function initializeRuleSelectors() {
+  setSelectOptions($("#ruleTransactionCategory"), transactionCategories());
+  updateRuleExpenseOptions();
+}
+
+async function loadRules() {
+  const data = await request("/api/classification-rules");
+  state.rules = data.items || [];
+  renderRules();
+}
+
+function renderRules() {
+  $("#rulesCount").textContent = `${state.rules.length} ${state.rules.length === 1 ? "regra" : "regras"}`;
+  const operatorLabels = { contains: "contém", equals: "é exatamente", starts_with: "começa com", ends_with: "termina com" };
+  $("#rulesList").innerHTML = state.rules.length ? state.rules.map((rule) => `
+    <article class="rule-card">
+      <div class="rule-card-copy"><strong>${escapeHtml(rule.name)}</strong><span>Nome ${operatorLabels[rule.match_type] || escapeHtml(rule.match_type)} “${escapeHtml(rule.pattern)}”</span><small>${escapeHtml(rule.transaction_category)} › ${escapeHtml(rule.expense_category)} › ${escapeHtml(rule.transaction_subcategory)}</small></div>
+      <button class="row-action danger" type="button" data-delete-rule="${escapeHtml(rule.id)}">Excluir</button>
+    </article>`).join("") : `<div class="classification-empty">Nenhuma regra criada. As transações seguem para as filas manuais.</div>`;
+  $("#rulesList").querySelectorAll("[data-delete-rule]").forEach((button) => button.addEventListener("click", async () => {
+    try {
+      const result = await request(`/api/classification-rules/${button.dataset.deleteRule}`, { method: "DELETE" });
+      await Promise.all([loadRules(), loadTransactions()]);
+      showMessage(`Regra excluída. ${result.affected || 0} transações foram reavaliadas.`);
+    } catch (error) { showMessage(error.message, true); }
+  }));
+}
+
+async function loadHealth() {
+  try {
+    const data = await request("/api/health");
+    const status = $("#syncStatus");
+    state.pluggyConfigured = Boolean(data.pluggy_configured);
+    status.textContent = data.pluggy_mode === "api"
+      ? "Pluggy API conectada"
+      : (data.pluggy_configured ? "Meu Pluggy conectado" : "Pluggy pendente");
+    status.className = `status-pill ${data.pluggy_configured ? "success" : "neutral"}`;
+    state.sheetsConfigured = Boolean(data.sheets_configured);
+    const sheetsStatus = $("#sheetsStatus");
+    sheetsStatus.textContent = state.sheetsConfigured ? "Google Sheets conectado" : "Google Sheets pendente";
+    sheetsStatus.className = `status-pill ${state.sheetsConfigured ? "success" : "neutral"}`;
+  } catch (error) {
+    $("#syncStatus").textContent = "Aplicação offline";
+    $("#syncStatus").className = "status-pill error";
+    $("#sheetsStatus").textContent = "Google Sheets indisponível";
+    $("#sheetsStatus").className = "status-pill error";
+  }
+}
+
+async function sync() {
+  $("#syncBtn").disabled = true;
+  showMessage("Sincronizando dados...");
+  try { const result = await request("/api/sync", { method: "POST" }); showMessage(result.message || `${result.count || 0} registros sincronizados.`); await Promise.all([loadTransactions(), loadHealth()]); }
+  catch (error) { showMessage(error.message, true); }
+  finally { $("#syncBtn").disabled = false; }
+}
+
+async function importBradesco() {
+  setView("import");
+}
+
+function renderSelectedFiles() {
+  const node = $("#selectedFiles");
+  $("#processPdfsBtn").disabled = state.selectedFiles.length === 0;
+  node.innerHTML = state.selectedFiles.map((file, index) => `
+    <div class="file-chip"><strong>${escapeHtml(file.name)}</strong><span class="muted">${Math.max(1, Math.round(file.size / 1024))} KB <button type="button" data-remove-file="${index}" aria-label="Remover ${escapeHtml(file.name)}">×</button></span></div>`).join("");
+  node.querySelectorAll("[data-remove-file]").forEach((button) => button.addEventListener("click", () => {
+    state.selectedFiles.splice(Number(button.dataset.removeFile), 1);
+    renderSelectedFiles();
+  }));
+}
+
+async function processPdfs() {
+  if (!state.selectedFiles.length) return;
+  $("#processPdfsBtn").disabled = true;
+  showMessage("Processando PDFs do Bradesco...");
+  const formData = new FormData();
+  state.selectedFiles.forEach((file) => formData.append("files", file, file.name));
+  try {
+    const result = await request("/api/import/bradesco/files", { method: "POST", body: formData });
+    state.selectedFiles = [];
+    renderSelectedFiles();
+    await loadTransactions();
+    showMessage(`${result.count || 0} lançamentos processados sem duplicar arquivos anteriores.`);
+  } catch (error) { showMessage(error.message, true); }
+  finally { $("#processPdfsBtn").disabled = state.selectedFiles.length === 0; }
+}
+
+async function processLocalPdfs() {
+  $("#importLocalBtn").disabled = true;
+  showMessage("Lendo PDFs de docs-local...");
+  try {
+    const result = await request("/api/import/bradesco", { method: "POST" });
+    await loadTransactions();
+    showMessage(result.message || `${result.count || 0} lançamentos processados.`);
+  } catch (error) { showMessage(error.message, true); }
+  finally { $("#importLocalBtn").disabled = false; }
+}
+
+async function joinSelected() {
+  const selectedItems = state.transactions.filter((item) => state.selected.has(item.id));
+  if (selectedItems.length < 2) { showMessage("Selecione pelo menos duas transações para juntar.", true); return; }
+  const description = window.prompt("Descrição da transação consolidada:", "Transação consolidada");
+  if (!description) return;
+  const category = window.prompt("Categoria (opcional):", "");
+  try { await request("/api/transactions/join", { method: "POST", body: JSON.stringify({ transaction_ids: selectedItems.map((item) => item.id), description, category: category || null }) }); state.selected.clear(); await loadTransactions(); showMessage("Transações juntadas com sucesso."); }
+  catch (error) { showMessage(`Não foi possível juntar: ${selectedItems.map(transactionLabel).join("; ")}. Motivo: ${error.message}`, true); }
+}
+
+async function splitSelected() {
+  const id = [...state.selected][0];
+  const item = state.transactions.find((entry) => entry.id === id);
+  const raw = window.prompt(`Informe uma parte por linha no formato descrição|valor|categoria. Valor original: ${item.amount}`, "Aluguel|-900|Moradia\nÁgua|-150|Moradia\nGás|-150|Moradia");
+  if (!raw) return;
+  const parts = raw.split("\n").map((line) => { const [description, value, category] = line.split("|").map((value) => value.trim()); return { description, amount: value, category: category || null }; }).filter((part) => part.description && part.amount);
+  try { await request(`/api/transactions/${id}/split`, { method: "POST", body: JSON.stringify({ parts }) }); state.selected.clear(); await loadTransactions(); showMessage("Transação separada com sucesso."); }
+  catch (error) { showMessage(error.message, true); }
+}
+
+async function exportToSheets() {
+  if (!state.sheetsConfigured) {
+    showMessage("Google Sheets não está configurado. Defina GOOGLE_SHEETS_ID e GOOGLE_CREDENTIALS_FILE no .env.", true);
+    return;
+  }
+  const ids = state.transactions.filter((item) => item.exportable).map((item) => item.id);
+  $("#exportBtn").disabled = true;
+  showMessage("Atualizando Google Sheets...");
+  try {
+    const result = await request("/api/export", { method: "POST", body: JSON.stringify({ transaction_ids: ids }) });
+    await loadTransactions();
+    showMessage(`${result.inserted || 0} incluídas e ${result.updated || 0} atualizadas no Google Sheets.`);
+  } catch (error) { showMessage(`Não foi possível atualizar o Google Sheets: ${error.message}`, true); }
+  finally { $("#exportBtn").disabled = false; }
+}
+
+$("#startDate").value = monthStart();
+$("#endDate").value = today();
+$("#sortOrder").addEventListener("change", (event) => { state.sortOrder = event.target.value; renderTable(); renderClassification(); });
+$("#syncBtn").addEventListener("click", sync);
+$("#bradescoBtn").addEventListener("click", importBradesco);
+$("#generateBtn").addEventListener("click", () => loadTransactions().catch((error) => showMessage(error.message, true)));
+$("#joinBtn").addEventListener("click", joinSelected);
+$("#splitBtn").addEventListener("click", splitSelected);
+$("#exportBtn").addEventListener("click", exportToSheets);
+$("#clearBtn").addEventListener("click", () => { state.selected.clear(); renderSummary(); renderTable(); });
+$("#selectAll").addEventListener("change", (event) => { state.transactions.forEach((item) => event.target.checked ? state.selected.add(item.id) : state.selected.delete(item.id)); renderSummary(); renderTable(); });
+
+function setView(view) {
+  const views = { review: "#reviewView", import: "#importView", classification: "#classificationView", rules: "#rulesView", manual: "#manualView" };
+  Object.entries(views).forEach(([name, selector]) => { $(selector).hidden = name !== view; });
+  document.querySelectorAll("[data-view-tab]").forEach((tab) => tab.classList.toggle("active", tab.dataset.viewTab === view));
+  if (view === "classification") renderClassification();
+}
+
+function resetManualForm() {
+  $("#manualForm").reset();
+  $("#manualDate").value = today();
+  $("#manualDirection").value = "debit";
+}
+
+document.querySelectorAll("[data-view-tab]").forEach((tab) => tab.addEventListener("click", () => setView(tab.dataset.viewTab)));
+document.querySelectorAll("[data-classification-step]").forEach((tab) => tab.addEventListener("click", () => {
+  state.classificationStep = tab.dataset.classificationStep;
+  state.classificationSelectedId = null;
+  renderClassification();
+}));
+$("#processPdfsBtn").addEventListener("click", processPdfs);
+$("#importLocalBtn").addEventListener("click", processLocalPdfs);
+$("#refreshClassificationBtn").addEventListener("click", () => loadTransactions().catch((error) => showMessage(error.message, true)));
+$("#ruleTransactionCategory").addEventListener("change", updateRuleExpenseOptions);
+$("#ruleExpenseCategory").addEventListener("change", updateRuleSubcategoryOptions);
+$("#pdfFiles").addEventListener("change", (event) => {
+  state.selectedFiles = [...event.target.files].filter((file) => file.name.toLowerCase().endsWith(".pdf"));
+  renderSelectedFiles();
+  event.target.value = "";
+});
+$("#pdfDropzone").addEventListener("dragover", (event) => { event.preventDefault(); $("#pdfDropzone").classList.add("dragover"); });
+$("#pdfDropzone").addEventListener("dragleave", () => $("#pdfDropzone").classList.remove("dragover"));
+$("#pdfDropzone").addEventListener("drop", (event) => {
+  event.preventDefault();
+  $("#pdfDropzone").classList.remove("dragover");
+  state.selectedFiles = [...event.dataTransfer.files].filter((file) => file.name.toLowerCase().endsWith(".pdf"));
+  renderSelectedFiles();
+});
+$("#manualForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  const payload = Object.fromEntries(form.entries());
+  payload.category = payload.category || null;
+  try {
+    await request("/api/transactions/manual", { method: "POST", body: JSON.stringify(payload) });
+    resetManualForm();
+    setView("review");
+    await loadTransactions();
+    showMessage("Lançamento manual adicionado.");
+  } catch (error) { showMessage(`Não foi possível adicionar: ${error.message}`, true); }
+});
+$("#ruleForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const payload = Object.fromEntries(new FormData(event.currentTarget).entries());
+  try {
+    const result = await request("/api/classification-rules", { method: "POST", body: JSON.stringify(payload) });
+    event.currentTarget.reset();
+    initializeRuleSelectors();
+    await Promise.all([loadRules(), loadTransactions()]);
+    showMessage(`Regra criada e aplicada a ${result.affected || 0} transações.`);
+  } catch (error) { showMessage(`Não foi possível criar a regra: ${error.message}`, true); }
+});
+resetManualForm();
+
+async function initialize() {
+  await Promise.all([loadHealth(), loadTransactions(), loadCategories(), loadRules()]);
+  if (state.pluggyConfigured) await sync();
+}
+
+initialize().catch((error) => showMessage(error.message, true));

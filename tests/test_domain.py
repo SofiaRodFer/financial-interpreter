@@ -1,0 +1,110 @@
+from datetime import date
+from decimal import Decimal
+import unittest
+
+from financial_interpreter.domain import SplitPart, Transaction, join_transactions, split_transaction
+from financial_interpreter.bradesco import BradescoPDFParser
+from financial_interpreter.normalization import AUTO_TRANSFER_CATEGORY, normalize_transaction, parse_date, parse_money
+
+
+def transaction(description: str, amount: str, account: str = "account") -> Transaction:
+    return Transaction(
+        id=description,
+        source="test",
+        account_id=account,
+        occurred_on=date(2026, 8, 29),
+        description=description,
+        amount=Decimal(amount),
+    )
+
+
+class DomainTests(unittest.TestCase):
+    def test_bradesco_parser_reads_only_transaction_table(self):
+        text = """Fatura mensal\nResumo da fatura (+) Compras/Débitos R$ 999,99\nData Descrição Valor R$\nNacionais em Reais (R$)\n05/08 MERCADO EXEMPLO SAO PAULO 120,00\nLançamentos Total parcelado para as próximas faturas\n"""
+        records = BradescoPDFParser().parse_text(text, source_name="fatura.pdf", page_number=2, year=2026)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["description"], "MERCADO EXEMPLO SAO PAULO")
+        self.assertEqual(records[0]["amount"], "-120.00")
+
+    def test_parse_brazilian_money(self):
+        self.assertEqual(parse_money("R$ 1.234,56"), Decimal("1234.56"))
+        self.assertEqual(parse_money("R$ 8.949"), Decimal("8949.00"))
+        self.assertEqual(parse_money("R$ 8,949"), Decimal("8949.00"))
+        self.assertEqual(parse_money("-120,00"), Decimal("-120.00"))
+
+    def test_parse_date_converts_utc_timestamp_to_brazil_timezone(self):
+        self.assertEqual(parse_date("2026-08-01T02:30:00.000Z"), date(2026, 7, 31))
+
+
+    def test_normalization_applies_direction_sign(self):
+        result = normalize_transaction(
+            {"date": "29/08/2026", "description": "Pizza", "amount": "120,00", "direction": "debit"},
+            source="fixture",
+            account_id="card",
+        )
+        self.assertEqual(result.amount, Decimal("-120.00"))
+        self.assertEqual(result.direction, "debit")
+
+    def test_normalization_marks_bill_payments_as_non_exportable_transfers(self):
+        result = normalize_transaction(
+            {
+                "date": "21/08/2026",
+                "description": "Pagamento de fatura do cartão",
+                "amount": "1.200,00",
+                "direction": "debit",
+            },
+            source="fixture",
+            account_id="account",
+        )
+        self.assertEqual(result.category, AUTO_TRANSFER_CATEGORY)
+        self.assertFalse(result.exportable)
+
+    def test_normalization_marks_transactions_to_self_as_non_exportable_transfers(self):
+        result = normalize_transaction(
+            {
+                "date": "21/08/2026",
+                "description": "PIX enviado para Sofia Rodrigues Ferreira",
+                "amount": "50,00",
+                "direction": "debit",
+            },
+            source="fixture",
+            account_id="account",
+        )
+        self.assertEqual(result.category, AUTO_TRANSFER_CATEGORY)
+        self.assertFalse(result.exportable)
+
+
+    def test_join_transactions_calculates_net_value_and_hides_children(self):
+        pizza = transaction("Pizza", "-120")
+        refund_one = transaction("Reembolso 1", "20")
+        refund_two = transaction("Reembolso 2", "20")
+        refund_three = transaction("Reembolso 3", "20")
+
+        consolidated, children = join_transactions(
+            [pizza, refund_one, refund_two, refund_three],
+            description="Pizza com reembolsos",
+            category="Alimentação",
+        )
+
+        self.assertEqual(consolidated.amount, Decimal("-60.00"))
+        self.assertEqual(consolidated.kind, "consolidated")
+        self.assertTrue(all(item.excluded for item in children))
+        self.assertTrue(all(item.parent_id == consolidated.id for item in children))
+
+
+    def test_split_transaction_requires_exact_total(self):
+        original = transaction("Landlord", "-1200")
+        updated, children = split_transaction(
+            original,
+            [
+                SplitPart("Aluguel", "-900", "Moradia"),
+                SplitPart("Água", "-150", "Moradia"),
+                SplitPart("Gás", "-150", "Moradia"),
+            ],
+        )
+        self.assertTrue(updated.excluded)
+        self.assertEqual(updated.status, "split")
+        self.assertEqual(sum((child.amount for child in children), Decimal("0")), Decimal("-1200.00"))
+
+        with self.assertRaises(ValueError):
+            split_transaction(original, [SplitPart("Aluguel", "-1000"), SplitPart("Água", "-100")])

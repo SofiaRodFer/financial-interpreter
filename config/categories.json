@@ -1,0 +1,27 @@
+{
+  "Despesas fixas": {
+    "Habitação": ["Aluguel", "Condomínio"],
+    "Transporte": ["Seguro do carro", "Estacionamento"],
+    "Saúde": ["Plano de saúde"],
+    "Educação": ["Faculdade"],
+    "Impostos": ["IPTU", "IPVA"],
+    "Outros": ["Empréstimo"]
+  },
+  "Despesas variáveis": {
+    "Habitação": ["Luz", "Água", "Gás", "Telefone celular", "Outras assinaturas", "Mensalidade TV", "Internet", "Cachorro"],
+    "Transporte": ["Ônibus", "Transporte por app", "Combustível", "Estacionamento"],
+    "Alimentação": ["Supermercado", "Feita", "Padaria"],
+    "Saúde": ["Psicólogo", "Medicamentos"],
+    "Cuidados pessoais": ["Salão", "Academia/pilates"]
+  },
+  "Despesas extras": {
+    "Saúde": ["Médico", "Dentista", "Hospital"],
+    "Manutenção/prevenção": ["Carro", "Casa"],
+    "Educação": ["Cursinhos", "Livros"]
+  },
+  "Despesas adicionais": {
+    "Lazer": ["Viagens", "Cinema/teatro/outros", "Restaurante/bares", "Delivery"],
+    "Vestuário": ["Roupas", "Calçados", "Acessórios"],
+    "Outros": ["Presentes/doações", "Compras gerais"]
+  }
+}

@@ -1,1 +1,78 @@
 # financial-interpreter
+
+Aplicação local para sincronizar, revisar e preparar lançamentos financeiros para o Google Sheets.
+
+## Estado atual
+
+O primeiro núcleo já está implementado:
+
+- modelo canônico de transações;
+- normalização de datas, valores e descrições;
+- armazenamento local em SQLite;
+- junção e separação de transações;
+- exclusão lógica e rastreabilidade por origem;
+- contrato de autenticação passwordless pelo Keychain do macOS;
+- conector prioritário para a API oficial do Pluggy, com fallback Playwright persistente para o Meu Pluggy;
+- conector idempotente para a aba `database` do Google Sheets.
+- importador idempotente de PDFs de fatura do Bradesco;
+- classificação local em três etapas, sem tratar categorias da Pluggy como definitivas;
+- regras pessoais por nome exato, conteúdo, prefixo ou sufixo;
+- lançamentos manuais integrados às regras e ao mesmo fluxo de revisão.
+
+A UI local já está disponível para revisão e exportação. Quando `PLUGGY_CLIENT_ID`,
+`PLUGGY_CLIENT_SECRET` e `PLUGGY_ITEM_IDS` estão preenchidos, a sincronização usa a
+API oficial e percorre as contas e transações de todas as conexões informadas. Se
+essas variáveis não estiverem disponíveis, o conector Playwright continua sendo o
+fallback para a sessão do Meu Pluggy. Mesmo com a API configurada, o Playwright
+somente é tentado se a leitura pela API falhar.
+
+## Desenvolvimento
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[dev]'
+python -m pytest
+financial-interpreter init
+```
+
+Na primeira configuração do Meu Pluggy, execute uma vez:
+
+```bash
+financial-interpreter setup-meu-pluggy
+```
+
+Esse comando abre um Chromium visível e conclui o método definido em `MEU_PLUGGY_LOGIN_METHOD` — por padrão, `code`. Informe o código recebido por e-mail quando solicitado; depois, a UI pode sincronizar em modo headless reutilizando o perfil salvo. O login social pode ser usado somente em um navegador normal conectado via CDP.
+
+Para abrir a UI local:
+
+```bash
+source .venv/bin/activate
+playwright install chromium
+uvicorn financial_interpreter.web:app --reload --port 8765
+```
+
+Depois, abra `http://127.0.0.1:8765` no navegador.
+
+O Google Sheets será configurado quando houver um arquivo OAuth em `config/google-credentials.json` e um `GOOGLE_SHEETS_ID` definido no ambiente. A primeira autorização do Google é feita uma vez; depois o token de renovação fica no Keychain.
+
+O Meu Pluggy pode apresentar login por código ou solicitar senha após o e-mail, dependendo da conta/fluxo exibido. O `.env` local aceita `MEU_PLUGGY_EMAIL` e, se necessário, `MEU_PLUGGY_PASSWORD`; o arquivo está no `.gitignore`. O código nunca é salvo. A primeira autenticação precisa ser concluída no perfil persistente do Chromium; depois a sessão é reutilizada automaticamente.
+
+### API oficial do Pluggy
+
+No Pluggy Dashboard, preencha no `.env`:
+
+```text
+PLUGGY_API_URL=https://api.pluggy.ai
+PLUGGY_CLIENT_ID=...
+PLUGGY_CLIENT_SECRET=...
+PLUGGY_ITEM_IDS=id-da-conexao-1,id-da-conexao-2
+```
+
+Com essas quatro variáveis, a UI sincroniza automaticamente ao ser aberta e o
+botão de sincronização força uma nova leitura. Os IDs em `PLUGGY_ITEM_IDS` são os
+IDs das conexões (`Items`) no Dashboard, não os IDs das contas. A API retorna as
+transações das contas bancárias e dos cartões; a aplicação normaliza a direção
+dos valores, classifica pagamentos de fatura e transferências para a própria
+usuária como `Autotransferência` e preserva as edições locais. Timestamps ISO com
+fuso são convertidos para `America/Sao_Paulo` antes da comparação de datas.

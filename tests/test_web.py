@@ -1,0 +1,163 @@
+import asyncio
+import unittest
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from financial_interpreter.domain import Transaction
+from financial_interpreter.storage import TransactionStore
+from financial_interpreter.web import create_app
+
+
+@dataclass
+class FakeResult:
+    status: str
+    records: list[dict]
+    message: str = ""
+
+
+class FailingApiConnector:
+    async def sync(self):
+        raise RuntimeError("API indisponível no teste")
+
+
+class WorkingBrowserConnector:
+    async def sync(self):
+        return FakeResult(
+            status="synchronized",
+            records=[
+                {
+                    "date": "2026-08-30",
+                    "description": "Fallback",
+                    "amount": "10.00",
+                    "direction": "debit",
+                }
+            ],
+        )
+
+
+class WebTests(unittest.TestCase):
+    @staticmethod
+    def settings(directory: str):
+        profile = Path(directory) / "profile"
+        profile.mkdir(exist_ok=True)
+        return type(
+            "TestSettings",
+            (),
+            {
+                "database_path": Path(directory) / "db.sqlite3",
+                "pluggy_api_url": "https://api.example.test",
+                "pluggy_client_id": None,
+                "pluggy_client_secret": None,
+                "pluggy_item_ids": (),
+                "playwright_user_data_dir": profile,
+                "meu_pluggy_url": "https://meu.pluggy.ai/overview",
+                "meu_pluggy_login_method": "code",
+                "playwright_headless": True,
+                "meu_pluggy_user_key": "email",
+                "meu_pluggy_email": None,
+                "meu_pluggy_password_key": "password",
+                "meu_pluggy_password": None,
+                "google_sheets_id": None,
+            },
+        )()
+
+    def test_staged_classification_and_rules_use_only_local_decisions(self):
+        with TemporaryDirectory() as directory:
+            settings = self.settings(directory)
+            store = TransactionStore(settings.database_path)
+            store.upsert(
+                Transaction(
+                    id="tx-rule",
+                    source="fixture",
+                    account_id="account-1",
+                    occurred_on=date(2026, 8, 30),
+                    description="Compra Zaffari",
+                    amount=Decimal("-42.50"),
+                    source_category="Groceries",
+                )
+            )
+            store.upsert(
+                Transaction(
+                    id="tx-manual",
+                    source="fixture",
+                    account_id="account-1",
+                    occurred_on=date(2026, 8, 30),
+                    description="Condomínio",
+                    amount=Decimal("-1000"),
+                )
+            )
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = create_app(store=store, pluggy_connector=object())
+            endpoints = {
+                route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")
+            }
+
+            created = endpoints["/api/classification-rules"](
+                SimpleNamespace(
+                    name="Supermercado",
+                    match_type="contains",
+                    pattern="Zaffari",
+                    expense_category="Despesas variáveis",
+                    transaction_category="Alimentação",
+                    transaction_subcategory="Supermercado",
+                )
+            )
+            self.assertEqual(store.get("tx-rule").classification_origin, "rule")
+            self.assertEqual(store.get("tx-rule").source_category, "Groceries")
+
+            endpoints["/api/transactions/{transaction_id}/classification/transaction-category"](
+                "tx-manual", SimpleNamespace(value="Habitação")
+            )
+            self.assertIsNone(store.get("tx-manual").expense_category)
+            endpoints["/api/transactions/{transaction_id}/classification/expense-category"](
+                "tx-manual", SimpleNamespace(value="Despesas fixas")
+            )
+            endpoints["/api/transactions/{transaction_id}/classification/subcategory"](
+                "tx-manual", SimpleNamespace(value="Condomínio")
+            )
+            self.assertTrue(store.get("tx-manual").exportable)
+
+            endpoints["/api/classification-rules/{rule_id}"](created["rule"]["id"])
+            self.assertIsNone(store.get("tx-rule").classification_origin)
+
+    def test_sync_uses_browser_only_after_api_failure(self):
+        with TemporaryDirectory() as directory:
+            profile = Path(directory) / "profile"
+            profile.mkdir()
+            settings = type(
+                "TestSettings",
+                (),
+                {
+                    "database_path": Path(directory) / "db.sqlite3",
+                    "pluggy_api_url": "https://api.example.test",
+                    "pluggy_client_id": "client",
+                    "pluggy_client_secret": "secret",
+                    "pluggy_item_ids": ("item-1",),
+                    "playwright_user_data_dir": profile,
+                    "meu_pluggy_url": "https://meu.pluggy.ai/overview",
+                    "meu_pluggy_login_method": "code",
+                    "playwright_headless": True,
+                    "meu_pluggy_user_key": "email",
+                    "meu_pluggy_email": None,
+                    "meu_pluggy_password_key": "password",
+                    "meu_pluggy_password": None,
+                    "google_sheets_id": None,
+                },
+            )()
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings), patch(
+                "financial_interpreter.web.PluggyApiConnector", return_value=FailingApiConnector()
+            ), patch(
+                "financial_interpreter.web.MeuPluggyBrowserConnector", return_value=WorkingBrowserConnector()
+            ):
+                app = create_app(store=TransactionStore(settings.database_path))
+                route = next(route for route in app.routes if route.path == "/api/sync")
+                result = asyncio.run(route.endpoint())
+
+            self.assertEqual(result["source"], "browser")
+            self.assertIn("fallback", result["message"])
+            self.assertEqual(len(TransactionStore(settings.database_path).list()), 1)

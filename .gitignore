@@ -1,0 +1,14 @@
+/docs-local
+.env
+.env.*
+!.env.example
+/data
+/config/google-credentials.json
+/data/playwright
+.venv/
+graphify-out/
+.DS_Store
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/

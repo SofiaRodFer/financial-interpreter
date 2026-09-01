@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Interpretador Financeiro</title>
+    <link rel="stylesheet" href="/static/styles.css?v=20260830-4" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">CONTROLE PESSOAL</p>
+          <h1>Interpretador Financeiro</h1>
+          <p class="subtitle">Sincronize, revise e envie seus lançamentos para o Google Sheets.</p>
+        </div>
+        <div class="top-actions">
+          <span id="syncStatus" class="status-pill neutral">Verificando conexão</span>
+          <button id="syncBtn" class="button primary">Sincronizar agora</button>
+          <button id="bradescoBtn" class="button secondary">Importar dados</button>
+        </div>
+      </header>
+
+      <section class="summary-grid" aria-label="Resumo">
+        <article class="summary-card accent">
+          <span>Transações no período</span>
+          <strong id="countTotal">0</strong>
+          <small>registros carregados</small>
+        </article>
+        <article class="summary-card">
+          <span>Aguardando revisão</span>
+          <strong id="countPending">0</strong>
+          <small>classifique antes de exportar</small>
+        </article>
+        <article class="summary-card">
+          <span>Prontas para Sheets</span>
+          <strong id="countExportable">0</strong>
+          <small>sem duplicar lançamentos</small>
+        </article>
+      </section>
+
+      <nav class="view-tabs" aria-label="Seções da aplicação">
+        <button class="tab-button active" data-view-tab="review" type="button">Revisar transações</button>
+        <button class="tab-button" data-view-tab="import" type="button">Importar dados</button>
+        <button class="tab-button" data-view-tab="classification" type="button">Categorizar</button>
+        <button class="tab-button" data-view-tab="rules" type="button">Regras</button>
+        <button class="tab-button" data-view-tab="manual" type="button">Lançamento manual</button>
+      </nav>
+
+      <section id="reviewView" class="panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">PREPARAR EXPORTAÇÃO</p>
+            <h2>Dados para a planilha</h2>
+          </div>
+          <div class="toolbar">
+            <label>De <input id="startDate" type="date" /></label>
+            <label>Até <input id="endDate" type="date" /></label>
+            <label>Ordenar
+              <select id="sortOrder">
+                <option value="desc" selected>Mais recentes</option>
+                <option value="asc">Mais antigas</option>
+              </select>
+            </label>
+            <button id="generateBtn" class="button secondary">Gerar dados</button>
+          </div>
+        </div>
+
+        <div class="review-toolbar">
+          <div class="selection-copy"><span id="selectionCount">0</span> selecionadas</div>
+          <div class="review-actions">
+            <button id="joinBtn" class="button secondary" disabled>Juntar</button>
+            <button id="splitBtn" class="button secondary" disabled>Separar</button>
+            <button id="clearBtn" class="button ghost">Limpar seleção</button>
+            <span id="sheetsStatus" class="status-pill neutral">Google Sheets pendente</span>
+            <button id="exportBtn" class="button primary">Atualizar Google Sheets</button>
+          </div>
+        </div>
+
+        <div id="message" class="message" role="status"></div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th class="check-col"><input id="selectAll" type="checkbox" aria-label="Selecionar todas" /></th>
+                <th>Data</th>
+                <th>Descrição</th>
+                <th>Conta</th>
+                <th>Categoria</th>
+                <th>Valor</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="transactionsBody"></tbody>
+          </table>
+          <div id="emptyState" class="empty-state">
+            <div class="empty-icon">✦</div>
+            <h3>Nenhuma transação carregada</h3>
+            <p>Sincronize o Meu Pluggy ou selecione outro período para começar.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="importView" class="panel" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">ENTRADA DE DADOS</p>
+            <h2>Importar arquivos</h2>
+            <p class="panel-description">Envie uma ou mais faturas PDF do Bradesco. O mesmo arquivo pode ser processado novamente sem criar transações duplicadas.</p>
+          </div>
+        </div>
+        <div class="import-form">
+          <label id="pdfDropzone" class="dropzone">
+            <input id="pdfFiles" type="file" accept="application/pdf,.pdf" multiple hidden />
+            <span class="dropzone-icon">↑</span>
+            <strong>Arraste seus PDFs aqui</strong>
+            <span class="muted">ou clique para selecionar os arquivos</span>
+          </label>
+          <div id="selectedFiles" class="selected-files" aria-live="polite"></div>
+          <div class="form-actions import-actions">
+            <span class="muted">Os arquivos são processados localmente e não ficam armazenados pela aplicação.</span>
+            <div class="toolbar">
+              <button id="importLocalBtn" class="button ghost" type="button">Processar PDFs de docs-local</button>
+              <button id="processPdfsBtn" class="button primary" type="button" disabled>Processar PDFs</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="classificationView" class="panel" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">ORGANIZAR LANÇAMENTOS</p>
+            <h2>Categorizar transações</h2>
+            <p class="panel-description">Conclua uma etapa de cada vez. As sugestões da Pluggy não substituem sua classificação.</p>
+          </div>
+          <button id="refreshClassificationBtn" class="button secondary" type="button">Atualizar fila</button>
+        </div>
+        <nav class="classification-stage-tabs" aria-label="Etapas de classificação">
+          <button class="classification-stage active" data-classification-step="transaction" type="button"><span>1</span><span><strong>Categoria da transação</strong><small>Qual é o assunto?</small></span><b id="transactionStageCount">0</b></button>
+          <button class="classification-stage" data-classification-step="expense" type="button"><span>2</span><span><strong>Categoria de despesa</strong><small>Somente ambiguidades</small></span><b id="expenseStageCount">0</b></button>
+          <button class="classification-stage" data-classification-step="subcategory" type="button"><span>3</span><span><strong>Subcategoria</strong><small>Detalhamento final</small></span><b id="subcategoryStageCount">0</b></button>
+        </nav>
+        <div class="classification-layout">
+          <section class="classification-queue">
+            <div class="section-label"><span id="classificationQueueTitle">AGUARDANDO CLASSIFICAÇÃO</span><strong id="classificationCount">0</strong></div>
+            <div id="classificationContext" class="classification-context"></div>
+            <div id="classificationExpenseFilter" class="classification-expense-filter" hidden></div>
+            <div id="classificationCards" class="classification-cards"></div>
+          </section>
+          <aside class="category-board classification-destinations" aria-label="Destinos disponíveis">
+            <div class="category-board-heading">
+              <div>
+                <span class="step-kicker">DESTINOS</span>
+                <h3 id="classificationDestinationTitle">Categorias de transação</h3>
+              </div>
+              <span id="selectedTransactionHint" class="selected-transaction-hint">Arraste uma transação</span>
+            </div>
+            <p id="classificationDestinationHint" class="destination-hint">Arraste um cartão para uma categoria ou selecione o cartão e clique no destino.</p>
+            <div id="classificationDestinations" class="classification-destination-grid"></div>
+          </aside>
+        </div>
+      </section>
+
+      <section id="rulesView" class="panel" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">AUTOMAÇÃO PESSOAL</p>
+            <h2>Regras de classificação</h2>
+            <p class="panel-description">Crie regras com base no nome da transação. Quando uma regra sua corresponder, a transação não entra nas filas manuais.</p>
+          </div>
+        </div>
+        <div class="rules-layout">
+          <form id="ruleForm" class="rule-form">
+            <div class="form-section-heading"><span>Nova regra</span><small>A primeira regra correspondente será aplicada.</small></div>
+            <label class="field-label">Nome da regra <input id="ruleName" name="name" type="text" placeholder="Ex.: Compras no supermercado" required /></label>
+            <div class="rule-condition-grid">
+              <label class="field-label">Quando o nome
+                <select id="ruleMatchType" name="match_type">
+                  <option value="contains">contém</option>
+                  <option value="equals">é exatamente</option>
+                  <option value="starts_with">começa com</option>
+                  <option value="ends_with">termina com</option>
+                </select>
+              </label>
+              <label class="field-label">Texto procurado <input id="rulePattern" name="pattern" type="text" placeholder="Ex.: Zaffari" required /></label>
+            </div>
+            <div class="rule-target-box">
+              <span class="step-kicker">CLASSIFICAR COMO</span>
+              <label class="field-label">Categoria da transação <select id="ruleTransactionCategory" name="transaction_category" required></select></label>
+              <label class="field-label">Categoria de despesa <select id="ruleExpenseCategory" name="expense_category" required></select></label>
+              <label class="field-label">Subcategoria <select id="ruleTransactionSubcategory" name="transaction_subcategory" required></select></label>
+            </div>
+            <button class="button primary rule-submit" type="submit">Criar e aplicar regra</button>
+          </form>
+          <section class="rules-list-panel">
+            <div class="form-section-heading"><span>Regras ativas</span><small id="rulesCount">0 regras</small></div>
+            <div id="rulesList" class="rules-list"></div>
+          </section>
+        </div>
+      </section>
+
+      <section id="manualView" class="panel manual-panel" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">ENTRADA MANUAL</p>
+            <h2>Adicionar lançamento</h2>
+            <p class="panel-description">Use este formulário para fontes que não aparecem nas conexões automáticas, como o cartão benefício.</p>
+          </div>
+        </div>
+        <form id="manualForm" class="manual-form redesigned-form">
+          <div class="manual-form-section">
+            <div class="form-section-heading"><span>Informações do lançamento</span><small>Preencha somente os dados que aparecem no extrato.</small></div>
+            <div class="form-grid manual-primary-grid">
+            <label class="field-label">Data da transação <input id="manualDate" name="date" type="date" required /></label>
+            <label class="field-label">Tipo de lançamento
+              <select id="manualDirection" name="direction">
+                <option value="debit">Despesa</option>
+                <option value="credit">Receita / crédito</option>
+              </select>
+            </label>
+            <label class="field-label value-field">Valor <span class="currency-input"><span>R$</span><input id="manualAmount" name="amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0,00" required /></span></label>
+            </div>
+          </div>
+          <div class="manual-form-section">
+            <div class="form-section-heading"><span>Origem e descrição</span><small>As regras usam a descrição para classificar automaticamente.</small></div>
+            <div class="form-grid manual-description-grid">
+              <label class="field-label">Conta ou cartão <input id="manualAccount" name="account_id" type="text" placeholder="Ex.: PicPay benefício" required /></label>
+              <label class="field-label form-span">Descrição da transação <input id="manualDescription" name="description" type="text" placeholder="Ex.: Compra no mercado" required /></label>
+            </div>
+          </div>
+          <div class="form-actions">
+            <span class="muted">Se nenhuma regra corresponder, o lançamento aparecerá na primeira etapa da classificação.</span>
+            <button class="button primary" type="submit">Adicionar lançamento</button>
+          </div>
+        </form>
+      </section>
+
+      <footer class="footer">
+        <span>Dados tratados localmente</span>
+        <span id="lastAction">Pronto para começar</span>
+      </footer>
+    </main>
+    <script src="/static/app.js?v=20260830-4"></script>
+  </body>
+</html>

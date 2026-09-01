@@ -1,0 +1,189 @@
+from __future__ import annotations
+
+import hashlib
+import re
+import unicodedata
+from dataclasses import dataclass, field, replace
+from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Any, Iterable
+from uuid import uuid4
+
+
+CENT = Decimal("0.01")
+
+
+def money(value: Decimal | int | float | str) -> Decimal:
+    """Converte valores para duas casas decimais de forma determinística."""
+    return Decimal(str(value)).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def normalize_description(value: str) -> str:
+    text = unicodedata.normalize("NFKD", value or "")
+    text = "".join(char for char in text if not unicodedata.combining(char))
+    text = text.upper()
+    text = re.sub(r"[^A-Z0-9]+", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+@dataclass(frozen=True)
+class Transaction:
+    id: str
+    source: str
+    account_id: str
+    occurred_on: date
+    description: str
+    amount: Decimal
+    currency: str = "BRL"
+    external_id: str | None = None
+    source_category: str | None = None
+    category: str | None = None
+    expense_category: str | None = None
+    transaction_category: str | None = None
+    transaction_subcategory: str | None = None
+    classification_origin: str | None = None
+    kind: str = "unknown"
+    status: str = "pending"
+    excluded: bool = False
+    parent_id: str | None = None
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "amount", money(self.amount))
+        object.__setattr__(self, "currency", self.currency.upper())
+
+    @property
+    def direction(self) -> str:
+        return "credit" if self.amount >= 0 else "debit"
+
+    @property
+    def normalized_description(self) -> str:
+        return normalize_description(self.description)
+
+    @property
+    def source_key(self) -> str:
+        if self.external_id:
+            return f"{self.source}:{self.external_id}"
+        return transaction_fingerprint(self)
+
+    @property
+    def exportable(self) -> bool:
+        return (
+            not self.excluded
+            and self.status not in {"consolidated", "split"}
+            and self.classification_origin in {"manual", "rule"}
+            and bool(self.expense_category)
+            and bool(self.transaction_category)
+            and bool(self.transaction_subcategory)
+            and normalize_description(self.category or "") != "AUTOTRANSFERENCIA"
+        )
+
+
+def transaction_fingerprint(transaction: Transaction) -> str:
+    payload = "|".join(
+        (
+            transaction.source,
+            transaction.account_id,
+            transaction.occurred_on.isoformat(),
+            f"{transaction.amount:.2f}",
+            transaction.currency,
+            transaction.normalized_description,
+        )
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _derived_transaction(
+    *,
+    account_id: str,
+    occurred_on: date,
+    description: str,
+    amount: Decimal,
+    currency: str,
+    category: str | None,
+    kind: str,
+    parent_id: str | None = None,
+    raw: dict[str, Any] | None = None,
+) -> Transaction:
+    return Transaction(
+        id=str(uuid4()),
+        source="derived",
+        account_id=account_id,
+        occurred_on=occurred_on,
+        description=description,
+        amount=amount,
+        currency=currency,
+        category=category,
+        kind=kind,
+        parent_id=parent_id,
+        raw=raw or {},
+    )
+
+
+def join_transactions(
+    transactions: Iterable[Transaction],
+    *,
+    description: str,
+    category: str | None = None,
+) -> tuple[Transaction, tuple[Transaction, ...]]:
+    items = tuple(transactions)
+    if len(items) < 2:
+        raise ValueError("É necessário selecionar pelo menos duas transações")
+    currencies = {item.currency for item in items}
+    if len(currencies) != 1:
+        raise ValueError("Não é possível juntar transações em moedas diferentes")
+
+    total = money(sum((item.amount for item in items), Decimal("0")))
+    consolidated = _derived_transaction(
+        account_id="multiple",
+        occurred_on=min(item.occurred_on for item in items),
+        description=description,
+        amount=total,
+        currency=items[0].currency,
+        category=category,
+        kind="consolidated",
+        raw={"children": [item.id for item in items]},
+    )
+    updated_children = tuple(
+        replace(item, status="consolidated", excluded=True, parent_id=consolidated.id)
+        for item in items
+    )
+    return consolidated, updated_children
+
+
+@dataclass(frozen=True)
+class SplitPart:
+    description: str
+    amount: Decimal
+    category: str | None = None
+
+
+def split_transaction(
+    transaction: Transaction,
+    parts: Iterable[SplitPart],
+) -> tuple[Transaction, tuple[Transaction, ...]]:
+    split_parts = tuple(parts)
+    if len(split_parts) < 2:
+        raise ValueError("É necessário informar pelo menos duas partes")
+    total = money(sum((money(part.amount) for part in split_parts), Decimal("0")))
+    if total != transaction.amount:
+        raise ValueError(
+            f"A soma das partes ({total}) precisa ser igual ao valor original ({transaction.amount})"
+        )
+
+    children = tuple(
+        _derived_transaction(
+            account_id=transaction.account_id,
+            occurred_on=transaction.occurred_on,
+            description=part.description,
+            amount=part.amount,
+            currency=transaction.currency,
+            category=part.category,
+            kind=transaction.kind,
+            parent_id=transaction.id,
+            raw={"parent": transaction.id},
+        )
+        for part in split_parts
+    )
+    updated_original = replace(transaction, status="split", excluded=True)
+    return updated_original, children
