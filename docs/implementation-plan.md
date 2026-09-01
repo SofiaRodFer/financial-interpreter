@@ -1,0 +1,225 @@
+# Plano de implementação — Interpretador Financeiro
+
+Status: em execução
+Última atualização: 2026-08-31
+
+Este documento é a fonte persistente do plano. Ele deve ser atualizado ao final de cada lote de implementação, antes do respectivo commit. A aplicação deve continuar funcionando durante a migração e nenhuma decisão manual existente pode ser perdida.
+
+## Objetivo
+
+Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de lançamentos manuais; normalizar e deduplicar as transações; classificar em etapas; importar o histórico agregado da planilha; e exportar somente lançamentos tratados para a aba `Transacoes` do Google Sheets.
+
+## Decisões de produto
+
+- A API oficial do Pluggy é a fonte principal. O Meu Pluggy é fallback e só deve ser usado quando a API não estiver disponível.
+- A classificação fornecida pela Pluggy é sugestão. A classificação manual da usuária ou uma regra criada pela usuária é autoritativa.
+- Pagamentos de fatura e transações entre contas da própria usuária podem aparecer para auditoria, mas devem ser classificadas como autotransferências e não entrar no conjunto de despesas exportáveis.
+- A aba de destino do Google Sheets é `Transacoes`; as demais abas não serão alteradas.
+- O ID da transação e o `source_key` interno são estáveis e servem para idempotência. Aliases nunca substituem IDs internos.
+- A precedência de configuração é: override salvo pela interface, valor do `.env`, valor padrão.
+- Segredos permanecem no macOS Keychain. O navegador recebe apenas estado mascarado e metadados de origem.
+- O histórico mensal da planilha não contém o dia da compra. O importador preservará `period` e `date_precision=month`, sem inventar uma data exata.
+
+## Fases e checklist
+
+### Fase 0 — Segurança da mudança e baseline
+
+- [x] Registrar este plano no repositório.
+- [ ] Confirmar estado limpo/alterações pré-existentes antes de cada commit.
+- [ ] Criar fixtures pequenos e determinísticos para Pluggy, PDF, regras e Google Sheets.
+- [ ] Fazer backup automático do SQLite antes de migrações.
+- [ ] Manter compatibilidade com o banco existente.
+
+### Fase 1 — Modelo de dados e configuração
+
+- [ ] Ampliar `Transaction` com timestamp original, status correto, metadados Pluggy, origem da classificação e dados de exportação.
+- [ ] Criar tabela de contas com dados da origem e alias local.
+- [ ] Criar armazenamento de overrides não secretos.
+- [ ] Centralizar resolução UI > `.env` > default.
+- [ ] Criar migração incremental e backfill de contas existentes.
+- [ ] Preservar decisões manuais, junções, separações, exclusões e regras.
+
+### Fase 2 — Coletor Pluggy e fallback
+
+- [ ] Mapear `POSTED`/`PENDING` e demais campos do payload oficial.
+- [ ] Converter timestamps UTC para `America/Sao_Paulo`, preservando o original.
+- [ ] Persistir contas retornadas pela API.
+- [ ] Manter `paymentData`, `merchant`, `creditCardMetadata` e metadados de operação quando disponíveis.
+- [ ] Aplicar fallback somente quando a sincronização API falhar.
+- [ ] Reconciliar registros antigos do fallback somente com evidência forte, marcando substituição em vez de apagar.
+- [ ] Exibir fonte, status e detalhes técnicos para investigação de transações.
+
+### Fase 3 — Interpretador histórico da planilha
+
+- [ ] Implementar leitor de XLSX local.
+- [ ] Implementar leitor Google Sheets com aba configurável, padrão `Listas de itens`.
+- [ ] Detectar merges e a hierarquia despesa → transação → subcategoria.
+- [ ] Detectar meses pelo cabeçalho mensal.
+- [ ] Ignorar linhas de total, percentuais e resumos.
+- [ ] Implementar parser aritmético seguro sem `eval`.
+- [ ] Decompor expressões aditivas em componentes individuais.
+- [ ] Avaliar subexpressões literais como `(244/3)`.
+- [ ] Marcar referências, funções não suportadas e inconsistências como ambíguas.
+- [ ] Validar a soma dos componentes contra o valor efetivo da célula.
+- [ ] Usar chave estável por planilha, aba, célula e índice de componente.
+- [ ] Reconciliar alteração, inclusão e remoção de componentes sem duplicar.
+- [ ] Expor preview, relatório JSON e CSV.
+
+### Fase 4 — Google Sheets `Transacoes`
+
+- [ ] Alterar configuração padrão de destino para `Transacoes`.
+- [ ] Definir cabeçalho completo, incluindo fonte, IDs, datas, contas, categorias e metadados úteis.
+- [ ] Inicializar a aba vazia sem tocar em outras abas.
+- [ ] Aceitar colunas adicionais existentes na aba.
+- [ ] Fazer upsert em lote por `id`/`source_key`.
+- [ ] Atualizar somente linhas alteradas.
+- [ ] Persistir hash e horário da última exportação.
+- [ ] Excluir da exportação transações desconsideradas, substituídas ou sem classificação autoritativa.
+- [ ] Mostrar inseridas, atualizadas, inalteradas e falhas na interface.
+- [ ] Adicionar retentativa para erros transitórios e modo de prévia.
+
+### Fase 5 — Configurações e aliases
+
+- [ ] Criar tela de configurações com Pluggy, Meu Pluggy, Google Sheets, preferências e contas.
+- [ ] Mostrar valores do `.env` mascarados e com indicação de origem.
+- [ ] Permitir substituir/remover overrides.
+- [ ] Guardar tokens e segredos no Keychain.
+- [ ] Adicionar teste de conexão e reautorização Google.
+- [ ] Permitir nomear contas UUID, contas nomeadas, cartões e contas manuais.
+- [ ] Mostrar alias no review, classificação e exportação, preservando o ID original.
+
+### Fase 6 — Regras e classificação
+
+- [ ] Corrigir o falso erro de criação de regras capturando o formulário antes do `await`.
+- [ ] Diferenciar erro de criação de erro posterior de atualização da tela.
+- [ ] Tornar criação de regras idempotente.
+- [ ] Manter categorias sugeridas pela Pluggy visíveis até decisão autoritativa.
+- [ ] Manter classificação em três etapas.
+- [ ] Adicionar seletor de visualização padrão/árvore.
+- [ ] Implementar árvore da esquerda para a direita e drop apenas em folhas.
+- [ ] Destacar apenas destinos compatíveis durante o arraste.
+- [ ] Preservar período e ordenação da tela inicial.
+- [ ] Oferecer clique como alternativa ao drag-and-drop.
+
+### Fase 7 — Revisão e aparência
+
+- [ ] Remover edição de categoria da tela de revisão.
+- [ ] Mostrar caminho de classificação como breadcrumb somente leitura.
+- [ ] Formatar datas como `dd/mm/aaaa` sem deslocamento de timezone.
+- [ ] Uniformizar `select` e textbox com o mesmo estilo visual.
+- [ ] Exibir fonte, alias, status e detalhes Pluggy sem sobrecarregar a tabela.
+- [ ] Validar a experiência na janela standalone/WebKit.
+
+### Fase 8 — Verificação final
+
+- [ ] Rodar suíte unitária e integração.
+- [ ] Testar reexecução de cada importador.
+- [ ] Testar falha API com fallback.
+- [ ] Testar exportação contra aba vazia e aba já populada.
+- [ ] Testar regras no Safari/WebKit.
+- [ ] Testar árvore com centenas de transações.
+- [ ] Fazer smoke test da aplicação standalone.
+- [ ] Atualizar README e documentação operacional.
+
+## Contrato do importador histórico
+
+Cada componente extraído deverá conter:
+
+```text
+source_document_id
+source_sheet_id
+source_sheet_name
+source_cell
+period
+date_precision
+expense_category
+transaction_category
+transaction_subcategory
+component_index
+amount
+formula
+effective_cell_value
+parse_status
+fingerprint
+```
+
+Exemplos:
+
+```text
+=243+21.7
+→ 243.00 e 21.70
+
+=109+23.79+(244/3)
+→ 109.00, 23.79 e 81.333333...
+```
+
+Fórmulas com referências a outras células ou funções complexas não serão transformadas em transações falsas. Elas serão preservadas com `parse_status=ambiguous` para revisão.
+
+## Contrato de exportação
+
+A exportação da aba `Transacoes` será controlada pela aplicação e incluirá, quando disponíveis:
+
+```text
+id
+source_key
+external_id
+data
+timestamp_original
+descricao
+valor
+moeda
+direcao
+conta_id
+conta_nome
+fonte
+tipo
+status
+categoria_despesa
+categoria_transacao
+subcategoria_transacao
+origem_classificacao
+categoria_pluggy
+categoria_pluggy_id
+metodo_pagamento
+tipo_operacao
+estabelecimento
+parcela
+total_parcelas
+transacao_pai
+exportado_em
+atualizado_em
+```
+
+Dados sensíveis de pagador, recebedor e documento ficarão atrás de uma opção explícita; o payload bruto completo não será exportado por padrão.
+
+## Critérios de aceite
+
+1. Reabrir a aplicação, sincronizar novamente e exportar novamente não cria duplicatas.
+2. A API Pluggy é tentada antes do Meu Pluggy; o fallback não é consultado quando a API conclui com sucesso.
+3. `POSTED` aparece como publicado e a data exibida é a data local correta.
+4. `E47` da planilha gera duas entradas em janeiro para `Despesas variáveis → Habitação → Cachorro`.
+5. A segunda importação da mesma planilha não cria novas entradas.
+6. Fórmulas ambíguas aparecem em uma fila explicável, sem serem inventadas como transações.
+7. Uma regra criada aparece como sucesso mesmo no Safari/WebKit e não é duplicada ao repetir a operação.
+8. A classificação Pluggy continua pendente até uma decisão da usuária ou regra própria.
+9. A árvore mostra somente destinos compatíveis e aceita drop nos nós finais.
+10. A tela de revisão não permite editar categoria.
+11. O botão do Google Sheets mostra resultado real e grava apenas transações tratadas na aba `Transacoes`.
+12. Contas UUID são exibidas com alias sem alterar sua identidade interna.
+
+## Estratégia de commits
+
+Cada commit deve conter código, testes e atualização deste documento:
+
+1. `docs: registrar plano persistente de implementação`
+2. `feat: ampliar modelo e persistência de configurações`
+3. `feat: enriquecer coleta Pluggy e reconciliação de fontes`
+4. `feat: interpretar histórico mensal da planilha`
+5. `feat: exportar transações tratadas para Google Sheets`
+6. `feat: adicionar configurações e aliases de contas`
+7. `fix: corrigir criação de regras e revisão de categorias`
+8. `feat: adicionar classificação em árvore`
+9. `style: padronizar datas e controles da interface`
+10. `test: fechar integração e atualizar documentação`
+
+Antes de cada commit, verificar `git diff`, executar os testes relacionados e confirmar que nenhum segredo ou arquivo local de dados foi incluído.
