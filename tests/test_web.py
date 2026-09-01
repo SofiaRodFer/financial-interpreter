@@ -42,6 +42,34 @@ class WorkingBrowserConnector:
         )
 
 
+class WorkingApiConnector:
+    def __init__(self):
+        self.calls = 0
+
+    async def sync(self):
+        self.calls += 1
+        return FakeResult(
+            status="synchronized",
+            records=[
+                {
+                    "date": "2026-08-30",
+                    "description": "API principal",
+                    "amount": "12.00",
+                    "direction": "debit",
+                }
+            ],
+        )
+
+
+class GuardBrowserConnector:
+    def __init__(self):
+        self.calls = 0
+
+    async def sync(self):
+        self.calls += 1
+        raise AssertionError("O fallback não deveria ser chamado")
+
+
 class WebTests(unittest.TestCase):
     def test_settings_override_env_and_store_secrets_in_keychain(self):
         with TemporaryDirectory() as directory:
@@ -245,3 +273,44 @@ class WebTests(unittest.TestCase):
             self.assertEqual(result["source"], "browser")
             self.assertIn("fallback", result["message"])
             self.assertEqual(len(TransactionStore(settings.database_path).list()), 1)
+
+    def test_sync_does_not_call_browser_when_api_succeeds(self):
+        with TemporaryDirectory() as directory:
+            profile = Path(directory) / "profile"
+            profile.mkdir()
+            settings = type(
+                "TestSettings",
+                (),
+                {
+                    "database_path": Path(directory) / "db.sqlite3",
+                    "pluggy_api_url": "https://api.example.test",
+                    "pluggy_client_id": "client",
+                    "pluggy_client_secret": "secret",
+                    "pluggy_item_ids": ("item-1",),
+                    "playwright_user_data_dir": profile,
+                    "meu_pluggy_url": "https://meu.pluggy.ai/overview",
+                    "meu_pluggy_login_method": "code",
+                    "playwright_headless": True,
+                    "meu_pluggy_user_key": "email",
+                    "meu_pluggy_email": None,
+                    "meu_pluggy_password_key": "password",
+                    "meu_pluggy_password": None,
+                    "google_sheets_id": None,
+                },
+            )()
+            api = WorkingApiConnector()
+            browser = GuardBrowserConnector()
+            keychain = MemorySecretStore()
+            keychain.set("email", "user@example.test")
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings), patch(
+                "financial_interpreter.web.PluggyApiConnector", return_value=api
+            ), patch(
+                "financial_interpreter.web.MeuPluggyBrowserConnector", return_value=browser
+            ), patch("financial_interpreter.web.MacOSKeychain", return_value=keychain):
+                app = create_app(store=TransactionStore(settings.database_path))
+                route = next(route for route in app.routes if route.path == "/api/sync")
+                result = asyncio.run(route.endpoint())
+
+            self.assertEqual(result["source"], "api")
+            self.assertEqual(api.calls, 1)
+            self.assertEqual(browser.calls, 0)
