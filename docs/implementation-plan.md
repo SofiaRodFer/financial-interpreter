@@ -1,7 +1,7 @@
 # Plano de implementação — Interpretador Financeiro
 
 Status: concluído
-Última atualização: 2026-08-31
+Última atualização: 2026-09-01
 
 Este documento é a fonte persistente do plano. Ele deve ser atualizado ao final de cada lote de implementação, antes do respectivo commit. A aplicação deve continuar funcionando durante a migração e nenhuma decisão manual existente pode ser perdida.
 
@@ -46,7 +46,7 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 - [x] Persistir contas retornadas pela API.
 - [x] Manter `paymentData`, `merchant`, `creditCardMetadata` e metadados de operação quando disponíveis.
 - [x] Aplicar fallback somente quando a sincronização API falhar.
-- [x] Reconciliar registros antigos do fallback somente com evidência forte, marcando substituição em vez de apagar.
+- [x] Manter o fallback somente para falha da API e remover cópias `meu_pluggy` quando a API sincronizar com sucesso.
 - [x] Exibir fonte, status e detalhes técnicos para investigação de transações.
 
 ### Fase 3 — Interpretador histórico da planilha
@@ -96,7 +96,7 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 - [x] Manter categorias sugeridas pela Pluggy visíveis até decisão autoritativa.
 - [x] Manter classificação em três etapas.
 - [x] Adicionar seletor de visualização padrão/árvore.
-- [x] Implementar árvore da esquerda para a direita e drop apenas em folhas.
+- [x] Implementar árvore da esquerda para a direita, com subcategorias à esquerda, categorias de transação no centro, despesas à direita e drop apenas em folhas.
 - [x] Destacar apenas destinos compatíveis durante o arraste.
 - [x] Preservar período e ordenação da tela inicial.
 - [x] Oferecer clique como alternativa ao drag-and-drop.
@@ -141,6 +141,18 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
   teste, mas não bloqueia o MVP local.
 - O aplicativo nativo foi gerado em `Financial Interpreter.app`; a UI web local
   também foi deixada disponível em `http://127.0.0.1:8765/`.
+
+## Atualização operacional em 2026-09-01
+
+- Foi criado o backup recuperável
+  `data/financial_interpreter.sqlite3.pre-api-clean-slate-2026-09-01.bak`.
+- A tabela local de transações foi limpa a pedido da usuária e sincronizada
+  novamente pela API oficial: `1283` registros, todos com `source=pluggy_api`.
+- A rotina de sincronização passou a apagar cópias `meu_pluggy` após sucesso da
+  API, evitando que uma recuperação do fallback contamine a lista canônica.
+- A árvore de classificação foi invertida para `subcategoria → categoria de
+  transação → categoria de despesa`; somente os nós de subcategoria são
+  elementos interativos.
 
 ## Contrato do importador histórico
 

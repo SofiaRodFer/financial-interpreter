@@ -28,6 +28,11 @@ essas variáveis não estiverem disponíveis, o conector Playwright continua sen
 fallback para a sessão do Meu Pluggy. Mesmo com a API configurada, o Playwright
 somente é tentado se a leitura pela API falhar.
 
+Quando a API sincroniza com sucesso, seus registros são a fonte canônica e as
+cópias antigas do `meu_pluggy` são removidas da base operacional. Assim, a
+aplicação não mistura resultados da API e do Playwright na mesma lista; o
+Playwright só alimenta a aplicação quando a API falha.
+
 ## Desenvolvimento
 
 ```bash
