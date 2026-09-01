@@ -352,23 +352,30 @@ function treeLeafCompatible(item, expense, transaction, subcategory) {
 
 function renderClassificationTree(selected) {
   const root = $("#classificationTree");
-  const tree = Object.entries(state.categoryCatalog).map(([expense, groups]) => `
-    <section class="tree-expense-node">
-      <h4>${escapeHtml(expense)}</h4>
-      <div class="tree-transaction-column">
-        ${Object.entries(groups).map(([transaction, subcategories]) => `
-          <section class="tree-transaction-node">
-            <h5>${escapeHtml(transaction)}</h5>
-            <div class="tree-subcategory-column">
-              ${subcategories.map((subcategory) => {
-                const enabled = treeLeafCompatible(selected, expense, transaction, subcategory);
-                return `<button class="tree-leaf ${enabled ? "compatible" : "incompatible"}" type="button" data-tree-expense="${escapeHtml(expense)}" data-tree-transaction="${escapeHtml(transaction)}" data-tree-subcategory="${escapeHtml(subcategory)}" ${enabled ? "" : "disabled"}>${escapeHtml(subcategory)}</button>`;
-              }).join("")}
-            </div>
-          </section>`).join("")}
+  const paths = Object.entries(state.categoryCatalog).flatMap(([expense, groups]) => (
+    Object.entries(groups).flatMap(([transaction, subcategories]) => (
+      subcategories.map((subcategory) => ({ expense, transaction, subcategory }))
+    ))
+  ));
+  const tree = paths.length ? `
+    <div class="tree-flow">
+      <div class="tree-level">
+        <span class="tree-level-title">Categoria de despesa</span>
+        ${Object.keys(state.categoryCatalog).map((expense) => `<div class="tree-node tree-expense-node">${escapeHtml(expense)}</div>`).join("")}
       </div>
-    </section>`).join("");
-  root.innerHTML = tree || `<div class="tree-placeholder">Selecione ou arraste uma transação para liberar os destinos compatíveis.</div>`;
+      <div class="tree-level">
+        <span class="tree-level-title">Categoria de transação</span>
+        ${paths.filter((path, index, all) => all.findIndex((candidate) => candidate.expense === path.expense && candidate.transaction === path.transaction) === index).map((path) => `<div class="tree-node tree-transaction-node"><small>${escapeHtml(path.expense)}</small><strong>${escapeHtml(path.transaction)}</strong></div>`).join("")}
+      </div>
+      <div class="tree-level">
+        <span class="tree-level-title">Subcategoria · destino</span>
+        ${paths.map(({ expense, transaction, subcategory }) => {
+          const enabled = treeLeafCompatible(selected, expense, transaction, subcategory);
+          return `<button class="tree-leaf ${enabled ? "compatible" : "incompatible"}" type="button" data-tree-expense="${escapeHtml(expense)}" data-tree-transaction="${escapeHtml(transaction)}" data-tree-subcategory="${escapeHtml(subcategory)}" ${enabled ? "" : "disabled"}>${escapeHtml(subcategory)}<small>${escapeHtml(expense)} › ${escapeHtml(transaction)}</small></button>`;
+        }).join("")}
+      </div>
+    </div>` : `<div class="tree-placeholder">Selecione ou arraste uma transação para liberar os destinos compatíveis.</div>`;
+  root.innerHTML = tree;
   root.querySelectorAll("[data-tree-subcategory]:not(:disabled)").forEach((leaf) => {
     leaf.addEventListener("dragover", (event) => { event.preventDefault(); leaf.classList.add("dragover"); });
     leaf.addEventListener("dragleave", () => leaf.classList.remove("dragover"));

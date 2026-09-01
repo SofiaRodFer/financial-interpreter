@@ -134,14 +134,17 @@ select { appearance: none; padding-right: 36px; background-image: linear-gradien
 .classification-destination.incompatible { opacity: .18; cursor: not-allowed; }
 .destination-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-column: 1 / -1; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #f8faf8; }
 .destination-group h4 { grid-column: 1 / -1; margin: 0 0 3px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
-.classification-tree { display: flex; gap: 16px; max-height: 610px; overflow: auto; padding: 3px 3px 12px; }
-.tree-expense-node { flex: 0 0 245px; padding: 12px; border: 1px solid #cfe3d7; border-radius: 13px; background: #f3faf6; }
-.tree-expense-node > h4 { margin: 0 0 10px; color: var(--mint-strong); font-size: 14px; }
-.tree-transaction-column { display: grid; gap: 10px; }
-.tree-transaction-node { padding: 9px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
-.tree-transaction-node h5 { margin: 0 0 7px; color: var(--ink); font-size: 12px; }
-.tree-subcategory-column { display: grid; gap: 6px; }
-.tree-leaf { min-height: 34px; padding: 7px 9px; border: 1px solid #dce7e0; border-radius: 8px; background: #fbfdfb; color: var(--ink); font-size: 11px; font-weight: 700; text-align: left; transition: border-color .15s ease, background .15s ease, opacity .15s ease; }
+.classification-tree { max-height: 610px; overflow: auto; padding: 3px 3px 12px; }
+.tree-flow { display: grid; grid-template-columns: minmax(175px, .7fr) minmax(220px, .9fr) minmax(260px, 1.1fr); gap: 28px; min-width: 700px; }
+.tree-level { position: relative; display: grid; align-content: start; gap: 8px; }
+.tree-level:not(:last-child)::after { position: absolute; top: 50%; right: -20px; color: #9fcbb5; content: "→"; font-size: 22px; font-weight: 800; }
+.tree-level-title { margin-bottom: 2px; color: var(--muted); font-size: 10px; font-weight: 850; letter-spacing: .07em; text-transform: uppercase; }
+.tree-node { min-height: 38px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); }
+.tree-expense-node { border-color: #cfe3d7; background: #f3faf6; color: var(--mint-strong); font-size: 12px; font-weight: 800; }
+.tree-transaction-node { display: flex; justify-content: center; flex-direction: column; }
+.tree-transaction-node strong { font-size: 12px; }
+.tree-transaction-node small, .tree-leaf small { display: block; margin-top: 3px; color: var(--muted); font-size: 9px; font-weight: 600; }
+.tree-leaf { min-height: 42px; padding: 7px 9px; border: 1px solid #dce7e0; border-radius: 8px; background: #fbfdfb; color: var(--ink); font-size: 11px; font-weight: 700; text-align: left; transition: border-color .15s ease, background .15s ease, opacity .15s ease; }
 .tree-leaf.compatible:hover, .tree-leaf.dragover { border-color: var(--mint-strong); background: var(--mint); color: var(--mint-strong); }
 .tree-leaf.incompatible { opacity: .2; cursor: not-allowed; }
 .tree-placeholder { min-width: 250px; padding: 28px 15px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font-size: 12px; text-align: center; }
