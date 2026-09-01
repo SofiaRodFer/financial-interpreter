@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from pathlib import Path
 
 from .config import Settings
 from .connectors.meu_pluggy import MeuPluggyBrowserConnector, MeuPluggyConfig
 from .secrets import MacOSKeychain
+from .sheet_history import dumps_result, parse_xlsx
 from .storage import TransactionStore
 
 
@@ -13,11 +15,25 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Interpretador financeiro local")
     parser.add_argument(
         "command",
-        choices=["init", "setup-meu-pluggy"],
+        choices=["init", "setup-meu-pluggy", "import-sheet-history"],
         help="Inicializa o banco ou configura a sessão do Meu Pluggy",
     )
+    parser.add_argument("--file", help="Arquivo XLSX para importar o histórico")
+    parser.add_argument("--sheet", default="Listas de itens", help="Nome da aba de origem")
+    parser.add_argument("--year", type=int, default=2026, help="Ano dos meses da planilha")
+    parser.add_argument("--output", help="Arquivo JSON de saída; por padrão imprime no terminal")
     args = parser.parse_args()
-    if args.command == "init":
+    if args.command == "import-sheet-history":
+        if not args.file:
+            parser.error("import-sheet-history exige --file")
+        result = parse_xlsx(args.file, sheet_name=args.sheet, year=args.year)
+        serialized = dumps_result(result)
+        if args.output:
+            Path(args.output).write_text(serialized + "\n", encoding="utf-8")
+            print(f"Histórico salvo em {args.output}: {len(result.entries)} entradas, {len(result.issues)} avisos")
+        else:
+            print(serialized)
+    elif args.command == "init":
         settings = Settings.from_env()
         TransactionStore(settings.database_path)
         print(f"Banco inicializado em {settings.database_path}")

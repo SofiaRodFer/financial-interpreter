@@ -51,19 +51,19 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 
 ### Fase 3 — Interpretador histórico da planilha
 
-- [ ] Implementar leitor de XLSX local.
+- [x] Implementar leitor de XLSX local.
 - [ ] Implementar leitor Google Sheets com aba configurável, padrão `Listas de itens`.
-- [ ] Detectar merges e a hierarquia despesa → transação → subcategoria.
-- [ ] Detectar meses pelo cabeçalho mensal.
-- [ ] Ignorar linhas de total, percentuais e resumos.
-- [ ] Implementar parser aritmético seguro sem `eval`.
-- [ ] Decompor expressões aditivas em componentes individuais.
-- [ ] Avaliar subexpressões literais como `(244/3)`.
-- [ ] Marcar referências, funções não suportadas e inconsistências como ambíguas.
-- [ ] Validar a soma dos componentes contra o valor efetivo da célula.
-- [ ] Usar chave estável por planilha, aba, célula e índice de componente.
+- [x] Detectar a hierarquia despesa → transação → subcategoria a partir da estrutura de linhas mescladas.
+- [x] Detectar meses pelo cabeçalho mensal.
+- [x] Ignorar linhas de total, percentuais e resumos.
+- [x] Implementar parser aritmético seguro sem `eval`.
+- [x] Decompor expressões aditivas em componentes individuais.
+- [x] Avaliar subexpressões literais como `(244/3)`.
+- [x] Marcar referências, funções não suportadas e inconsistências como ambíguas.
+- [x] Validar a soma dos componentes contra o valor efetivo da célula.
+- [x] Usar chave estável por planilha, aba, célula e índice de componente.
 - [ ] Reconciliar alteração, inclusão e remoção de componentes sem duplicar.
-- [ ] Expor preview, relatório JSON e CSV.
+- [x] Expor preview e relatório JSON; CSV fica para a integração da tela.
 
 ### Fase 4 — Google Sheets `Transacoes`
 
