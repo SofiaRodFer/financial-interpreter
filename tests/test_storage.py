@@ -216,11 +216,14 @@ class StorageTests(unittest.TestCase):
 
             result = store.list()
             self.assertEqual(len(result), 1)
-            self.assertEqual(result[0].id, "legacy-id")
+            self.assertEqual(result[0].id, "api-id")
             self.assertEqual(result[0].source, "pluggy_api")
             self.assertEqual(result[0].category, "Alimentação")
             self.assertTrue(result[0].excluded)
             self.assertEqual(result[0].status, "excluded")
+            legacy_copy = store.get("legacy-id")
+            self.assertEqual(legacy_copy.status, "replaced")
+            self.assertEqual(legacy_copy.superseded_by, "api-id")
 
     def test_reconciled_api_record_accepts_one_day_timezone_difference(self):
         with TemporaryDirectory() as directory:
@@ -247,9 +250,10 @@ class StorageTests(unittest.TestCase):
 
             result = store.list()
             self.assertEqual(len(result), 1)
-            self.assertEqual(result[0].id, "legacy-id")
+            self.assertEqual(result[0].id, "api-id")
             self.assertEqual(result[0].source, "pluggy_api")
             self.assertEqual(result[0].occurred_on, date(2026, 8, 30))
+            self.assertEqual(store.get("legacy-id").status, "replaced")
 
     def test_reconciled_api_record_prioritizes_exact_description_over_ambiguous_tokens(self):
         with TemporaryDirectory() as directory:
@@ -325,6 +329,7 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(len(result), 1)
             self.assertEqual(result[0].id, "api-id")
             self.assertEqual(result[0].source, "pluggy_api")
+            self.assertEqual(store.get("legacy-id").status, "replaced")
 
     def test_reconciled_api_record_matches_exact_copy_even_if_collector_kind_differs(self):
         with TemporaryDirectory() as directory:
@@ -419,3 +424,4 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(result[0].category, "Alimentação")
             self.assertTrue(result[0].excluded)
             self.assertEqual(result[0].status, "excluded")
+            self.assertEqual(store.get("legacy-id").status, "replaced")

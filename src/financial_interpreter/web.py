@@ -47,6 +47,7 @@ def _serialize(transaction: Transaction) -> dict[str, Any]:
         "status": transaction.status,
         "excluded": transaction.excluded,
         "parent_id": transaction.parent_id,
+        "superseded_by": transaction.superseded_by,
         "occurred_at": transaction.occurred_at,
         "source_created_at": transaction.source_created_at,
         "source_updated_at": transaction.source_updated_at,

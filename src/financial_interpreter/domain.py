@@ -46,6 +46,7 @@ class Transaction:
     status: str = "pending"
     excluded: bool = False
     parent_id: str | None = None
+    superseded_by: str | None = None
     raw: dict[str, Any] = field(default_factory=dict)
     occurred_at: str | None = None
     source_created_at: str | None = None
@@ -93,7 +94,8 @@ class Transaction:
     def exportable(self) -> bool:
         return (
             not self.excluded
-            and self.status not in {"consolidated", "split"}
+            and self.status not in {"consolidated", "split", "replaced"}
+            and self.superseded_by is None
             and self.classification_origin in {"manual", "rule"}
             and bool(self.expense_category)
             and bool(self.transaction_category)

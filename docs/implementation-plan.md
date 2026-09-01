@@ -45,9 +45,9 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 - [x] Converter timestamps UTC para `America/Sao_Paulo`, preservando o original.
 - [x] Persistir contas retornadas pela API.
 - [x] Manter `paymentData`, `merchant`, `creditCardMetadata` e metadados de operação quando disponíveis.
-- [ ] Aplicar fallback somente quando a sincronização API falhar.
-- [ ] Reconciliar registros antigos do fallback somente com evidência forte, marcando substituição em vez de apagar.
-- [ ] Exibir fonte, status e detalhes técnicos para investigação de transações.
+- [x] Aplicar fallback somente quando a sincronização API falhar.
+- [x] Reconciliar registros antigos do fallback somente com evidência forte, marcando substituição em vez de apagar.
+- [x] Exibir fonte, status e detalhes técnicos para investigação de transações.
 
 ### Fase 3 — Interpretador histórico da planilha
 

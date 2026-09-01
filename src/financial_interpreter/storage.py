@@ -50,6 +50,7 @@ class TransactionStore:
                     status TEXT NOT NULL,
                     excluded INTEGER NOT NULL DEFAULT 0,
                     parent_id TEXT,
+                    superseded_by TEXT,
                     raw_json TEXT NOT NULL,
                     occurred_at TEXT,
                     source_created_at TEXT,
@@ -94,6 +95,7 @@ class TransactionStore:
                 "transaction_category",
                 "transaction_subcategory",
                 "classification_origin",
+                "superseded_by",
                 "occurred_at",
                 "source_created_at",
                 "source_updated_at",
@@ -305,7 +307,7 @@ class TransactionStore:
                     id, source, account_id, occurred_on, description, amount, currency,
                     external_id, source_key, source_category, category, expense_category,
                     transaction_category, transaction_subcategory, classification_origin,
-                    kind, status, excluded, parent_id, raw_json, occurred_at,
+                    kind, status, excluded, parent_id, superseded_by, raw_json, occurred_at,
                     source_created_at, source_updated_at, source_category_id,
                     provider_code, provider_id, operation_type,
                     operation_type_additional_info, payment_method, payer_name,
@@ -313,7 +315,14 @@ class TransactionStore:
                     merchant_cnpj, merchant_category, installment_number,
                     total_installments, total_amount, purchase_date, exported_at,
                     export_hash
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (
+                    ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?
+                )
                 ON CONFLICT(id) DO UPDATE SET
                     source=excluded.source,
                     account_id=excluded.account_id,
@@ -333,6 +342,7 @@ class TransactionStore:
                     status=excluded.status,
                     excluded=excluded.excluded,
                     parent_id=excluded.parent_id,
+                    superseded_by=excluded.superseded_by,
                     raw_json=excluded.raw_json,
                     occurred_at=excluded.occurred_at,
                     source_created_at=excluded.source_created_at,
@@ -377,6 +387,7 @@ class TransactionStore:
                     transaction.status,
                     int(transaction.excluded),
                     transaction.parent_id,
+                    transaction.superseded_by,
                     json.dumps(transaction.raw, ensure_ascii=False),
                     transaction.occurred_at,
                     transaction.source_created_at,
@@ -424,36 +435,75 @@ class TransactionStore:
         *,
         legacy_sources: tuple[str, ...] = (),
     ) -> None:
-        """Atualiza registros novos e reaproveita IDs de uma fonte legada quando possível.
+        """Atualiza registros novos e reconcilia uma fonte legada sem apagar histórico.
 
         A coleta antiga do Meu Pluggy não possuía o ID oficial da transação. Quando
         a API encontra uma transação com os mesmos dados básicos e descrição, ela
         passa a ser a representação oficial sem perder uma eventual edição local.
-        Registros ambíguos permanecem intactos para evitar juntar lançamentos
-        diferentes por engano.
+        O registro legado fica marcado como ``replaced`` para auditoria, mas não
+        aparece na listagem operacional nem pode ser exportado.
         """
         reconciled_ids: set[str] = set()
         for transaction in transactions:
             if legacy_sources:
-                transaction = self._reconcile_legacy(transaction, legacy_sources, reconciled_ids)
-                existing_api = self._get_by_source_key(transaction.source_key)
-                if existing_api and existing_api.id != transaction.id:
-                    legacy = self.get(transaction.id)
-                    if legacy:
+                matches = self._matching_rows(
+                    transaction,
+                    legacy_sources,
+                    excluded_ids=reconciled_ids,
+                )
+                if len(matches) == 1:
+                    legacy = self._from_row(matches[0])
+                    reconciled_ids.add(legacy.id)
+                    existing_api = self._get_by_source_key(transaction.source_key)
+                    if existing_api is None:
+                        self.upsert(
+                            replace(
+                                legacy,
+                                status="replaced",
+                                excluded=True,
+                                superseded_by=transaction.id,
+                            ),
+                            preserve_local=False,
+                        )
+                        transaction = replace(
+                            transaction,
+                            category=legacy.category or transaction.category,
+                            expense_category=legacy.expense_category or transaction.expense_category,
+                            transaction_category=legacy.transaction_category or transaction.transaction_category,
+                            transaction_subcategory=legacy.transaction_subcategory or transaction.transaction_subcategory,
+                            classification_origin=legacy.classification_origin or transaction.classification_origin,
+                            status=legacy.status if legacy.status not in {"pending", "replaced"} else transaction.status,
+                            excluded=legacy.excluded,
+                            parent_id=legacy.parent_id,
+                        )
+                    elif existing_api.id != legacy.id:
+                        if legacy.status != "replaced" or legacy.superseded_by != existing_api.id:
+                            self.upsert(
+                                replace(
+                                    legacy,
+                                    status="replaced",
+                                    excluded=True,
+                                    superseded_by=existing_api.id,
+                                ),
+                                preserve_local=False,
+                            )
                         transaction = replace(
                             transaction,
                             id=existing_api.id,
                             source_category=existing_api.source_category or transaction.source_category,
-                            category=legacy.category or existing_api.category or transaction.category,
-                            expense_category=legacy.expense_category or existing_api.expense_category or transaction.expense_category,
-                            transaction_category=legacy.transaction_category or existing_api.transaction_category or transaction.transaction_category,
-                            transaction_subcategory=legacy.transaction_subcategory or existing_api.transaction_subcategory or transaction.transaction_subcategory,
-                            classification_origin=legacy.classification_origin or existing_api.classification_origin or transaction.classification_origin,
-                            status=legacy.status if legacy.status != "pending" else existing_api.status,
-                            excluded=legacy.excluded or existing_api.excluded,
-                            parent_id=legacy.parent_id or existing_api.parent_id,
+                            category=existing_api.category or legacy.category or transaction.category,
+                            expense_category=existing_api.expense_category or legacy.expense_category or transaction.expense_category,
+                            transaction_category=existing_api.transaction_category or legacy.transaction_category or transaction.transaction_category,
+                            transaction_subcategory=existing_api.transaction_subcategory or legacy.transaction_subcategory or transaction.transaction_subcategory,
+                            classification_origin=existing_api.classification_origin or legacy.classification_origin or transaction.classification_origin,
+                            status=(
+                                legacy.status
+                                if legacy.status not in {"pending", "replaced"}
+                                else (existing_api.status if existing_api.status != "pending" else transaction.status)
+                            ),
+                            excluded=existing_api.excluded or legacy.excluded,
+                            parent_id=existing_api.parent_id or legacy.parent_id,
                         )
-                        self._delete_by_id(legacy.id)
             self.upsert(transaction)
 
     def _get_by_source_key(self, source_key: str) -> Transaction | None:
@@ -582,7 +632,13 @@ class TransactionStore:
             ).fetchone()
         return self._from_row(row) if row else None
 
-    def list(self, start: date | None = None, end: date | None = None) -> list[Transaction]:
+    def list(
+        self,
+        start: date | None = None,
+        end: date | None = None,
+        *,
+        include_replaced: bool = False,
+    ) -> list[Transaction]:
         clauses: list[str] = []
         params: list[str] = []
         if start:
@@ -591,6 +647,8 @@ class TransactionStore:
         if end:
             clauses.append("occurred_on <= ?")
             params.append(end.isoformat())
+        if not include_replaced:
+            clauses.append("status != 'replaced'")
         query = "SELECT * FROM transactions"
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
@@ -620,6 +678,7 @@ class TransactionStore:
             status=row["status"],
             excluded=bool(row["excluded"]),
             parent_id=row["parent_id"],
+            superseded_by=row["superseded_by"],
             raw=json.loads(row["raw_json"]),
             occurred_at=row["occurred_at"],
             source_created_at=row["source_created_at"],
