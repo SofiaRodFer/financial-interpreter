@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -67,7 +68,15 @@ class FakeSpreadsheets:
                             "data": [
                                 {
                                     "rowData": [
-                                        {"values": [{"userEnteredValue": {"stringValue": "Mês"}}]},
+                                        {
+                                            "values": [
+                                                {
+                                                    "userEnteredValue": {
+                                                        "stringValue": "Mês"
+                                                    }
+                                                }
+                                            ]
+                                        },
                                     ]
                                 }
                             ],
@@ -75,7 +84,9 @@ class FakeSpreadsheets:
                     ]
                 }
             )
-        return FakeRequest({"sheets": [{"properties": {"title": "Transacoes", "sheetId": 8}}]})
+        return FakeRequest(
+            {"sheets": [{"properties": {"title": "Transacoes", "sheetId": 8}}]}
+        )
 
     def values(self):
         return self._values
@@ -115,7 +126,9 @@ class GoogleSheetsTests(unittest.TestCase):
                 GoogleSheetsConfig("sheet-id", Path(directory) / "credentials.json"),
             )
             client._service = FakeService(rows)
-            self.assertEqual(client.sync_transactions([self.transaction()])["inserted"], 1)
+            self.assertEqual(
+                client.sync_transactions([self.transaction()])["inserted"], 1
+            )
             result = client.sync_transactions([self.transaction()])
             self.assertEqual(
                 result,
@@ -154,10 +167,28 @@ class GoogleSheetsTests(unittest.TestCase):
 
     def test_retries_transient_google_request(self):
         request = TransientRequest()
-        with patch("financial_interpreter.connectors.google_sheets.time.sleep") as sleep:
+        with patch(
+            "financial_interpreter.connectors.google_sheets.time.sleep"
+        ) as sleep:
             self.assertEqual(GoogleSheetsClient._execute(request), {"ok": True})
         self.assertEqual(request.calls, 3)
         self.assertEqual(sleep.call_count, 2)
+
+    def test_populated_sheet_updates_only_changed_row(self):
+        with TemporaryDirectory() as directory:
+            rows = []
+            client = GoogleSheetsClient(
+                MemorySecretStore(),
+                GoogleSheetsConfig("sheet-id", Path(directory) / "credentials.json"),
+            )
+            client._service = FakeService(rows)
+            item = self.transaction()
+            client.sync_transactions([item])
+            result = client.sync_transactions(
+                [replace(item, description="Mercado atualizado")]
+            )
+            self.assertEqual(result["inserted"], 0)
+            self.assertEqual(result["updated"], 1)
 
 
 if __name__ == "__main__":
