@@ -20,6 +20,10 @@ O primeiro núcleo já está implementado:
 - regras pessoais por nome exato, conteúdo, prefixo ou sufixo;
 - lançamentos manuais integrados às regras e ao mesmo fluxo de revisão;
 - templates persistidos para lançamentos manuais, com categoria e demais campos fixos reutilizáveis sem salvar o valor.
+- painel de análise financeira com rankings, transações ofensoras, evolução mensal,
+  projeções de planejamento e comparação de períodos;
+- preferências do painel para escolher seções e alternar entre gráficos de barras
+  e rosca, salvas localmente no navegador.
 
 A UI local já está disponível para revisão e exportação. Quando `PLUGGY_CLIENT_ID`,
 `PLUGGY_CLIENT_SECRET` e `PLUGGY_ITEM_IDS` estão preenchidos, a sincronização usa a
@@ -70,6 +74,12 @@ nas três etapas (categoria de transação, categoria de despesa e subcategoria)
 confira a prévia e use `Atualizar Google Sheets`. O envio grava somente os
 lançamentos tratados na aba `Transacoes`; reabrir, sincronizar ou exportar de
 novo é idempotente.
+
+Na aba `Análise`, o mesmo período selecionado pode ser explorado por totais,
+categorias de despesa, categorias de transação, subcategorias, evolução mensal e
+maiores gastos. A opção `Comparar períodos` adiciona um recorte de referência e
+mostra as variações. A projeção é uma estimativa baseada no ritmo observado, não
+um limite bancário nem uma previsão garantida de renda.
 
 ### Configurações
 

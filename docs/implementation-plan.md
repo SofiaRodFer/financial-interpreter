@@ -121,6 +121,18 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 - [x] Fazer smoke test da aplicação standalone.
 - [x] Atualizar README e documentação operacional.
 
+### Fase 9 — Análise financeira
+
+- [x] Criar endpoint dedicado para analisar o período selecionado sem alterar o conjunto de transações.
+- [x] Calcular entradas, despesas, saldo líquido, média de gasto e quantidade de lançamentos considerados.
+- [x] Exibir rankings por categoria de despesa, categoria de transação e subcategoria.
+- [x] Exibir transações ofensoras e evolução mensal do período.
+- [x] Criar projeção de ritmo mensal, entradas previstas, despesas previstas e disponibilidade após despesas fixas.
+- [x] Permitir comparação com outro período, mantendo os períodos separados e exibindo variações.
+- [x] Permitir escolher seções visíveis e gráfico de barras ou rosca, persistindo a preferência localmente.
+- [x] Usar a mesma seleção de período da aplicação e manter a interface responsiva.
+- [x] Ocultar UUIDs brutos de contas na tela de revisão, mantendo aliases e nomes legíveis.
+
 ## Verificação final executada em 2026-08-31
 
 - `57 passed` na suíte de testes unitários e de integração.
@@ -153,6 +165,16 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 - A árvore de classificação foi invertida para `subcategoria → categoria de
   transação → categoria de despesa`; somente os nós de subcategoria são
   elementos interativos.
+- O painel `Análise` foi adicionado à UI. Ele usa apenas transações válidas e
+  não desconsideradas, exclui autotransferências e lançamentos substituídos,
+  e não trata a categoria sugerida pela Pluggy como classificação autoritativa.
+- A API `/api/analysis` aceita o período principal e, opcionalmente, um período
+  de comparação. O painel apresenta KPIs, planejamento, rankings, evolução e
+  maiores gastos, com seções e modo de gráfico personalizáveis no navegador.
+- A revisão de transações não exibe mais o UUID bruto da conta: quando não há
+  alias ou nome conhecido, mostra `Conta sem nome`.
+- A suíte passou a contar `59` testes; o endpoint foi exercitado com dados reais
+  da base API-only e a UI foi validada com comparação de períodos e modo rosca.
 
 ## Contrato do importador histórico
 
