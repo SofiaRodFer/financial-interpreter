@@ -478,6 +478,18 @@ class TransactionStore:
         for transaction in transactions:
             self.upsert(transaction)
 
+    def delete_source(self, source: str) -> int:
+        """Remove registros de uma fonte que deixou de ser canônica.
+
+        A sincronização pela API oficial não deve manter cópias históricas do
+        coletor visual na lista operacional. A chamada é deliberadamente
+        explícita para que uma limpeza de fonte nunca aconteça durante um
+        ``upsert`` comum.
+        """
+        with self._connect() as connection:
+            cursor = connection.execute("DELETE FROM transactions WHERE source = ?", (source,))
+            return cursor.rowcount
+
     def upsert_many_fallback(
         self,
         transactions: Iterable[Transaction],

@@ -360,19 +360,19 @@ function renderClassificationTree(selected) {
   const tree = paths.length ? `
     <div class="tree-flow">
       <div class="tree-level">
-        <span class="tree-level-title">Categoria de despesa</span>
-        ${Object.keys(state.categoryCatalog).map((expense) => `<div class="tree-node tree-expense-node">${escapeHtml(expense)}</div>`).join("")}
+        <span class="tree-level-title">Subcategoria · destino</span>
+        ${paths.map(({ expense, transaction, subcategory }) => {
+          const enabled = treeLeafCompatible(selected, expense, transaction, subcategory);
+          return `<button class="tree-leaf ${enabled ? "compatible" : "incompatible"}" type="button" data-tree-expense="${escapeHtml(expense)}" data-tree-transaction="${escapeHtml(transaction)}" data-tree-subcategory="${escapeHtml(subcategory)}" ${enabled ? "" : "disabled"}>${escapeHtml(subcategory)}<small>${escapeHtml(expense)} › ${escapeHtml(transaction)}</small></button>`;
+        }).join("")}
       </div>
       <div class="tree-level">
         <span class="tree-level-title">Categoria de transação</span>
         ${paths.filter((path, index, all) => all.findIndex((candidate) => candidate.expense === path.expense && candidate.transaction === path.transaction) === index).map((path) => `<div class="tree-node tree-transaction-node"><small>${escapeHtml(path.expense)}</small><strong>${escapeHtml(path.transaction)}</strong></div>`).join("")}
       </div>
       <div class="tree-level">
-        <span class="tree-level-title">Subcategoria · destino</span>
-        ${paths.map(({ expense, transaction, subcategory }) => {
-          const enabled = treeLeafCompatible(selected, expense, transaction, subcategory);
-          return `<button class="tree-leaf ${enabled ? "compatible" : "incompatible"}" type="button" data-tree-expense="${escapeHtml(expense)}" data-tree-transaction="${escapeHtml(transaction)}" data-tree-subcategory="${escapeHtml(subcategory)}" ${enabled ? "" : "disabled"}>${escapeHtml(subcategory)}<small>${escapeHtml(expense)} › ${escapeHtml(transaction)}</small></button>`;
-        }).join("")}
+        <span class="tree-level-title">Categoria de despesa</span>
+        ${Object.keys(state.categoryCatalog).map((expense) => `<div class="tree-node tree-expense-node">${escapeHtml(expense)}</div>`).join("")}
       </div>
     </div>` : `<div class="tree-placeholder">Selecione ou arraste uma transação para liberar os destinos compatíveis.</div>`;
   root.innerHTML = tree;

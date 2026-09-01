@@ -670,7 +670,10 @@ def create_app(
             normalized = apply_rules([
                 normalize_transaction(
                     raw,
-                    source=str(raw.get("source") or "meu_pluggy"),
+                    source=str(
+                        raw.get("source")
+                        or ("pluggy_api" if active_mode == "api" else "meu_pluggy")
+                    ),
                     account_id=str(raw.get("account_id") or "unknown"),
                 )
                 for raw in result.records
@@ -679,7 +682,11 @@ def create_app(
             for account in getattr(result, "accounts", []):
                 store.save_account(account)
             if active_mode == "api":
-                store.upsert_many_reconciled(normalized, legacy_sources=("meu_pluggy",))
+                # A API oficial é a única fonte canônica quando responde com
+                # sucesso. Não misture registros antigos do Playwright, pois
+                # eles podem ser cópias com data/descrição diferentes.
+                store.delete_source("meu_pluggy")
+                store.upsert_many(normalized)
             else:
                 store.upsert_many_fallback(normalized, primary_sources=("pluggy_api",))
             return {

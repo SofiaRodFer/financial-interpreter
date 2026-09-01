@@ -135,7 +135,7 @@ select { appearance: none; padding-right: 36px; background-image: linear-gradien
 .destination-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-column: 1 / -1; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #f8faf8; }
 .destination-group h4 { grid-column: 1 / -1; margin: 0 0 3px; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
 .classification-tree { max-height: 610px; overflow: auto; padding: 3px 3px 12px; }
-.tree-flow { display: grid; grid-template-columns: minmax(175px, .7fr) minmax(220px, .9fr) minmax(260px, 1.1fr); gap: 28px; min-width: 700px; }
+.tree-flow { display: grid; grid-template-columns: minmax(260px, 1.1fr) minmax(220px, .9fr) minmax(175px, .7fr); gap: 28px; min-width: 700px; }
 .tree-level { position: relative; display: grid; align-content: start; gap: 8px; }
 .tree-level:not(:last-child)::after { position: absolute; top: 50%; right: -20px; color: #9fcbb5; content: "→"; font-size: 22px; font-weight: 800; }
 .tree-level-title { margin-bottom: 2px; color: var(--muted); font-size: 10px; font-weight: 850; letter-spacing: .07em; text-transform: uppercase; }

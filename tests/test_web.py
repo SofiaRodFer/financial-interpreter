@@ -302,15 +302,27 @@ class WebTests(unittest.TestCase):
             browser = GuardBrowserConnector()
             keychain = MemorySecretStore()
             keychain.set("email", "user@example.test")
+            store = TransactionStore(settings.database_path)
+            store.upsert(
+                Transaction(
+                    id="legacy-fallback",
+                    source="meu_pluggy",
+                    account_id="legacy-account",
+                    occurred_on=date(2026, 8, 29),
+                    description="Cópia antiga do fallback",
+                    amount=Decimal("99.00"),
+                )
+            )
             with patch("financial_interpreter.web.Settings.from_env", return_value=settings), patch(
                 "financial_interpreter.web.PluggyApiConnector", return_value=api
             ), patch(
                 "financial_interpreter.web.MeuPluggyBrowserConnector", return_value=browser
             ), patch("financial_interpreter.web.MacOSKeychain", return_value=keychain):
-                app = create_app(store=TransactionStore(settings.database_path))
+                app = create_app(store=store)
                 route = next(route for route in app.routes if route.path == "/api/sync")
                 result = asyncio.run(route.endpoint())
 
             self.assertEqual(result["source"], "api")
             self.assertEqual(api.calls, 1)
             self.assertEqual(browser.calls, 0)
+            self.assertEqual({item.source for item in store.list()}, {"pluggy_api"})
