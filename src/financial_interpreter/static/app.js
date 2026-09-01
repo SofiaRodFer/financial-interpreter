@@ -210,6 +210,8 @@ function renderAnalysisTimeline(rows) {
 }
 
 function renderAnalysis() {
+  const compareControls = $("#analysisCompareControls");
+  if (compareControls) compareControls.hidden = !state.analysisCompare;
   const data = state.analysis;
   const current = data?.current;
   if (!current) return;
