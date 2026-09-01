@@ -1,4 +1,4 @@
-const state = { transactions: [], selected: new Set(), selectedFiles: [], categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
+const state = { transactions: [], selected: new Set(), selectedFiles: [], categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
 const $ = (selector) => document.querySelector(selector);
 
 function today() {
@@ -63,7 +63,9 @@ function displayDate(value) {
 
 function accountLabel(item) {
   const account = state.accounts.find((candidate) => candidate.account_id === item.account_id);
-  return account?.alias || account?.marketing_name || account?.api_name || account?.institution || item.account_id;
+  const known = account?.alias || account?.marketing_name || account?.api_name || account?.institution;
+  if (known) return known;
+  return /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(String(item.account_id || "")) ? "Conta sem nome" : (item.account_id || "Conta sem nome");
 }
 
 function classificationPath(item) {
@@ -92,7 +94,7 @@ function renderTable() {
       <td><input class="row-check" type="checkbox" data-id="${escapeHtml(item.id)}" ${state.selected.has(item.id) ? "checked" : ""} /></td>
       <td>${escapeHtml(displayDate(item.date))}</td>
       <td><div class="description">${escapeHtml(item.description)}</div><div class="muted">${escapeHtml(item.source)}</div></td>
-      <td><div>${escapeHtml(accountLabel(item))}</div><small class="muted">${escapeHtml(item.account_id)}</small></td>
+      <td>${escapeHtml(accountLabel(item))}</td>
       <td><div class="category-cell"><span class="readonly-category">${escapeHtml(classificationPath(item))}</span>${item.source_category ? `<small>Sugestão Pluggy: ${escapeHtml(item.source_category)}</small>` : ""}</div></td>
       <td class="amount ${Number(item.amount) >= 0 ? "credit" : ""}">${amount(item.amount)}</td>
       <td><span class="badge ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span></td>
@@ -112,6 +114,185 @@ function renderTable() {
   }));
 }
 
+function isoDateFromLocal(value) {
+  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+}
+
+function shiftIsoDate(value, days) {
+  const dateValue = new Date(`${value}T12:00:00`);
+  dateValue.setDate(dateValue.getDate() + days);
+  return isoDateFromLocal(dateValue);
+}
+
+function setPreviousAnalysisPeriod() {
+  const start = $("#startDate").value;
+  const end = $("#endDate").value;
+  if (!start || !end) return;
+  const startValue = new Date(`${start}T12:00:00`);
+  const endValue = new Date(`${end}T12:00:00`);
+  const days = Math.max(1, Math.round((endValue - startValue) / 86400000) + 1);
+  const comparisonEnd = shiftIsoDate(start, -1);
+  $("#analysisCompareEnd").value = comparisonEnd;
+  $("#analysisCompareStart").value = shiftIsoDate(comparisonEnd, -(days - 1));
+}
+
+function analysisPercent(current, previous) {
+  if (previous === 0) return current === 0 ? "0%" : "novo";
+  return `${Math.round(((current - previous) / Math.abs(previous)) * 100)}%`;
+}
+
+function renderAnalysisDelta(selector, currentValue, comparisonValue, kind) {
+  const node = $(selector);
+  if (!node) return;
+  node.className = "analysis-delta";
+  if (!state.analysisCompare || comparisonValue === undefined || comparisonValue === null) {
+    node.textContent = "No período selecionado";
+    return;
+  }
+  const current = Number(currentValue || 0);
+  const previous = Number(comparisonValue || 0);
+  const delta = current - previous;
+  const sign = delta > 0 ? "+" : "";
+  node.textContent = `${sign}${amount(delta)} · ${analysisPercent(current, previous)}`;
+  const positiveIsGood = kind !== "expense";
+  const isGood = delta === 0 || (delta > 0) === positiveIsGood;
+  node.classList.add(isGood ? "good" : "bad");
+}
+
+function colorForChart(index) {
+  return ["#16795a", "#4ba47f", "#83c29d", "#d3a348", "#d47f65", "#6f8bb8", "#a876a8", "#7c8c84"][index % 8];
+}
+
+function comparisonRowsByName(rows) {
+  return new Map((rows || []).map((row) => [row.name, row]));
+}
+
+function renderRankingChart(selector, rows, comparisonRows, mode) {
+  const root = $(selector);
+  const visibleRows = (rows || []).slice(0, 8);
+  if (!visibleRows.length) {
+    root.innerHTML = `<div class="analysis-empty">Nenhum gasto categorizado neste período.</div>`;
+    return;
+  }
+  const total = visibleRows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+  const comparison = comparisonRowsByName(comparisonRows);
+  if (mode === "donut") {
+    let cursor = 0;
+    const segments = visibleRows.map((row, index) => {
+      const start = cursor;
+      cursor += Number(row.amount || 0) / Math.max(total, 0.01) * 100;
+      return `${colorForChart(index)} ${start}% ${cursor}%`;
+    });
+    root.innerHTML = `<div class="donut-layout"><div class="analysis-donut" style="background: conic-gradient(${segments.join(", ")})"><div><strong>${amount(total)}</strong><span>total</span></div></div><div class="donut-legend">${visibleRows.map((row, index) => { const old = comparison.get(row.name); return `<div class="donut-legend-row"><i style="background:${colorForChart(index)}"></i><span>${escapeHtml(row.name)}</span><strong>${row.share}%</strong>${old ? `<small>${amount(old.amount)} antes</small>` : ""}</div>`; }).join("")}</div></div>`;
+    return;
+  }
+  const max = Math.max(...visibleRows.map((row) => Number(row.amount || 0)), 0.01);
+  root.innerHTML = `<div class="bar-chart">${visibleRows.map((row, index) => {
+    const old = comparison.get(row.name);
+    const oldAmount = old ? Number(old.amount || 0) : null;
+    return `<div class="rank-row"><div class="rank-label"><strong>${escapeHtml(row.name)}</strong><span>${amount(row.amount)} · ${row.share}%</span></div><div class="rank-track"><span style="width:${Math.max(3, Number(row.amount || 0) / max * 100)}%;background:${colorForChart(index)}"></span>${old ? `<i style="width:${Math.max(2, oldAmount / max * 100)}%" title="Comparação: ${amount(old.amount)}"></i>` : ""}</div>${old ? `<small class="rank-comparison">antes: ${amount(old.amount)}</small>` : ""}</div>`;
+  }).join("")}</div>`;
+}
+
+function monthLabel(period) {
+  const value = new Date(`${period}-01T12:00:00`);
+  return value.toLocaleDateString("pt-BR", { month: "short" }).replace(".", "");
+}
+
+function renderAnalysisTimeline(rows) {
+  const root = $("#analysisTimelineChart");
+  if (!rows?.length) {
+    root.innerHTML = `<div class="analysis-empty">Não há evolução mensal para este recorte.</div>`;
+    return;
+  }
+  const max = Math.max(...rows.flatMap((row) => [Number(row.expenses || 0), Number(row.income || 0)]), 0.01);
+  root.innerHTML = `<div class="timeline-chart">${rows.map((row) => `<div class="timeline-column"><div class="timeline-bars"><span class="timeline-bar expense" style="height:${Math.max(3, Number(row.expenses || 0) / max * 100)}%" title="Gastos: ${amount(row.expenses)}"></span><span class="timeline-bar income" style="height:${Math.max(3, Number(row.income || 0) / max * 100)}%" title="Entradas: ${amount(row.income)}"></span></div><strong>${monthLabel(row.period)}</strong><small>${amount(row.net)}</small></div>`).join("")}</div>`;
+}
+
+function renderAnalysis() {
+  const data = state.analysis;
+  const current = data?.current;
+  if (!current) return;
+  const comparison = data.comparison;
+  const summary = current.summary;
+  const comparisonSummary = comparison?.summary;
+  $("#analysisPeriodContext").textContent = `${displayDate(current.period.start)} até ${displayDate(current.period.end)} · ${summary.transaction_count} transações consideradas`;
+  $("#analysisExpenseTotal").textContent = amount(summary.expense_total);
+  $("#analysisIncomeTotal").textContent = amount(summary.income_total);
+  $("#analysisNetTotal").textContent = amount(summary.net_total);
+  $("#analysisAverageExpense").textContent = amount(summary.average_expense);
+  renderAnalysisDelta("#analysisExpenseDelta", summary.expense_total, comparisonSummary?.expense_total, "expense");
+  renderAnalysisDelta("#analysisIncomeDelta", summary.income_total, comparisonSummary?.income_total, "income");
+  renderAnalysisDelta("#analysisNetDelta", summary.net_total, comparisonSummary?.net_total, "net");
+  renderAnalysisDelta("#analysisAverageDelta", summary.average_expense, comparisonSummary?.average_expense, "expense");
+
+  const planning = current.planning;
+  $("#analysisForecastExpenses").textContent = amount(planning.forecast_expenses);
+  $("#analysisForecastIncome").textContent = planning.income_available ? amount(planning.forecast_income) : "Sem entradas";
+  $("#analysisForecastBalance").textContent = planning.income_available ? amount(planning.forecast_balance) : "—";
+  $("#analysisAvailableAfterFixed").textContent = planning.income_available ? amount(planning.available_after_fixed) : "—";
+  $("#analysisPlanningBasis").textContent = `Base: ${current.period.days} dias`;
+  $("#analysisPlanningNote").textContent = planning.income_available
+    ? "A projeção usa o ritmo mensal observado no período. É uma referência para planejamento, não um limite bancário."
+    : "Não há entradas no recorte. Registre ou selecione um período com receitas para estimar quanto ficará disponível depois das despesas fixas.";
+
+  const ranking = current.rankings;
+  const comparisonRanking = comparison?.rankings || {};
+  $("#analysisExpenseCategoryTotal").textContent = `${summary.expense_count} gastos`;
+  $("#analysisTransactionCategoryTotal").textContent = `${summary.expense_count} gastos`;
+  renderRankingChart("#analysisExpenseCategoryChart", ranking.expense_category, comparisonRanking.expense_category, state.analysisChartMode);
+  renderRankingChart("#analysisTransactionCategoryChart", ranking.transaction_category, comparisonRanking.transaction_category, state.analysisChartMode);
+  renderRankingChart("#analysisSubcategoryChart", ranking.subcategory, comparisonRanking.subcategory, state.analysisChartMode);
+  renderAnalysisTimeline(current.timeline);
+
+  const offenders = current.offending_transactions || [];
+  $("#analysisOffendersEmpty").hidden = offenders.length > 0;
+  $("#analysisOffendersBody").innerHTML = offenders.map((item) => `<tr><td><strong>${escapeHtml(item.description || "Sem descrição")}</strong><small>${escapeHtml(item.source || "")}</small></td><td>${escapeHtml(item.category_path)}</td><td>${escapeHtml(displayDate(item.date))}</td><td class="amount">${amount(item.amount)}</td></tr>`).join("");
+  applyAnalysisVisibility();
+}
+
+function applyAnalysisVisibility() {
+  document.querySelectorAll("[data-analysis-toggle]").forEach((input) => {
+    const key = input.dataset.analysisToggle;
+    input.checked = state.analysisSections[key] !== false;
+    const panel = document.querySelector(`[data-analysis-panel="${key}"]`);
+    if (panel) panel.hidden = !input.checked;
+  });
+}
+
+function loadAnalysisPreferences() {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem("financial-interpreter-analysis") || "{}");
+    if (saved.sections && typeof saved.sections === "object") state.analysisSections = { ...state.analysisSections, ...saved.sections };
+    if (["bars", "donut"].includes(saved.chartMode)) state.analysisChartMode = saved.chartMode;
+  } catch (_error) { /* Preferir os padrões se o armazenamento local estiver indisponível. */ }
+  $("#analysisChartMode").value = state.analysisChartMode;
+  applyAnalysisVisibility();
+}
+
+function saveAnalysisPreferences() {
+  try { window.localStorage.setItem("financial-interpreter-analysis", JSON.stringify({ sections: state.analysisSections, chartMode: state.analysisChartMode })); }
+  catch (_error) { /* A personalização continua válida durante a sessão. */ }
+}
+
+async function loadAnalysis() {
+  const start = $("#startDate").value;
+  const end = $("#endDate").value;
+  if (!start || !end) return;
+  if (state.analysisCompare && (!$("#analysisCompareStart").value || !$("#analysisCompareEnd").value)) setPreviousAnalysisPeriod();
+  const query = new URLSearchParams({ start, end });
+  if (state.analysisCompare) {
+    query.set("compare_start", $("#analysisCompareStart").value);
+    query.set("compare_end", $("#analysisCompareEnd").value);
+  }
+  $("#analysisRefreshBtn").disabled = true;
+  try {
+    state.analysis = await request(`/api/analysis?${query}`);
+    renderAnalysis();
+  } catch (error) { showMessage(`Não foi possível carregar a análise: ${error.message}`, true); }
+  finally { $("#analysisRefreshBtn").disabled = false; }
+}
+
 async function loadTransactions() {
   const start = $("#startDate").value;
   const end = $("#endDate").value;
@@ -124,6 +305,7 @@ async function loadTransactions() {
   renderSummary();
   renderTable();
   renderClassification();
+  if (!$("#analysisView").hidden) loadAnalysis();
 }
 
 async function loadAccounts() {
@@ -769,10 +951,11 @@ $("#clearBtn").addEventListener("click", () => { state.selected.clear(); renderS
 $("#selectAll").addEventListener("change", (event) => { state.transactions.forEach((item) => event.target.checked ? state.selected.add(item.id) : state.selected.delete(item.id)); renderSummary(); renderTable(); });
 
 function setView(view) {
-  const views = { review: "#reviewView", import: "#importView", classification: "#classificationView", rules: "#rulesView", manual: "#manualView", settings: "#settingsView" };
+  const views = { review: "#reviewView", analysis: "#analysisView", import: "#importView", classification: "#classificationView", rules: "#rulesView", manual: "#manualView", settings: "#settingsView" };
   Object.entries(views).forEach(([name, selector]) => { $(selector).hidden = name !== view; });
   document.querySelectorAll("[data-view-tab]").forEach((tab) => tab.classList.toggle("active", tab.dataset.viewTab === view));
   if (view === "classification") renderClassification();
+  if (view === "analysis") loadAnalysis();
 }
 
 function resetManualForm() {
@@ -793,6 +976,13 @@ $("#processPdfsBtn").addEventListener("click", processPdfs);
 $("#importLocalBtn").addEventListener("click", processLocalPdfs);
 $("#refreshClassificationBtn").addEventListener("click", () => loadTransactions().catch((error) => showMessage(error.message, true)));
 $("#classificationViewMode").addEventListener("change", (event) => { state.classificationView = event.target.value; state.classificationSelectedId = null; renderClassification(); });
+$("#analysisCompareToggle").addEventListener("change", (event) => { state.analysisCompare = event.target.checked; if (state.analysisCompare) setPreviousAnalysisPeriod(); renderAnalysis(); loadAnalysis(); });
+$("#analysisRefreshBtn").addEventListener("click", () => loadAnalysis());
+$("#analysisPreviousPeriodBtn").addEventListener("click", () => { setPreviousAnalysisPeriod(); loadAnalysis(); });
+$("#analysisCompareStart").addEventListener("change", () => { if (state.analysisCompare) loadAnalysis(); });
+$("#analysisCompareEnd").addEventListener("change", () => { if (state.analysisCompare) loadAnalysis(); });
+$("#analysisChartMode").addEventListener("change", (event) => { state.analysisChartMode = event.target.value; saveAnalysisPreferences(); renderAnalysis(); });
+document.querySelectorAll("[data-analysis-toggle]").forEach((input) => input.addEventListener("change", (event) => { state.analysisSections[event.target.dataset.analysisToggle] = event.target.checked; saveAnalysisPreferences(); applyAnalysisVisibility(); }));
 $("#importSheetHistoryBtn").addEventListener("click", importSheetHistory);
 $("#settingsForm").addEventListener("submit", saveSettings);
 $("#testConnectionsBtn").addEventListener("click", testConnections);
@@ -844,6 +1034,7 @@ $("#ruleForm").addEventListener("submit", async (event) => {
   } catch (error) { showMessage(`Não foi possível criar a regra: ${error.message}`, true); }
 });
 resetManualForm();
+loadAnalysisPreferences();
 
 async function initialize() {
   await Promise.all([loadHealth(), loadTransactions(), loadCategories(), loadRules(), loadManualTemplates(), loadAccounts(), loadSettings()]);

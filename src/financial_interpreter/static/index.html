@@ -42,6 +42,7 @@
 
       <nav class="view-tabs" aria-label="Seções da aplicação">
         <button class="tab-button active" data-view-tab="review" type="button">Revisar transações</button>
+        <button class="tab-button" data-view-tab="analysis" type="button">Análise</button>
         <button class="tab-button" data-view-tab="import" type="button">Importar dados</button>
         <button class="tab-button" data-view-tab="classification" type="button">Categorizar</button>
           <button class="tab-button" data-view-tab="rules" type="button">Regras</button>
@@ -103,6 +104,98 @@
             <h3>Nenhuma transação carregada</h3>
             <p>Sincronize o Meu Pluggy ou selecione outro período para começar.</p>
           </div>
+        </div>
+      </section>
+
+      <section id="analysisView" class="panel" hidden>
+        <div class="panel-heading analysis-heading">
+          <div>
+            <p class="eyebrow">LEITURA FINANCEIRA</p>
+            <h2>Seu dinheiro em perspectiva</h2>
+            <p id="analysisPeriodContext" class="panel-description">Selecione um período na tela de revisão para começar.</p>
+          </div>
+          <div class="analysis-heading-actions">
+            <label class="analysis-compare-toggle"><input id="analysisCompareToggle" type="checkbox" /> Comparar períodos</label>
+            <button id="analysisRefreshBtn" class="button secondary" type="button">Atualizar análise</button>
+          </div>
+        </div>
+
+        <div id="analysisCompareControls" class="analysis-compare-controls" hidden>
+          <div>
+            <span class="step-kicker">PERÍODO DE REFERÊNCIA</span>
+            <strong>Compare com outro recorte</strong>
+            <p>Use o mesmo intervalo do mês anterior ou escolha datas próprias.</p>
+          </div>
+          <label>De <input id="analysisCompareStart" type="date" /></label>
+          <label>Até <input id="analysisCompareEnd" type="date" /></label>
+          <button id="analysisPreviousPeriodBtn" class="button ghost" type="button">Período anterior</button>
+        </div>
+
+        <div class="analysis-customize">
+          <div>
+            <span class="step-kicker">PERSONALIZAR VISÃO</span>
+            <strong>Escolha o que acompanhar</strong>
+          </div>
+          <label><input type="checkbox" data-analysis-toggle="summary" checked /> Resumo</label>
+          <label><input type="checkbox" data-analysis-toggle="planning" checked /> Planejamento</label>
+          <label><input type="checkbox" data-analysis-toggle="categories" checked /> Categorias</label>
+          <label><input type="checkbox" data-analysis-toggle="subcategories" checked /> Subcategorias</label>
+          <label><input type="checkbox" data-analysis-toggle="timeline" checked /> Evolução</label>
+          <label><input type="checkbox" data-analysis-toggle="offenders" checked /> Ofensoras</label>
+          <label class="analysis-chart-mode">Gráficos
+            <select id="analysisChartMode">
+              <option value="bars" selected>Barras</option>
+              <option value="donut">Rosca</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="analysisDashboard" class="analysis-dashboard">
+          <section class="analysis-section" data-analysis-panel="summary">
+            <div class="analysis-kpi-grid">
+              <article class="analysis-kpi analysis-kpi-expense"><span>Gastos no período</span><strong id="analysisExpenseTotal">—</strong><small id="analysisExpenseDelta"></small></article>
+              <article class="analysis-kpi analysis-kpi-income"><span>Entradas</span><strong id="analysisIncomeTotal">—</strong><small id="analysisIncomeDelta"></small></article>
+              <article class="analysis-kpi"><span>Resultado líquido</span><strong id="analysisNetTotal">—</strong><small id="analysisNetDelta"></small></article>
+              <article class="analysis-kpi"><span>Gasto médio</span><strong id="analysisAverageExpense">—</strong><small id="analysisAverageDelta"></small></article>
+            </div>
+          </section>
+
+          <section class="analysis-section" data-analysis-panel="planning">
+            <div class="analysis-section-heading">
+              <div><span class="step-kicker">PRÓXIMO MÊS</span><h3>Um limite para se planejar</h3></div>
+              <span id="analysisPlanningBasis" class="analysis-section-note"></span>
+            </div>
+            <div class="planning-grid">
+              <article class="planning-card accent"><span>Gastos projetados</span><strong id="analysisForecastExpenses">—</strong><small>ritmo mensal do período</small></article>
+              <article class="planning-card"><span>Entradas projetadas</span><strong id="analysisForecastIncome">—</strong><small>média mensal observada</small></article>
+              <article class="planning-card"><span>Saldo projetado</span><strong id="analysisForecastBalance">—</strong><small>entradas menos gastos</small></article>
+              <article class="planning-card"><span>Após despesas fixas</span><strong id="analysisAvailableAfterFixed">—</strong><small>espaço estimado para variáveis</small></article>
+            </div>
+            <p id="analysisPlanningNote" class="analysis-note"></p>
+          </section>
+
+          <section class="analysis-section" data-analysis-panel="categories">
+            <div class="analysis-section-heading"><div><span class="step-kicker">RANKING DE GASTOS</span><h3>Onde seu dinheiro está indo</h3></div><span class="analysis-section-note">por categoria</span></div>
+            <div class="analysis-chart-grid">
+              <article class="analysis-chart-card"><div class="chart-card-heading"><h4>Categoria de despesa</h4><span id="analysisExpenseCategoryTotal"></span></div><div id="analysisExpenseCategoryChart" class="analysis-chart"></div></article>
+              <article class="analysis-chart-card"><div class="chart-card-heading"><h4>Categoria de transação</h4><span id="analysisTransactionCategoryTotal"></span></div><div id="analysisTransactionCategoryChart" class="analysis-chart"></div></article>
+            </div>
+          </section>
+
+          <section class="analysis-section" data-analysis-panel="subcategories">
+            <div class="analysis-section-heading"><div><span class="step-kicker">DETALHAMENTO</span><h3>Subcategorias que mais pesam</h3></div><span class="analysis-section-note">top 8</span></div>
+            <article class="analysis-chart-card"><div id="analysisSubcategoryChart" class="analysis-chart"></div></article>
+          </section>
+
+          <section class="analysis-section" data-analysis-panel="timeline">
+            <div class="analysis-section-heading"><div><span class="step-kicker">EVOLUÇÃO</span><h3>Gastos e entradas ao longo do tempo</h3></div><span class="analysis-legend"><i class="legend-expense"></i> gastos <i class="legend-income"></i> entradas</span></div>
+            <article class="analysis-chart-card"><div id="analysisTimelineChart" class="analysis-timeline"></div></article>
+          </section>
+
+          <section class="analysis-section" data-analysis-panel="offenders">
+            <div class="analysis-section-heading"><div><span class="step-kicker">ATENÇÃO</span><h3>Transações ofensoras</h3></div><span class="analysis-section-note">maiores gastos individuais</span></div>
+            <div class="analysis-offenders-wrap"><table class="analysis-offenders"><thead><tr><th>Transação</th><th>Categoria</th><th>Data</th><th>Valor</th></tr></thead><tbody id="analysisOffendersBody"></tbody></table><div id="analysisOffendersEmpty" class="analysis-empty" hidden>Nenhum gasto encontrado neste período.</div></div>
+          </section>
         </div>
       </section>
 
