@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Interpretador Financeiro</title>
-    <link rel="stylesheet" href="/static/styles.css?v=20260830-4" />
+    <link rel="stylesheet" href="/static/styles.css?v=20260831-1" />
   </head>
   <body>
     <main class="shell">
@@ -211,17 +211,40 @@
           </div>
         </div>
         <form id="manualForm" class="manual-form redesigned-form">
+          <div class="manual-template-section">
+            <div class="form-section-heading">
+              <span>Usar um template</span>
+              <small>Reaproveite os campos fixos e informe apenas o valor.</small>
+            </div>
+            <div class="manual-template-controls">
+              <label class="field-label template-select-label">Template
+                <select id="manualTemplate">
+                  <option value="">Sem template</option>
+                </select>
+              </label>
+              <div class="template-actions">
+                <button id="saveManualTemplateBtn" class="button secondary" type="button">Salvar campos como template</button>
+                <button id="deleteManualTemplateBtn" class="button ghost" type="button" disabled>Excluir template</button>
+              </div>
+            </div>
+            <p class="template-hint">O valor nunca é salvo no template. Ao concluir um lançamento com template, somente o campo de valor será limpo.</p>
+          </div>
           <div class="manual-form-section">
             <div class="form-section-heading"><span>Informações do lançamento</span><small>Preencha somente os dados que aparecem no extrato.</small></div>
             <div class="form-grid manual-primary-grid">
-            <label class="field-label">Data da transação <input id="manualDate" name="date" type="date" required /></label>
-            <label class="field-label">Tipo de lançamento
-              <select id="manualDirection" name="direction">
-                <option value="debit">Despesa</option>
-                <option value="credit">Receita / crédito</option>
-              </select>
-            </label>
-            <label class="field-label value-field">Valor <span class="currency-input"><span>R$</span><input id="manualAmount" name="amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0,00" required /></span></label>
+              <label class="field-label">Data da transação <input id="manualDate" name="date" type="date" required /></label>
+              <label class="field-label">Tipo de lançamento
+                <select id="manualDirection" name="direction">
+                  <option value="debit">Despesa</option>
+                  <option value="credit">Receita / crédito</option>
+                </select>
+              </label>
+              <label class="field-label value-field">Valor <span class="currency-input"><span>R$</span><input id="manualAmount" name="amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0,00" required /></span></label>
+              <label class="field-label">Categoria do lançamento
+                <select id="manualCategory" name="category">
+                  <option value="">Sem categoria</option>
+                </select>
+              </label>
             </div>
           </div>
           <div class="manual-form-section">
@@ -243,6 +266,6 @@
         <span id="lastAction">Pronto para começar</span>
       </footer>
     </main>
-    <script src="/static/app.js?v=20260830-4"></script>
+    <script src="/static/app.js?v=20260831-1"></script>
   </body>
 </html>

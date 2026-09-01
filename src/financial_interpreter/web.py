@@ -22,6 +22,7 @@ from .connectors.meu_pluggy import (
 )
 from .connectors.pluggy_api import PluggyApiConfig, PluggyApiConnector
 from .domain import SplitPart, Transaction, join_transactions, split_transaction
+from .manual_templates import ManualTemplate
 from .normalization import normalize_transaction
 from .secrets import MacOSKeychain
 from .storage import TransactionStore
@@ -47,6 +48,19 @@ def _serialize(transaction: Transaction) -> dict[str, Any]:
         "excluded": transaction.excluded,
         "parent_id": transaction.parent_id,
         "exportable": transaction.exportable,
+    }
+
+
+def _serialize_template(template: ManualTemplate) -> dict[str, Any]:
+    return {
+        "id": template.id,
+        "name": template.name,
+        "date": template.occurred_on.isoformat(),
+        "description": template.description,
+        "direction": template.direction,
+        "account_id": template.account_id,
+        "category": template.category,
+        "enabled": template.enabled,
     }
 
 
@@ -84,6 +98,14 @@ def create_app(
         date: date
         description: str
         amount: str
+        direction: str = "debit"
+        account_id: str = "manual"
+        category: str | None = None
+
+    class ManualTemplateRequest(BaseModel):
+        name: str
+        date: date
+        description: str
         direction: str = "debit"
         account_id: str = "manual"
         category: str | None = None
@@ -273,6 +295,39 @@ def create_app(
         affected = reapply_rules_to_existing()
         return {"status": "deleted", "affected": affected}
 
+    @app.get("/api/manual-templates")
+    def manual_templates():
+        return {"items": [_serialize_template(item) for item in store.list_manual_templates()]}
+
+    @app.post("/api/manual-templates")
+    def create_manual_template(request: ManualTemplateRequest):
+        name = request.name.strip()
+        description = request.description.strip()
+        account_id = request.account_id.strip() or "manual"
+        direction = request.direction.strip().lower()
+        if not name:
+            raise HTTPException(status_code=400, detail="Informe um nome para o template")
+        if not description:
+            raise HTTPException(status_code=400, detail="Informe uma descrição")
+        if direction not in {"debit", "credit"}:
+            raise HTTPException(status_code=400, detail="Tipo de lançamento inválido")
+        template = ManualTemplate.create(
+            name=name,
+            occurred_on=request.date,
+            description=description,
+            direction=direction,
+            account_id=account_id,
+            category=request.category.strip() if request.category and request.category.strip() else None,
+        )
+        store.save_manual_template(template)
+        return _serialize_template(template)
+
+    @app.delete("/api/manual-templates/{template_id}")
+    def delete_manual_template(template_id: str):
+        if not store.delete_manual_template(template_id):
+            raise HTTPException(status_code=404, detail="Template não encontrado")
+        return {"status": "deleted"}
+
     @app.post("/api/transactions/manual")
     def create_manual_transaction(request: ManualTransactionRequest):
         description = request.description.strip()
@@ -290,7 +345,7 @@ def create_app(
                     "amount": request.amount,
                     "direction": direction,
                     "account_id": account_id,
-                    "category": request.category.strip() if request.category else None,
+                    "category": request.category.strip() if request.category and request.category.strip() else None,
                     "kind": "manual",
                 },
                 source="manual",
@@ -298,7 +353,7 @@ def create_app(
             )
         except (TypeError, ValueError, ArithmeticError) as exc:
             raise HTTPException(status_code=400, detail=f"Valor inválido: {exc}") from exc
-        if request.category:
+        if request.category and request.category.strip():
             transaction = replace(
                 transaction,
                 source_category=None,

@@ -1,4 +1,4 @@
-const state = { transactions: [], selected: new Set(), selectedFiles: [], categoryCatalog: {}, rules: [], classificationSelectedId: null, classificationStep: "transaction", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
+const state = { transactions: [], selected: new Set(), selectedFiles: [], categoryCatalog: {}, rules: [], manualTemplates: [], classificationSelectedId: null, classificationStep: "transaction", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
 const $ = (selector) => document.querySelector(selector);
 
 function today() {
@@ -259,8 +259,98 @@ function renderClassificationDestinations(transactionId = null) {
 async function loadCategories() {
   const data = await request("/api/categories");
   state.categoryCatalog = data.categories || {};
+  initializeManualCategorySelector();
   initializeRuleSelectors();
   renderClassification();
+}
+
+function manualCategories() {
+  const options = [{ value: "Autotransferência", label: "Autotransferência" }];
+  const seen = new Set(options.map((option) => option.value));
+  Object.entries(state.categoryCatalog).forEach(([expense, groups]) => Object.entries(groups).forEach(([transaction, subcategories]) => subcategories.forEach((subcategory) => {
+    if (seen.has(subcategory)) return;
+    seen.add(subcategory);
+    options.push({ value: subcategory, label: `${expense} › ${transaction} › ${subcategory}` });
+  })));
+  return options;
+}
+
+function initializeManualCategorySelector(selectedValue = null) {
+  const select = $("#manualCategory");
+  const options = manualCategories();
+  select.innerHTML = `<option value="">Sem categoria</option>${options.map((option) => `<option value="${escapeHtml(option.value)}">${escapeHtml(option.label)}</option>`).join("")}`;
+  if (selectedValue) select.value = selectedValue;
+}
+
+function renderManualTemplates(selectedId = $("#manualTemplate").value) {
+  const select = $("#manualTemplate");
+  select.innerHTML = `<option value="">Sem template</option>${state.manualTemplates.map((template) => `<option value="${escapeHtml(template.id)}">${escapeHtml(template.name)}</option>`).join("")}`;
+  select.value = state.manualTemplates.some((template) => template.id === selectedId) ? selectedId : "";
+  $("#deleteManualTemplateBtn").disabled = !select.value;
+}
+
+async function loadManualTemplates() {
+  const data = await request("/api/manual-templates");
+  state.manualTemplates = data.items || [];
+  renderManualTemplates();
+}
+
+function applyManualTemplate(templateId) {
+  const template = state.manualTemplates.find((item) => item.id === templateId);
+  if (!template) {
+    $("#deleteManualTemplateBtn").disabled = true;
+    return;
+  }
+  $("#manualDate").value = template.date;
+  $("#manualDirection").value = template.direction;
+  $("#manualAccount").value = template.account_id;
+  $("#manualDescription").value = template.description;
+  $("#manualCategory").value = template.category || "";
+  $("#manualAmount").value = "";
+  $("#deleteManualTemplateBtn").disabled = false;
+}
+
+function resetManualAmount() {
+  $("#manualAmount").value = "";
+  $("#manualAmount").focus();
+}
+
+async function saveManualTemplate() {
+  const fields = Object.fromEntries(new FormData($("#manualForm")).entries());
+  if (!fields.date || !fields.account_id?.trim() || !fields.description?.trim()) {
+    showMessage("Preencha data, conta ou cartão e descrição antes de salvar o template.", true);
+    return;
+  }
+  const name = window.prompt("Nome do template:", fields.description.trim());
+  if (!name?.trim()) return;
+  try {
+    const template = await request("/api/manual-templates", {
+      method: "POST",
+      body: JSON.stringify({
+        name: name.trim(),
+        date: fields.date,
+        direction: fields.direction,
+        account_id: fields.account_id,
+        description: fields.description,
+        category: fields.category || null,
+      }),
+    });
+    state.manualTemplates.push(template);
+    renderManualTemplates(template.id);
+    showMessage(`Template “${template.name}” salvo. O valor não faz parte dele.`);
+  } catch (error) { showMessage(`Não foi possível salvar o template: ${error.message}`, true); }
+}
+
+async function deleteManualTemplate() {
+  const templateId = $("#manualTemplate").value;
+  const template = state.manualTemplates.find((item) => item.id === templateId);
+  if (!template || !window.confirm(`Excluir o template “${template.name}”?`)) return;
+  try {
+    await request(`/api/manual-templates/${template.id}`, { method: "DELETE" });
+    state.manualTemplates = state.manualTemplates.filter((item) => item.id !== template.id);
+    renderManualTemplates("");
+    showMessage("Template excluído.");
+  } catch (error) { showMessage(`Não foi possível excluir o template: ${error.message}`, true); }
 }
 
 async function applyClassificationStage(transactionId, value) {
@@ -452,6 +542,8 @@ function resetManualForm() {
   $("#manualForm").reset();
   $("#manualDate").value = today();
   $("#manualDirection").value = "debit";
+  $("#manualTemplate").value = "";
+  $("#deleteManualTemplateBtn").disabled = true;
 }
 
 document.querySelectorAll("[data-view-tab]").forEach((tab) => tab.addEventListener("click", () => setView(tab.dataset.viewTab)));
@@ -465,6 +557,9 @@ $("#importLocalBtn").addEventListener("click", processLocalPdfs);
 $("#refreshClassificationBtn").addEventListener("click", () => loadTransactions().catch((error) => showMessage(error.message, true)));
 $("#ruleTransactionCategory").addEventListener("change", updateRuleExpenseOptions);
 $("#ruleExpenseCategory").addEventListener("change", updateRuleSubcategoryOptions);
+$("#manualTemplate").addEventListener("change", (event) => applyManualTemplate(event.target.value));
+$("#saveManualTemplateBtn").addEventListener("click", saveManualTemplate);
+$("#deleteManualTemplateBtn").addEventListener("click", deleteManualTemplate);
 $("#pdfFiles").addEventListener("change", (event) => {
   state.selectedFiles = [...event.target.files].filter((file) => file.name.toLowerCase().endsWith(".pdf"));
   renderSelectedFiles();
@@ -483,12 +578,14 @@ $("#manualForm").addEventListener("submit", async (event) => {
   const form = new FormData(event.currentTarget);
   const payload = Object.fromEntries(form.entries());
   payload.category = payload.category || null;
+  const templateSelected = Boolean($("#manualTemplate").value);
   try {
     await request("/api/transactions/manual", { method: "POST", body: JSON.stringify(payload) });
-    resetManualForm();
-    setView("review");
+    if (templateSelected) resetManualAmount();
+    else resetManualForm();
+    setView(templateSelected ? "manual" : "review");
     await loadTransactions();
-    showMessage("Lançamento manual adicionado.");
+    showMessage(templateSelected ? "Lançamento adicionado. O template continua preenchido para o próximo valor." : "Lançamento manual adicionado.");
   } catch (error) { showMessage(`Não foi possível adicionar: ${error.message}`, true); }
 });
 $("#ruleForm").addEventListener("submit", async (event) => {
@@ -505,7 +602,7 @@ $("#ruleForm").addEventListener("submit", async (event) => {
 resetManualForm();
 
 async function initialize() {
-  await Promise.all([loadHealth(), loadTransactions(), loadCategories(), loadRules()]);
+  await Promise.all([loadHealth(), loadTransactions(), loadCategories(), loadRules(), loadManualTemplates()]);
   if (state.pluggyConfigured) await sync();
 }
 

@@ -6,10 +6,28 @@ import unittest
 
 from financial_interpreter.domain import Transaction
 from financial_interpreter.classification_rules import ClassificationRule
+from financial_interpreter.manual_templates import ManualTemplate
 from financial_interpreter.storage import TransactionStore
 
 
 class StorageTests(unittest.TestCase):
+    def test_manual_templates_are_persisted_and_deleted(self):
+        with TemporaryDirectory() as directory:
+            store = TransactionStore(Path(directory) / "db.sqlite3")
+            template = ManualTemplate.create(
+                name="PicPay benefício",
+                occurred_on=date(2026, 8, 31),
+                description="Compra no benefício",
+                direction="debit",
+                account_id="picpay-beneficio",
+                category="Alimentação",
+            )
+            store.save_manual_template(template)
+
+            self.assertEqual(store.list_manual_templates(), [template])
+            self.assertTrue(store.delete_manual_template(template.id))
+            self.assertEqual(store.list_manual_templates(), [])
+
     def test_classification_rules_are_persisted_and_deleted(self):
         with TemporaryDirectory() as directory:
             store = TransactionStore(Path(directory) / "db.sqlite3")

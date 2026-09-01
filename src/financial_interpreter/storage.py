@@ -10,6 +10,7 @@ from typing import Iterable
 
 from .classification_rules import ClassificationRule
 from .domain import Transaction, normalize_description
+from .manual_templates import ManualTemplate
 
 
 class TransactionStore:
@@ -148,6 +149,22 @@ class TransactionStore:
                     transaction_subcategory TEXT NOT NULL,
                     enabled INTEGER NOT NULL DEFAULT 1,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS manual_templates (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    occurred_on TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    direction TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    category TEXT,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
                 """
             )
@@ -506,5 +523,61 @@ class TransactionStore:
         with self._connect() as connection:
             cursor = connection.execute(
                 "DELETE FROM classification_rules WHERE id = ?", (rule_id,)
+            )
+        return cursor.rowcount > 0
+
+    def list_manual_templates(self) -> list[ManualTemplate]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM manual_templates WHERE enabled = 1 ORDER BY created_at, rowid"
+            ).fetchall()
+        return [
+            ManualTemplate(
+                id=row["id"],
+                name=row["name"],
+                occurred_on=date.fromisoformat(row["occurred_on"]),
+                description=row["description"],
+                direction=row["direction"],
+                account_id=row["account_id"],
+                category=row["category"],
+                enabled=bool(row["enabled"]),
+            )
+            for row in rows
+        ]
+
+    def save_manual_template(self, template: ManualTemplate) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO manual_templates (
+                    id, name, occurred_on, description, direction,
+                    account_id, category, enabled
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name=excluded.name,
+                    occurred_on=excluded.occurred_on,
+                    description=excluded.description,
+                    direction=excluded.direction,
+                    account_id=excluded.account_id,
+                    category=excluded.category,
+                    enabled=excluded.enabled,
+                    updated_at=CURRENT_TIMESTAMP
+                """,
+                (
+                    template.id,
+                    template.name,
+                    template.occurred_on.isoformat(),
+                    template.description,
+                    template.direction,
+                    template.account_id,
+                    template.category,
+                    int(template.enabled),
+                ),
+            )
+
+    def delete_manual_template(self, template_id: str) -> bool:
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM manual_templates WHERE id = ?", (template_id,)
             )
         return cursor.rowcount > 0

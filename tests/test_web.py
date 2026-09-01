@@ -125,6 +125,48 @@ class WebTests(unittest.TestCase):
             endpoints["/api/classification-rules/{rule_id}"](created["rule"]["id"])
             self.assertIsNone(store.get("tx-rule").classification_origin)
 
+    def test_manual_templates_and_category_are_available_to_manual_entries(self):
+        with TemporaryDirectory() as directory:
+            settings = self.settings(directory)
+            store = TransactionStore(settings.database_path)
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = create_app(store=store, pluggy_connector=object())
+            endpoints = {
+                (route.path, method): route.endpoint
+                for route in app.routes
+                if hasattr(route, "endpoint")
+                for method in route.methods or ()
+            }
+
+            template = endpoints[("/api/manual-templates", "POST")](
+                SimpleNamespace(
+                    name="PicPay benefício",
+                    date=date(2026, 8, 31),
+                    description="Compra no benefício",
+                    direction="debit",
+                    account_id="picpay-beneficio",
+                    category="Alimentação",
+                )
+            )
+            self.assertEqual(template["category"], "Alimentação")
+            self.assertEqual(endpoints[("/api/manual-templates", "GET")]()["items"][0]["name"], "PicPay benefício")
+
+            created = endpoints[("/api/transactions/manual", "POST")](
+                SimpleNamespace(
+                    date=date(2026, 8, 31),
+                    description="Compra no benefício",
+                    amount="42,50",
+                    direction="debit",
+                    account_id="picpay-beneficio",
+                    category="Alimentação",
+                )
+            )
+            self.assertEqual(created["category"], "Alimentação")
+            self.assertEqual(store.get(created["id"]).classification_origin, "manual")
+
+            endpoints[("/api/manual-templates/{template_id}", "DELETE")](template["id"])
+            self.assertEqual(endpoints[("/api/manual-templates", "GET")]()["items"], [])
+
     def test_sync_uses_browser_only_after_api_failure(self):
         with TemporaryDirectory() as directory:
             profile = Path(directory) / "profile"

@@ -17,7 +17,8 @@ O primeiro núcleo já está implementado:
 - importador idempotente de PDFs de fatura do Bradesco;
 - classificação local em três etapas, sem tratar categorias da Pluggy como definitivas;
 - regras pessoais por nome exato, conteúdo, prefixo ou sufixo;
-- lançamentos manuais integrados às regras e ao mesmo fluxo de revisão.
+- lançamentos manuais integrados às regras e ao mesmo fluxo de revisão;
+- templates persistidos para lançamentos manuais, com categoria e demais campos fixos reutilizáveis sem salvar o valor.
 
 A UI local já está disponível para revisão e exportação. Quando `PLUGGY_CLIENT_ID`,
 `PLUGGY_CLIENT_SECRET` e `PLUGGY_ITEM_IDS` estão preenchidos, a sincronização usa a
