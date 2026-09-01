@@ -1,0 +1,78 @@
+import unittest
+from datetime import date
+from decimal import Decimal
+
+from financial_interpreter.analysis import analyze_periods
+from financial_interpreter.domain import Transaction
+
+
+def transaction(
+    identifier: str,
+    day: date,
+    amount: str,
+    description: str,
+    *,
+    expense: str | None = None,
+    category: str | None = None,
+    subcategory: str | None = None,
+    excluded: bool = False,
+) -> Transaction:
+    return Transaction(
+        id=identifier,
+        source="fixture",
+        account_id="account",
+        occurred_on=day,
+        description=description,
+        amount=Decimal(amount),
+        expense_category=expense,
+        transaction_category=category,
+        transaction_subcategory=subcategory,
+        category="Autotransferência" if category == "autotransfer" else None,
+        classification_origin="system" if category == "autotransfer" else None,
+        excluded=excluded,
+    )
+
+
+class AnalysisTests(unittest.TestCase):
+    def test_snapshot_excludes_transfers_and_groups_expenses(self):
+        result = analyze_periods(
+            [
+                transaction("fixed", date(2026, 8, 2), "-100", "Aluguel", expense="Despesas fixas", category="Habitação", subcategory="Aluguel"),
+                transaction("food", date(2026, 8, 4), "-50", "Mercado", expense="Despesas variáveis", category="Alimentação", subcategory="Supermercado"),
+                transaction("large", date(2026, 8, 9), "-300", "Viagem", expense="Despesas adicionais", category="Lazer", subcategory="Viagens"),
+                transaction("income", date(2026, 8, 10), "1000", "Salário"),
+                transaction("transfer", date(2026, 8, 11), "200", "Transferência entre contas", category="autotransfer"),
+                transaction("ignored", date(2026, 8, 12), "-900", "Compra desconsiderada", excluded=True),
+            ],
+            start=date(2026, 8, 1),
+            end=date(2026, 8, 31),
+        )
+
+        snapshot = result["current"]
+        self.assertEqual(snapshot["summary"]["transaction_count"], 4)
+        self.assertEqual(snapshot["summary"]["expense_total"], "450.00")
+        self.assertEqual(snapshot["summary"]["income_total"], "1000.00")
+        self.assertEqual(snapshot["summary"]["net_total"], "550.00")
+        self.assertEqual(snapshot["planning"]["fixed_expenses"], "96.77")
+        self.assertEqual(snapshot["rankings"]["subcategory"][0]["name"], "Viagens")
+        self.assertEqual(snapshot["offending_transactions"][0]["description"], "Viagem")
+
+    def test_comparison_period_is_returned_separately(self):
+        result = analyze_periods(
+            [
+                transaction("current", date(2026, 8, 10), "-120", "Atual"),
+                transaction("previous", date(2026, 7, 10), "-80", "Anterior"),
+            ],
+            start=date(2026, 8, 1),
+            end=date(2026, 8, 31),
+            compare_start=date(2026, 7, 1),
+            compare_end=date(2026, 7, 31),
+        )
+
+        self.assertEqual(result["current"]["summary"]["expense_total"], "120.00")
+        self.assertEqual(result["comparison"]["summary"]["expense_total"], "80.00")
+        self.assertEqual(result["comparison"]["period"]["start"], "2026-07-01")
+
+
+if __name__ == "__main__":
+    unittest.main()

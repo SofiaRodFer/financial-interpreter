@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
 
+from .analysis import analyze_periods
 from .bradesco import BradescoPDFParser
 from .category_catalog import load_category_catalog
 from .classification_rules import (
@@ -521,6 +522,32 @@ def create_app(
         end: date | None = Query(default=None),
     ):
         return {"items": [_serialize(item) for item in store.list(start, end)]}
+
+    @app.get("/api/analysis")
+    def analysis(
+        start: date | None = Query(default=None),
+        end: date | None = Query(default=None),
+        compare_start: date | None = Query(default=None),
+        compare_end: date | None = Query(default=None),
+    ):
+        items = store.list()
+        if not items:
+            today = date.today()
+            start = start or today
+            end = end or start
+        else:
+            start = start or min(item.occurred_on for item in items)
+            end = end or max(item.occurred_on for item in items)
+        try:
+            return analyze_periods(
+                items,
+                start=start,
+                end=end,
+                compare_start=compare_start,
+                compare_end=compare_end,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/categories")
     def categories():

@@ -1,0 +1,215 @@
+"""Métricas e recortes para a tela de análise financeira."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import date
+from decimal import Decimal
+from typing import Any, Iterable
+
+from .domain import Transaction, money, normalize_description
+
+
+AUTO_TRANSFER = "AUTOTRANSFERENCIA"
+NO_CATEGORY = "Sem categoria"
+
+
+def _money(value: Decimal) -> str:
+    return str(money(value))
+
+
+def _share(value: Decimal, total: Decimal) -> float:
+    if not total:
+        return 0.0
+    return round(float(value / total * Decimal("100")), 2)
+
+
+def _category_value(transaction: Transaction, level: str) -> str:
+    value = getattr(transaction, level, None)
+    if value:
+        return str(value)
+    if level == "transaction_category" and transaction.category:
+        if normalize_description(transaction.category) != AUTO_TRANSFER:
+            return str(transaction.category)
+    if level == "transaction_subcategory" and transaction.category:
+        if normalize_description(transaction.category) != AUTO_TRANSFER:
+            return str(transaction.category)
+    return NO_CATEGORY
+
+
+def _rank(
+    transactions: Iterable[Transaction],
+    level: str,
+    total_expenses: Decimal,
+) -> list[dict[str, Any]]:
+    grouped: dict[str, tuple[Decimal, int]] = defaultdict(lambda: (Decimal("0"), 0))
+    for transaction in transactions:
+        if transaction.amount >= 0:
+            continue
+        name = _category_value(transaction, level)
+        amount, count = grouped[name]
+        grouped[name] = (amount + abs(transaction.amount), count + 1)
+    return [
+        {
+            "name": name,
+            "amount": _money(amount),
+            "count": count,
+            "share": _share(amount, total_expenses),
+        }
+        for name, (amount, count) in sorted(
+            grouped.items(), key=lambda item: (-item[1][0], item[0].casefold())
+        )
+    ]
+
+
+def _path(transaction: Transaction) -> str:
+    values = [
+        transaction.expense_category,
+        transaction.transaction_category,
+        transaction.transaction_subcategory,
+    ]
+    return " › ".join(value for value in values if value) or NO_CATEGORY
+
+
+def _eligible(transaction: Transaction) -> bool:
+    return (
+        not transaction.excluded
+        and transaction.status not in {"consolidated", "split", "replaced"}
+        and transaction.superseded_by is None
+        and normalize_description(transaction.category or "") != AUTO_TRANSFER
+    )
+
+
+def _timeline(transactions: Iterable[Transaction]) -> list[dict[str, str]]:
+    grouped: dict[str, dict[str, Decimal]] = defaultdict(
+        lambda: {"expenses": Decimal("0"), "income": Decimal("0")}
+    )
+    for transaction in transactions:
+        bucket = grouped[transaction.occurred_on.strftime("%Y-%m")]
+        if transaction.amount < 0:
+            bucket["expenses"] += abs(transaction.amount)
+        elif transaction.amount > 0:
+            bucket["income"] += transaction.amount
+    return [
+        {
+            "period": period,
+            "expenses": _money(values["expenses"]),
+            "income": _money(values["income"]),
+            "net": _money(values["income"] - values["expenses"]),
+        }
+        for period, values in sorted(grouped.items())
+    ]
+
+
+def _snapshot(transactions: Iterable[Transaction], start: date, end: date) -> dict[str, Any]:
+    items = [transaction for transaction in transactions if _eligible(transaction)]
+    expenses = sum(
+        (abs(item.amount) for item in items if item.amount < 0), Decimal("0")
+    )
+    income = sum((item.amount for item in items if item.amount > 0), Decimal("0"))
+    days = max(1, (end - start).days + 1)
+    months = Decimal(days) / Decimal("30")
+    fixed = sum(
+        (
+            abs(item.amount)
+            for item in items
+            if item.amount < 0 and item.expense_category == "Despesas fixas"
+        ),
+        Decimal("0"),
+    )
+    monthly_expenses = expenses / months
+    monthly_income = income / months
+    offenders = sorted(
+        (item for item in items if item.amount < 0),
+        key=lambda item: (-abs(item.amount), item.occurred_on, item.id),
+    )[:10]
+    return {
+        "period": {
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "days": days,
+        },
+        "summary": {
+            "transaction_count": len(items),
+            "expense_count": sum(item.amount < 0 for item in items),
+            "income_count": sum(item.amount > 0 for item in items),
+            "expense_total": _money(expenses),
+            "income_total": _money(income),
+            "net_total": _money(income - expenses),
+            "average_expense": _money(expenses / max(1, sum(item.amount < 0 for item in items))),
+            "classified_expense_total": _money(
+                sum(
+                    (
+                        abs(item.amount)
+                        for item in items
+                        if item.amount < 0
+                        and item.expense_category
+                        and item.transaction_category
+                        and item.transaction_subcategory
+                    ),
+                    Decimal("0"),
+                )
+            ),
+        },
+        "planning": {
+            "monthly_expense_run_rate": _money(monthly_expenses),
+            "monthly_income_run_rate": _money(monthly_income),
+            "fixed_expenses": _money(fixed / months),
+            "forecast_expenses": _money(monthly_expenses),
+            "forecast_income": _money(monthly_income),
+            "forecast_balance": _money(monthly_income - monthly_expenses),
+            "available_after_fixed": _money(monthly_income - fixed / months),
+            "income_available": bool(income),
+        },
+        "rankings": {
+            "expense_category": _rank(items, "expense_category", expenses),
+            "transaction_category": _rank(items, "transaction_category", expenses),
+            "subcategory": _rank(items, "transaction_subcategory", expenses),
+        },
+        "offending_transactions": [
+            {
+                "id": item.id,
+                "date": item.occurred_on.isoformat(),
+                "description": item.description,
+                "amount": _money(abs(item.amount)),
+                "account_id": item.account_id,
+                "source": item.source,
+                "category_path": _path(item),
+            }
+            for item in offenders
+        ],
+        "timeline": _timeline(items),
+    }
+
+
+def analyze_periods(
+    transactions: Iterable[Transaction],
+    *,
+    start: date,
+    end: date,
+    compare_start: date | None = None,
+    compare_end: date | None = None,
+) -> dict[str, Any]:
+    """Calcula a visão atual e, opcionalmente, um período de comparação."""
+    if start > end:
+        raise ValueError("O início do período não pode ser depois do fim")
+    if (compare_start is None) != (compare_end is None):
+        raise ValueError("Informe início e fim do período de comparação")
+    items = list(transactions)
+    current = _snapshot(
+        (item for item in items if start <= item.occurred_on <= end), start, end
+    )
+    comparison = None
+    if compare_start is not None and compare_end is not None:
+        if compare_start > compare_end:
+            raise ValueError("O início da comparação não pode ser depois do fim")
+        comparison = _snapshot(
+            (
+                item
+                for item in items
+                if compare_start <= item.occurred_on <= compare_end
+            ),
+            compare_start,
+            compare_end,
+        )
+    return {"current": current, "comparison": comparison}
