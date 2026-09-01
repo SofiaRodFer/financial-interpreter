@@ -7,6 +7,10 @@
 /data/playwright
 .venv/
 graphify-out/
+/build/
+/dist/
+*.app/
+/Financial Interpreter/
 .DS_Store
 __pycache__/
 *.py[cod]

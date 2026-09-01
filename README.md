@@ -54,6 +54,17 @@ uvicorn financial_interpreter.web:app --reload --port 8765
 
 Depois, abra `http://127.0.0.1:8765` no navegador.
 
+### Aplicativo nativo macOS
+
+Para abrir o interpretador em uma janela própria, sem depender de uma aba do navegador:
+
+```bash
+python -m pip install -e '.[desktop]'
+./packaging/build-macos.sh
+```
+
+Depois, abra `Financial Interpreter.app` na pasta do projeto e arraste o ícone para a Dock. A janela usa o WebKit nativo do macOS, enquanto a API local continua sendo executada pelo FastAPI. O aplicativo procura o `.env` e o banco na pasta do projeto; por isso, mantenha o app nesse local ou configure `FINANCIAL_INTERPRETER_PROJECT_ROOT` antes de abri-lo.
+
 O Google Sheets será configurado quando houver um arquivo OAuth em `config/google-credentials.json` e um `GOOGLE_SHEETS_ID` definido no ambiente. A primeira autorização do Google é feita uma vez; depois o token de renovação fica no Keychain.
 
 O Meu Pluggy pode apresentar login por código ou solicitar senha após o e-mail, dependendo da conta/fluxo exibido. O `.env` local aceita `MEU_PLUGGY_EMAIL` e, se necessário, `MEU_PLUGGY_PASSWORD`; o arquivo está no `.gitignore`. O código nunca é salvo. A primeira autenticação precisa ser concluída no perfil persistente do Chromium; depois a sessão é reutilizada automaticamente.

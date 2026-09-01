@@ -1,0 +1,20 @@
+#!/bin/zsh
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+PYINSTALLER="$ROOT_DIR/.venv/bin/pyinstaller"
+
+if [[ ! -x "$PYINSTALLER" ]]; then
+  echo "PyInstaller não encontrado. Execute: python -m pip install -e '.[desktop]'"
+  exit 1
+fi
+
+cd "$ROOT_DIR"
+"$PYINSTALLER" \
+  --noconfirm \
+  --clean \
+  --distpath "$ROOT_DIR" \
+  --workpath "$ROOT_DIR/build/macos" \
+  "$ROOT_DIR/packaging/financial-interpreter.spec"
+
+echo "Aplicativo criado em: $ROOT_DIR/Financial Interpreter.app"

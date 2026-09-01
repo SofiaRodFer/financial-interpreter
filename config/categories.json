@@ -10,7 +10,7 @@
   "Despesas variáveis": {
     "Habitação": ["Luz", "Água", "Gás", "Telefone celular", "Outras assinaturas", "Mensalidade TV", "Internet", "Cachorro"],
     "Transporte": ["Ônibus", "Transporte por app", "Combustível", "Estacionamento"],
-    "Alimentação": ["Supermercado", "Feita", "Padaria"],
+    "Alimentação": ["Supermercado", "Feira", "Padaria"],
     "Saúde": ["Psicólogo", "Medicamentos"],
     "Cuidados pessoais": ["Salão", "Academia/pilates"]
   },

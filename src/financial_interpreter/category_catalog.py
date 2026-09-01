@@ -5,7 +5,13 @@ from pathlib import Path
 from typing import Any
 
 
-DEFAULT_CATEGORIES_PATH = Path(__file__).resolve().parents[2] / "config" / "categories.json"
+_SOURCE_CATEGORIES_PATH = Path(__file__).resolve().parents[2] / "config" / "categories.json"
+_BUNDLED_CATEGORIES_PATH = Path(__file__).resolve().parents[1] / "config" / "categories.json"
+DEFAULT_CATEGORIES_PATH = (
+    _SOURCE_CATEGORIES_PATH
+    if _SOURCE_CATEGORIES_PATH.exists()
+    else _BUNDLED_CATEGORIES_PATH
+)
 
 
 def load_category_catalog(path: str | Path = DEFAULT_CATEGORIES_PATH) -> dict[str, dict[str, list[str]]]:

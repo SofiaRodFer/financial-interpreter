@@ -1,0 +1,56 @@
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_submodules
+
+
+ROOT = Path(SPECPATH).resolve().parent
+HIDDEN_IMPORTS = collect_submodules("webview")
+DATAS = [
+    (
+        str(ROOT / "src" / "financial_interpreter" / "static"),
+        str(Path("financial_interpreter") / "static"),
+    ),
+    (str(ROOT / "config" / "categories.json"), "config"),
+]
+
+
+a = Analysis(
+    [str(ROOT / "src" / "financial_interpreter" / "desktop.py")],
+    pathex=[str(ROOT / "src")],
+    binaries=[],
+    datas=DATAS,
+    hiddenimports=HIDDEN_IMPORTS,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[],
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="Financial Interpreter",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=False,
+)
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    a.zipfiles,
+    strip=False,
+    upx=False,
+    name="Financial Interpreter",
+)
+BUNDLE(
+    coll,
+    name="Financial Interpreter.app",
+    icon=None,
+    bundle_identifier="com.sofiarodfer.financialinterpreter",
+)

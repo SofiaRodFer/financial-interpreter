@@ -28,7 +28,8 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        load_dotenv()
+        env_file = os.getenv("FINANCIAL_INTERPRETER_ENV_FILE")
+        load_dotenv(env_file or None)
         return cls(
             database_path=Path(os.getenv("FINANCIAL_DATABASE_PATH", str(cls.database_path))),
             meu_pluggy_url=os.getenv("MEU_PLUGGY_URL", cls.meu_pluggy_url),
