@@ -91,6 +91,7 @@ class TransactionStore:
             for column in (
                 "external_id",
                 "category",
+                "parent_id",
                 "source_category",
                 "expense_category",
                 "transaction_category",
@@ -299,6 +300,7 @@ class TransactionStore:
         migration_columns = {
             "external_id",
             "category",
+            "parent_id",
             "source_category",
             "expense_category",
             "transaction_category",

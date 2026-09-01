@@ -3,6 +3,7 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from financial_interpreter.connectors.google_sheets import (
     GoogleSheetsClient,
@@ -18,6 +19,17 @@ class FakeRequest:
 
     def execute(self):
         return self.value
+
+
+class TransientRequest:
+    def __init__(self):
+        self.calls = 0
+
+    def execute(self):
+        self.calls += 1
+        if self.calls < 3:
+            raise TimeoutError("timeout")
+        return {"ok": True}
 
 
 class FakeValues:
@@ -139,6 +151,13 @@ class GoogleSheetsTests(unittest.TestCase):
             self.assertEqual(result["inserted"], 1)
             self.assertTrue(result["would_initialize"])
             self.assertEqual(rows, [])
+
+    def test_retries_transient_google_request(self):
+        request = TransientRequest()
+        with patch("financial_interpreter.connectors.google_sheets.time.sleep") as sleep:
+            self.assertEqual(GoogleSheetsClient._execute(request), {"ok": True})
+        self.assertEqual(request.calls, 3)
+        self.assertEqual(sleep.call_count, 2)
 
 
 if __name__ == "__main__":

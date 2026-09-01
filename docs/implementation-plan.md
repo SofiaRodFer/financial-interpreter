@@ -25,10 +25,10 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 ### Fase 0 — Segurança da mudança e baseline
 
 - [x] Registrar este plano no repositório.
-- [ ] Confirmar estado limpo/alterações pré-existentes antes de cada commit.
+- [x] Confirmar estado limpo/alterações pré-existentes antes de cada commit.
 - [x] Criar fixtures pequenos e determinísticos para Pluggy, PDF, regras, CSV e Google Sheets.
 - [x] Fazer backup automático do SQLite antes de migrações.
-- [ ] Manter compatibilidade com o banco existente.
+- [x] Manter compatibilidade com o banco existente.
 
 ### Fase 1 — Modelo de dados e configuração
 
@@ -112,7 +112,7 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 
 ### Fase 8 — Verificação final
 
-- [ ] Rodar suíte unitária e integração.
+- [x] Rodar suíte unitária e integração.
 - [ ] Testar reexecução de cada importador.
 - [ ] Testar falha API com fallback.
 - [ ] Testar exportação contra aba vazia e aba já populada.
