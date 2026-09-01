@@ -18,12 +18,15 @@ class MacOSKeychain:
     service = "financial-interpreter"
 
     def get(self, key: str) -> str | None:
-        result = subprocess.run(
-            ["security", "find-generic-password", "-s", self.service, "-a", key, "-w"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        try:
+            result = subprocess.run(
+                ["security", "find-generic-password", "-s", self.service, "-a", key, "-w"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except FileNotFoundError:
+            return None
         return result.stdout.strip() if result.returncode == 0 else None
 
     def set(self, key: str, value: str) -> None:

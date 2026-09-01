@@ -1,16 +1,69 @@
+import unittest
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 
-from financial_interpreter.domain import Transaction
 from financial_interpreter.classification_rules import ClassificationRule
+from financial_interpreter.domain import Transaction
 from financial_interpreter.manual_templates import ManualTemplate
+from financial_interpreter.sheet_history import HistoricalEntry
 from financial_interpreter.storage import TransactionStore
 
 
 class StorageTests(unittest.TestCase):
+    def test_historical_entries_are_idempotent_and_stale_components_are_removed(self):
+        with TemporaryDirectory() as directory:
+            store = TransactionStore(Path(directory) / "db.sqlite3")
+            first = HistoricalEntry(
+                source_document_id="workbook",
+                source_sheet_id="sheet",
+                source_sheet_name="Listas de itens",
+                source_cell="E47",
+                period="2026-01",
+                date_precision="month",
+                expense_category="Despesas variáveis",
+                transaction_category="Habitação",
+                transaction_subcategory="Cachorro",
+                component_index=0,
+                amount=Decimal(243),
+                formula="=243+21.7",
+                effective_cell_value=Decimal("264.7"),
+            )
+            second = HistoricalEntry(**{**first.__dict__, "component_index": 1, "amount": Decimal("21.7")})
+            self.assertEqual(
+                store.sync_historical_entries([first, second]),
+                {"inserted": 2, "updated": 0, "removed": 0},
+            )
+            self.assertEqual(
+                store.sync_historical_entries([first, second]),
+                {"inserted": 0, "updated": 2, "removed": 0},
+            )
+            self.assertEqual(
+                store.sync_historical_entries([first]),
+                {"inserted": 0, "updated": 1, "removed": 1},
+            )
+            self.assertEqual(len(store.list_historical_entries("workbook")), 1)
+
+    def test_account_alias_and_settings_are_persisted(self):
+        with TemporaryDirectory() as directory:
+            store = TransactionStore(Path(directory) / "db.sqlite3")
+            store.save_account(
+                {
+                    "account_id": "uuid-1",
+                    "source": "pluggy_api",
+                    "api_name": "Conta corrente",
+                    "alias": "Conta principal",
+                }
+            )
+            store.save_account({"account_id": "uuid-1", "source": "pluggy_api", "api_name": "Atualizada"})
+            self.assertEqual(store.list_accounts()[0]["alias"], "Conta principal")
+            store.set_account_alias("uuid-1", "Minha conta")
+            self.assertEqual(store.list_accounts()[0]["alias"], "Minha conta")
+            store.set_setting("google_sheets_id", "sheet-id")
+            store.set_setting("pluggy_client_secret", "[keychain]", is_secret=True)
+            self.assertEqual(store.get_setting("google_sheets_id"), "sheet-id")
+            self.assertTrue(store.list_settings()["pluggy_client_secret"]["is_secret"])
     def test_manual_templates_are_persisted_and_deleted(self):
         with TemporaryDirectory() as directory:
             store = TransactionStore(Path(directory) / "db.sqlite3")

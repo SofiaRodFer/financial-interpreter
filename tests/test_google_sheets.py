@@ -1,0 +1,122 @@
+import unittest
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from financial_interpreter.connectors.google_sheets import (
+    GoogleSheetsClient,
+    GoogleSheetsConfig,
+)
+from financial_interpreter.domain import Transaction
+from financial_interpreter.secrets import MemorySecretStore
+
+
+class FakeRequest:
+    def __init__(self, value):
+        self.value = value
+
+    def execute(self):
+        return self.value
+
+
+class FakeValues:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def get(self, **kwargs):
+        return FakeRequest({"values": self.rows})
+
+    def update(self, **kwargs):
+        range_name = kwargs["range"]
+        row_number = int(range_name.split("!")[-1].split(":")[0][1:])
+        values = kwargs["body"]["values"][0]
+        while len(self.rows) < row_number:
+            self.rows.append([])
+        self.rows[row_number - 1] = values
+        return FakeRequest({})
+
+    def append(self, **kwargs):
+        self.rows.extend(kwargs["body"]["values"])
+        return FakeRequest({})
+
+
+class FakeSpreadsheets:
+    def __init__(self, rows):
+        self._values = FakeValues(rows)
+
+    def get(self, **kwargs):
+        if kwargs.get("includeGridData"):
+            return FakeRequest(
+                {
+                    "sheets": [
+                        {
+                            "properties": {"sheetId": 7, "title": "Listas de itens"},
+                            "data": [
+                                {
+                                    "rowData": [
+                                        {"values": [{"userEnteredValue": {"stringValue": "Mês"}}]},
+                                    ]
+                                }
+                            ],
+                        }
+                    ]
+                }
+            )
+        return FakeRequest({"sheets": [{"properties": {"title": "Transacoes", "sheetId": 8}}]})
+
+    def values(self):
+        return self._values
+
+    def batchUpdate(self, **kwargs):
+        return FakeRequest({})
+
+
+class FakeService:
+    def __init__(self, rows):
+        self._spreadsheets = FakeSpreadsheets(rows)
+
+    def spreadsheets(self):
+        return self._spreadsheets
+
+
+class GoogleSheetsTests(unittest.TestCase):
+    def transaction(self):
+        return Transaction(
+            id="tx-1",
+            source="pluggy_api",
+            account_id="account-1",
+            occurred_on=date(2026, 8, 31),
+            description="Mercado",
+            amount=Decimal("-42.50"),
+            expense_category="Despesas variáveis",
+            transaction_category="Alimentação",
+            transaction_subcategory="Supermercado",
+            classification_origin="manual",
+        )
+
+    def test_sync_is_idempotent_and_reports_unchanged(self):
+        with TemporaryDirectory() as directory:
+            rows = []
+            client = GoogleSheetsClient(
+                MemorySecretStore(),
+                GoogleSheetsConfig("sheet-id", Path(directory) / "credentials.json"),
+            )
+            client._service = FakeService(rows)
+            self.assertEqual(client.sync_transactions([self.transaction()])["inserted"], 1)
+            result = client.sync_transactions([self.transaction()])
+            self.assertEqual(result, {"inserted": 0, "updated": 0, "unchanged": 1})
+
+    def test_read_worksheet_grid_preserves_sheet_identity(self):
+        client = GoogleSheetsClient(
+            MemorySecretStore(),
+            GoogleSheetsConfig("sheet-id", Path("credentials.json")),
+        )
+        client._service = FakeService([])
+        grid = client.read_worksheet_grid("Listas de itens")
+        self.assertEqual(grid.sheet_id, "7")
+        self.assertEqual(grid.values[0][0], "Mês")
+
+
+if __name__ == "__main__":
+    unittest.main()

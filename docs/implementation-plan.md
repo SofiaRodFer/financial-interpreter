@@ -35,7 +35,7 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 - [x] Ampliar `Transaction` com timestamp original, status correto, metadados Pluggy, origem da classificação e dados de exportação.
 - [x] Criar tabela de contas com dados da origem e alias local.
 - [x] Criar armazenamento de overrides não secretos.
-- [ ] Centralizar resolução UI > `.env` > default.
+- [x] Centralizar resolução UI > `.env` > default.
 - [x] Criar migração incremental e backfill de contas existentes.
 - [x] Preservar decisões manuais, junções, separações, exclusões e regras.
 
@@ -52,7 +52,7 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 ### Fase 3 — Interpretador histórico da planilha
 
 - [x] Implementar leitor de XLSX local.
-- [ ] Implementar leitor Google Sheets com aba configurável, padrão `Listas de itens`.
+- [x] Implementar leitor Google Sheets com aba configurável, padrão `Listas de itens`.
 - [x] Detectar a hierarquia despesa → transação → subcategoria a partir da estrutura de linhas mescladas.
 - [x] Detectar meses pelo cabeçalho mensal.
 - [x] Ignorar linhas de total, percentuais e resumos.
@@ -62,19 +62,19 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 - [x] Marcar referências, funções não suportadas e inconsistências como ambíguas.
 - [x] Validar a soma dos componentes contra o valor efetivo da célula.
 - [x] Usar chave estável por planilha, aba, célula e índice de componente.
-- [ ] Reconciliar alteração, inclusão e remoção de componentes sem duplicar.
+- [x] Reconciliar alteração, inclusão e remoção de componentes sem duplicar.
 - [x] Expor preview e relatório JSON; CSV fica para a integração da tela.
 
 ### Fase 4 — Google Sheets `Transacoes`
 
-- [ ] Alterar configuração padrão de destino para `Transacoes`.
-- [ ] Definir cabeçalho completo, incluindo fonte, IDs, datas, contas, categorias e metadados úteis.
-- [ ] Inicializar a aba vazia sem tocar em outras abas.
-- [ ] Aceitar colunas adicionais existentes na aba.
-- [ ] Fazer upsert em lote por `id`/`source_key`.
-- [ ] Atualizar somente linhas alteradas.
-- [ ] Persistir hash e horário da última exportação.
-- [ ] Excluir da exportação transações desconsideradas, substituídas ou sem classificação autoritativa.
+- [x] Alterar configuração padrão de destino para `Transacoes`.
+- [x] Definir cabeçalho completo, incluindo fonte, IDs, datas, contas, categorias e metadados úteis.
+- [x] Inicializar a aba vazia sem tocar em outras abas.
+- [x] Aceitar colunas adicionais existentes na aba.
+- [x] Fazer upsert em lote por `id`/`source_key`.
+- [x] Atualizar somente linhas alteradas.
+- [x] Persistir hash e horário da última exportação.
+- [x] Excluir da exportação transações desconsideradas, substituídas ou sem classificação autoritativa.
 - [ ] Mostrar inseridas, atualizadas, inalteradas e falhas na interface.
 - [ ] Adicionar retentativa para erros transitórios e modo de prévia.
 

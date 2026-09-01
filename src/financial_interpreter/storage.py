@@ -2,15 +2,17 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterable
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from dataclasses import replace
-from typing import Any, Iterable
+from typing import Any
 
 from .classification_rules import ClassificationRule
 from .domain import Transaction, normalize_description
 from .manual_templates import ManualTemplate
+from .sheet_history import HistoricalEntry
 
 
 class TransactionStore:
@@ -238,6 +240,35 @@ class TransactionStore:
                     is_secret INTEGER NOT NULL DEFAULT 0,
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS historical_entries (
+                    fingerprint TEXT PRIMARY KEY,
+                    source_document_id TEXT NOT NULL,
+                    source_sheet_id TEXT NOT NULL,
+                    source_sheet_name TEXT NOT NULL,
+                    source_cell TEXT NOT NULL,
+                    period TEXT NOT NULL,
+                    date_precision TEXT NOT NULL,
+                    expense_category TEXT NOT NULL,
+                    transaction_category TEXT NOT NULL,
+                    transaction_subcategory TEXT NOT NULL,
+                    component_index INTEGER NOT NULL,
+                    amount TEXT NOT NULL,
+                    formula TEXT,
+                    effective_cell_value TEXT NOT NULL,
+                    parse_status TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_historical_document
+                ON historical_entries(source_document_id)
                 """
             )
 
@@ -537,7 +568,7 @@ class TransactionStore:
         ignored = {
             "A", "AS", "DA", "DAS", "DE", "DO", "DOS", "EM", "NA", "NO",
             "PARA", "PAGAMENTO", "PAGTO", "PIX", "RECEBIDA", "RECEBIDO",
-            "TRANSFERENCIA", "TRANSFERENCIA", "ENVIADA", "ENVIADO", "COMPRA",
+            "TRANSFERENCIA", "ENVIADA", "ENVIADO", "COMPRA",
         }
         left_tokens = {token for token in left_normalized.split() if token not in ignored}
         right_tokens = {token for token in right_normalized.split() if token not in ignored}
@@ -842,3 +873,121 @@ class TransactionStore:
             }
             for row in rows
         }
+
+    def sync_historical_entries(
+        self, entries: Iterable[HistoricalEntry]
+    ) -> dict[str, int]:
+        """Substitui a fotografia de cada documento sem criar duplicatas.
+
+        A chave da entrada é derivada de documento, aba, célula e componente.
+        Assim, reimportar o mesmo arquivo faz upsert e também remove
+        componentes que deixaram de existir na versão mais recente.
+        """
+        items = list(entries)
+        document_ids = {entry.source_document_id for entry in items}
+        if not document_ids:
+            return {"inserted": 0, "updated": 0, "removed": 0}
+        inserted = 0
+        updated = 0
+        removed = 0
+        with self._connect() as connection:
+            for document_id in document_ids:
+                document_items = [
+                    entry for entry in items if entry.source_document_id == document_id
+                ]
+                fingerprints = {entry.fingerprint for entry in document_items}
+                existing_rows = connection.execute(
+                    "SELECT fingerprint FROM historical_entries WHERE source_document_id = ?",
+                    (document_id,),
+                ).fetchall()
+                existing = {row["fingerprint"] for row in existing_rows}
+                obsolete = existing - fingerprints
+                if obsolete:
+                    placeholders = ", ".join("?" for _ in obsolete)
+                    cursor = connection.execute(
+                        f"DELETE FROM historical_entries WHERE fingerprint IN ({placeholders})",
+                        tuple(obsolete),
+                    )
+                    removed += cursor.rowcount
+                for entry in document_items:
+                    if entry.fingerprint in existing:
+                        updated += 1
+                    else:
+                        inserted += 1
+                    connection.execute(
+                        """
+                        INSERT INTO historical_entries (
+                            fingerprint, source_document_id, source_sheet_id,
+                            source_sheet_name, source_cell, period, date_precision,
+                            expense_category, transaction_category,
+                            transaction_subcategory, component_index, amount,
+                            formula, effective_cell_value, parse_status
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(fingerprint) DO UPDATE SET
+                            source_document_id=excluded.source_document_id,
+                            source_sheet_id=excluded.source_sheet_id,
+                            source_sheet_name=excluded.source_sheet_name,
+                            source_cell=excluded.source_cell,
+                            period=excluded.period,
+                            date_precision=excluded.date_precision,
+                            expense_category=excluded.expense_category,
+                            transaction_category=excluded.transaction_category,
+                            transaction_subcategory=excluded.transaction_subcategory,
+                            component_index=excluded.component_index,
+                            amount=excluded.amount,
+                            formula=excluded.formula,
+                            effective_cell_value=excluded.effective_cell_value,
+                            parse_status=excluded.parse_status,
+                            updated_at=CURRENT_TIMESTAMP
+                        """,
+                        (
+                            entry.fingerprint,
+                            entry.source_document_id,
+                            entry.source_sheet_id,
+                            entry.source_sheet_name,
+                            entry.source_cell,
+                            entry.period,
+                            entry.date_precision,
+                            entry.expense_category,
+                            entry.transaction_category,
+                            entry.transaction_subcategory,
+                            entry.component_index,
+                            str(entry.amount),
+                            entry.formula,
+                            str(entry.effective_cell_value),
+                            entry.parse_status,
+                        ),
+                    )
+        return {"inserted": inserted, "updated": updated, "removed": removed}
+
+    def list_historical_entries(
+        self, source_document_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        query = "SELECT * FROM historical_entries"
+        params: tuple[str, ...] = ()
+        if source_document_id:
+            query += " WHERE source_document_id = ?"
+            params = (source_document_id,)
+        query += " ORDER BY period, source_cell, component_index"
+        with self._connect() as connection:
+            rows = connection.execute(query, params).fetchall()
+        return [
+            {
+                "fingerprint": row["fingerprint"],
+                "source_document_id": row["source_document_id"],
+                "source_sheet_id": row["source_sheet_id"],
+                "source_sheet_name": row["source_sheet_name"],
+                "source_cell": row["source_cell"],
+                "period": row["period"],
+                "date_precision": row["date_precision"],
+                "expense_category": row["expense_category"],
+                "transaction_category": row["transaction_category"],
+                "transaction_subcategory": row["transaction_subcategory"],
+                "component_index": row["component_index"],
+                "amount": row["amount"],
+                "formula": row["formula"],
+                "effective_cell_value": row["effective_cell_value"],
+                "parse_status": row["parse_status"],
+            }
+            for row in rows
+        ]

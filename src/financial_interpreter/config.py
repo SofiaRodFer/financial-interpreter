@@ -1,10 +1,17 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 
 from dotenv import load_dotenv
+
+SECRET_SETTING_KEYS = {
+    "meu_pluggy_email": "meu-pluggy-email",
+    "meu_pluggy_password": "meu-pluggy-password",
+    "pluggy_client_secret": "pluggy-client-secret",
+}
 
 
 @dataclass(frozen=True)
@@ -20,14 +27,16 @@ class Settings:
     playwright_headless: bool = True
     google_credentials_file: Path = Path("config/google-credentials.json")
     google_sheets_id: str | None = None
-    google_worksheet: str = "database"
+    google_worksheet: str = "Transacoes"
+    historical_worksheet: str = "Listas de itens"
+    historical_year: int = 2026
     pluggy_api_url: str = "https://api.pluggy.ai"
     pluggy_client_id: str | None = None
     pluggy_client_secret: str | None = None
     pluggy_item_ids: tuple[str, ...] = ()
 
     @classmethod
-    def from_env(cls) -> "Settings":
+    def from_env(cls) -> Settings:
         env_file = os.getenv("FINANCIAL_INTERPRETER_ENV_FILE")
         load_dotenv(env_file or None)
         return cls(
@@ -51,6 +60,10 @@ class Settings:
             ),
             google_sheets_id=os.getenv("GOOGLE_SHEETS_ID") or None,
             google_worksheet=os.getenv("GOOGLE_WORKSHEET", cls.google_worksheet),
+            historical_worksheet=os.getenv(
+                "GOOGLE_HISTORICAL_WORKSHEET", cls.historical_worksheet
+            ),
+            historical_year=int(os.getenv("GOOGLE_HISTORICAL_YEAR", str(cls.historical_year))),
             pluggy_api_url=os.getenv("PLUGGY_API_URL", cls.pluggy_api_url),
             pluggy_client_id=os.getenv("PLUGGY_CLIENT_ID") or None,
             pluggy_client_secret=os.getenv("PLUGGY_CLIENT_SECRET") or None,
@@ -60,3 +73,27 @@ class Settings:
                 if item.strip()
             ),
         )
+
+    def with_overrides(self, overrides: Mapping[str, str | None]) -> Settings:
+        """Aplica valores persistidos pela interface sobre o `.env`.
+
+        O método recebe apenas configurações não secretas. Segredos ficam no
+        Keychain e são resolvidos pelo componente que precisa usá-los.
+        """
+        valid_fields = {field.name for field in fields(self)}
+        values: dict[str, object] = {}
+        for name, value in overrides.items():
+            if name not in valid_fields or value is None:
+                continue
+            current = getattr(self, name)
+            if isinstance(current, bool):
+                values[name] = value.lower() in {"1", "true", "yes", "on"}
+            elif isinstance(current, Path):
+                values[name] = Path(value)
+            elif isinstance(current, int):
+                values[name] = int(value)
+            elif isinstance(current, tuple):
+                values[name] = tuple(item.strip() for item in value.split(",") if item.strip())
+            else:
+                values[name] = value
+        return replace(self, **values)

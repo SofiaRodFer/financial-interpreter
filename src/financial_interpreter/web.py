@@ -1,25 +1,25 @@
 import hashlib
-from tempfile import NamedTemporaryFile
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
+from .bradesco import BradescoPDFParser
+from .category_catalog import load_category_catalog
 from .classification_rules import (
     MATCH_TYPES,
     ClassificationRule,
     apply_classification_rules,
 )
-from .config import Settings
-from .bradesco import BradescoPDFParser
-from .category_catalog import load_category_catalog
+from .config import SECRET_SETTING_KEYS, Settings
 from .connectors.google_sheets import GoogleSheetsClient, GoogleSheetsConfig
-from .connectors.meu_pluggy_collector import MeuPluggyPageCollector
 from .connectors.meu_pluggy import (
     InteractiveAuthenticationRequired,
     MeuPluggyBrowserConnector,
     MeuPluggyConfig,
 )
+from .connectors.meu_pluggy_collector import MeuPluggyPageCollector
 from .connectors.pluggy_api import PluggyApiConfig, PluggyApiConnector
 from .domain import SplitPart, Transaction, join_transactions, split_transaction
 from .manual_templates import ManualTemplate
@@ -47,6 +47,29 @@ def _serialize(transaction: Transaction) -> dict[str, Any]:
         "status": transaction.status,
         "excluded": transaction.excluded,
         "parent_id": transaction.parent_id,
+        "occurred_at": transaction.occurred_at,
+        "source_created_at": transaction.source_created_at,
+        "source_updated_at": transaction.source_updated_at,
+        "source_category_id": transaction.source_category_id,
+        "provider_code": transaction.provider_code,
+        "provider_id": transaction.provider_id,
+        "operation_type": transaction.operation_type,
+        "operation_type_additional_info": transaction.operation_type_additional_info,
+        "payment_method": transaction.payment_method,
+        "payer_name": transaction.payer_name,
+        "receiver_name": transaction.receiver_name,
+        "merchant_name": transaction.merchant_name,
+        "merchant_business_name": transaction.merchant_business_name,
+        "merchant_cnpj": transaction.merchant_cnpj,
+        "merchant_category": transaction.merchant_category,
+        "installment_number": transaction.installment_number,
+        "total_installments": transaction.total_installments,
+        "total_amount": (
+            str(transaction.total_amount) if transaction.total_amount is not None else None
+        ),
+        "purchase_date": transaction.purchase_date,
+        "exported_at": transaction.exported_at,
+        "export_hash": transaction.export_hash,
         "exportable": transaction.exportable,
     }
 
@@ -94,6 +117,17 @@ def create_app(
     class ExportRequest(BaseModel):
         transaction_ids: list[str] = []
 
+    class HistoryImportRequest(BaseModel):
+        worksheet: str | None = None
+        year: int | None = None
+
+    class SettingsUpdate(BaseModel):
+        values: dict[str, str | None] | None = None
+        secrets: dict[str, str | None] | None = None
+
+    class AccountAliasRequest(BaseModel):
+        alias: str | None = None
+
     class ManualTransactionRequest(BaseModel):
         date: date
         description: str
@@ -126,9 +160,25 @@ def create_app(
         transaction_category: str
         transaction_subcategory: str
 
-    settings = Settings.from_env()
+    base_settings = Settings.from_env()
     category_catalog = load_category_catalog()
-    store = store or TransactionStore(settings.database_path)
+    store = store or TransactionStore(base_settings.database_path)
+    keychain = MacOSKeychain()
+    stored_settings = store.list_settings()
+    non_secret_overrides = {
+        key: item["value"]
+        for key, item in stored_settings.items()
+        if not item["is_secret"] and item["value"] is not None
+    }
+    if hasattr(base_settings, "with_overrides"):
+        settings = base_settings.with_overrides(non_secret_overrides)
+    else:  # Compatibilidade com objetos usados por integrações antigas.
+        settings = base_settings
+
+    def secret_value(field_name: str) -> str | None:
+        key = SECRET_SETTING_KEYS.get(field_name)
+        stored = keychain.get(key) if key else None
+        return stored or getattr(settings, field_name, None)
 
     def classification_path_is_valid(
         expense_category: str,
@@ -160,31 +210,31 @@ def create_app(
                 store.upsert(updated)
                 changed += 1
         return changed
-    keychain = MacOSKeychain()
     pluggy_was_injected = pluggy_connector is not None
     pluggy_mode = "injected" if pluggy_was_injected else None
+    pluggy_client_id = getattr(settings, "pluggy_client_id", None)
+    pluggy_client_secret = secret_value("pluggy_client_secret")
+    pluggy_item_ids = getattr(settings, "pluggy_item_ids", ())
     api_configured = bool(
-        settings.pluggy_client_id
-        and settings.pluggy_client_secret
-        and settings.pluggy_item_ids
+        pluggy_client_id and pluggy_client_secret and pluggy_item_ids
     )
     browser_fallback = None
     if (
         pluggy_connector is None
-        and settings.playwright_user_data_dir
+        and getattr(settings, "playwright_user_data_dir", None)
         and settings.playwright_user_data_dir.exists()
     ):
         browser_fallback = MeuPluggyBrowserConnector(
             keychain,
             MeuPluggyConfig(
-                overview_url=settings.meu_pluggy_url,
-                login_method=settings.meu_pluggy_login_method,
+                overview_url=getattr(settings, "meu_pluggy_url", MeuPluggyConfig().overview_url),
+                login_method=getattr(settings, "meu_pluggy_login_method", "code"),
                 user_data_dir=settings.playwright_user_data_dir,
                 headless=settings.playwright_headless,
                 user_key=settings.meu_pluggy_user_key,
-                email=settings.meu_pluggy_email,
+                email=secret_value("meu_pluggy_email"),
                 password_key=settings.meu_pluggy_password_key,
-                password=settings.meu_pluggy_password,
+                password=secret_value("meu_pluggy_password"),
             ),
             collector=MeuPluggyPageCollector(),
         )
@@ -192,9 +242,9 @@ def create_app(
         pluggy_connector = PluggyApiConnector(
             PluggyApiConfig(
                 api_url=settings.pluggy_api_url,
-                client_id=settings.pluggy_client_id,
-                client_secret=settings.pluggy_client_secret,
-                item_ids=settings.pluggy_item_ids,
+                client_id=pluggy_client_id,
+                client_secret=pluggy_client_secret,
+                item_ids=pluggy_item_ids,
             )
         )
         pluggy_mode = "api"
@@ -207,14 +257,146 @@ def create_app(
             keychain,
             GoogleSheetsConfig(
                 spreadsheet_id=settings.google_sheets_id,
-                credentials_file=settings.google_credentials_file,
-                worksheet=settings.google_worksheet,
+                credentials_file=getattr(
+                    settings, "google_credentials_file", Path("config/google-credentials.json")
+                ),
+                worksheet=getattr(settings, "google_worksheet", "Transacoes"),
             ),
         )
 
     app = FastAPI(title="Interpretador Financeiro", version="0.1.0")
     static_dir = Path(__file__).with_name("static")
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+    setting_fields = (
+        "google_sheets_id",
+        "google_credentials_file",
+        "google_worksheet",
+        "historical_worksheet",
+        "historical_year",
+        "pluggy_api_url",
+        "pluggy_client_id",
+        "pluggy_item_ids",
+        "meu_pluggy_url",
+        "meu_pluggy_login_method",
+        "playwright_user_data_dir",
+        "playwright_headless",
+    )
+
+    def setting_value(value: Any) -> str | None:
+        if value is None:
+            return None
+        if isinstance(value, tuple):
+            return ",".join(str(item) for item in value)
+        return str(value)
+
+    def settings_payload() -> dict[str, Any]:
+        current_stored = store.list_settings()
+        default_settings = Settings()
+        items: list[dict[str, Any]] = []
+        for key in (*setting_fields, *SECRET_SETTING_KEYS):
+            secret_key = SECRET_SETTING_KEYS.get(key)
+            override_configured = bool(
+                secret_key and keychain.get(secret_key)
+            ) or key in current_stored
+            if secret_key:
+                env_value = getattr(base_settings, key, None)
+                configured_value = secret_value(key)
+                items.append(
+                    {
+                        "key": key,
+                        "value": None,
+                        "masked_value": "••••••••" if configured_value else None,
+                        "secret": True,
+                        "configured": bool(configured_value),
+                        "source": "override" if secret_key and keychain.get(secret_key) else (
+                            "env" if env_value else "default"
+                        ),
+                        "env_configured": bool(env_value),
+                        "override_configured": override_configured,
+                    }
+                )
+                continue
+            configured_value = getattr(settings, key, getattr(default_settings, key, None))
+            env_value = getattr(base_settings, key, getattr(default_settings, key, None))
+            items.append(
+                {
+                    "key": key,
+                    "value": setting_value(configured_value),
+                    "secret": False,
+                    "configured": configured_value is not None and configured_value != "",
+                    "source": "override" if key in current_stored else (
+                        "env" if configured_value != getattr(default_settings, key, None) else "default"
+                    ),
+                    "env_configured": env_value is not None and env_value != "",
+                    "override_configured": key in current_stored,
+                }
+            )
+        return {"items": items}
+
+    @app.get("/api/settings")
+    def get_settings():
+        return settings_payload()
+
+    @app.put("/api/settings")
+    def update_settings(request: SettingsUpdate):
+        for key, value in (request.values or {}).items():
+            if key not in setting_fields:
+                raise HTTPException(status_code=400, detail=f"Configuração não permitida: {key}")
+            store.set_setting(key, value.strip() if isinstance(value, str) and value.strip() else None)
+        for key, value in (request.secrets or {}).items():
+            secret_key = SECRET_SETTING_KEYS.get(key)
+            if not secret_key:
+                raise HTTPException(status_code=400, detail=f"Segredo não permitido: {key}")
+            if value and value.strip():
+                keychain.set(secret_key, value.strip())
+                store.set_setting(key, "[keychain]", is_secret=True)
+            else:
+                keychain.delete(secret_key)
+                store.set_setting(key, None)
+        return settings_payload()
+
+    @app.get("/api/accounts")
+    def accounts():
+        return {"items": store.list_accounts()}
+
+    @app.put("/api/accounts/{account_id}/alias")
+    def account_alias(account_id: str, request: AccountAliasRequest):
+        try:
+            store.set_account_alias(account_id, request.alias)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        account = next(
+            (item for item in store.list_accounts() if item["account_id"] == account_id),
+            None,
+        )
+        return account or {"account_id": account_id, "alias": request.alias}
+
+    @app.post("/api/import/google-sheet-history")
+    def import_google_sheet_history(request: HistoryImportRequest):
+        if sheets_client is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Google Sheets ainda não está configurado. Defina GOOGLE_SHEETS_ID.",
+            )
+        worksheet = request.worksheet or getattr(settings, "historical_worksheet", "Listas de itens")
+        year = request.year or getattr(settings, "historical_year", 2026)
+        try:
+            result = sheets_client.read_history(worksheet=worksheet, year=year)
+            persistence = store.sync_historical_entries(result.entries)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {
+            "status": "imported",
+            "worksheet": worksheet,
+            "year": year,
+            "summary": {**result.as_dict()["summary"], **persistence},
+            "issues": [issue.as_dict() for issue in result.issues],
+        }
+
+    @app.get("/api/historical-entries")
+    def historical_entries(source_document_id: str | None = Query(default=None)):
+        return {"items": store.list_historical_entries(source_document_id)}
 
     @app.middleware("http")
     async def disable_ui_cache(request, call_next):
@@ -375,7 +557,7 @@ def create_app(
                 result = await pluggy_connector.sync()
             except Exception as primary_error:
                 if browser_fallback is None or pluggy_mode != "api":
-                    raise primary_error
+                    raise
                 try:
                     result = await browser_fallback.sync()
                     active_mode = "browser"
@@ -390,6 +572,8 @@ def create_app(
                 )
                 for raw in result.records
             ])
+            for account in getattr(result, "accounts", []):
+                store.save_account(account)
             if active_mode == "api":
                 store.upsert_many_reconciled(normalized, legacy_sources=("meu_pluggy",))
             else:
@@ -620,11 +804,31 @@ def create_app(
             selected = set(request.transaction_ids)
             items = [item for item in items if item.id in selected]
         exportable = [item for item in items if item.exportable]
+        account_aliases = {
+            item["account_id"]: item["alias"]
+            for item in store.list_accounts()
+            if item.get("alias")
+        }
+        export_timestamp = datetime.now(UTC).isoformat()
+        prepared: list[Transaction] = []
+        for item in exportable:
+            export_hash = GoogleSheetsClient.export_hash(item)
+            raw = dict(item.raw)
+            if account_aliases.get(item.account_id):
+                raw["_account_alias"] = account_aliases[item.account_id]
+            prepared.append(
+                replace(
+                    item,
+                    raw=raw,
+                    exported_at=item.exported_at if item.export_hash == export_hash else export_timestamp,
+                    export_hash=export_hash,
+                )
+            )
         try:
-            summary = sheets_client.sync_transactions(exportable)
+            summary = sheets_client.sync_transactions(prepared)
         except Exception as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
-        for item in exportable:
+        for item in prepared:
             store.upsert(replace(item, status="exported"))
         return {"status": "exported", **summary}
 

@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import hashlib
 import json
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, ClassVar
 
 from ..domain import Transaction
 from ..secrets import SecretStore
+from ..sheet_history import HistoryParseResult, WorksheetGrid, parse_grid
 
 
 class GoogleSheetsError(RuntimeError):
@@ -16,17 +19,33 @@ class GoogleSheetsError(RuntimeError):
 
 DEFAULT_DATABASE_HEADERS = [
     "id",
-    "source",
-    "account_id",
-    "date",
-    "description",
-    "category",
-    "kind",
-    "amount",
-    "currency",
-    "status",
     "source_key",
-    "parent_id",
+    "external_id",
+    "data",
+    "timestamp_original",
+    "descricao",
+    "valor",
+    "moeda",
+    "direcao",
+    "conta_id",
+    "conta_nome",
+    "fonte",
+    "tipo",
+    "status",
+    "categoria_despesa",
+    "categoria_transacao",
+    "subcategoria_transacao",
+    "origem_classificacao",
+    "categoria_pluggy",
+    "categoria_pluggy_id",
+    "metodo_pagamento",
+    "tipo_operacao",
+    "estabelecimento",
+    "parcela",
+    "total_parcelas",
+    "transacao_pai",
+    "exportado_em",
+    "atualizado_em",
 ]
 
 
@@ -35,14 +54,14 @@ class GoogleSheetsConfig:
     spreadsheet_id: str
     credentials_file: Path
     token_key: str = "google-sheets-token"
-    worksheet: str = "database"
+    worksheet: str = "Transacoes"
     headers: tuple[str, ...] = tuple(DEFAULT_DATABASE_HEADERS)
 
 
 class GoogleSheetsClient:
-    """Cliente de escrita idempotente para a aba database."""
+    """Cliente de leitura/escrita idempotente para uma planilha Google."""
 
-    scopes = ["https://www.googleapis.com/auth/spreadsheets"]
+    scopes: ClassVar[list[str]] = ["https://www.googleapis.com/auth/spreadsheets"]
 
     def __init__(self, secrets: SecretStore, config: GoogleSheetsConfig) -> None:
         self.secrets = secrets
@@ -106,11 +125,94 @@ class GoogleSheetsClient:
             )
         return self.config.worksheet
 
+    def read_worksheet_grid(self, worksheet: str) -> WorksheetGrid:
+        """Lê valores, fórmulas e valores efetivos de uma aba."""
+        response = (
+            self.service.spreadsheets()
+            .get(
+                spreadsheetId=self.config.spreadsheet_id,
+                ranges=[worksheet],
+                includeGridData=True,
+                fields=(
+                    "sheets(properties(sheetId,title),data(startRow,startColumn,"
+                    "rowData(values(userEnteredValue,effectiveValue,formattedValue))))"
+                ),
+            )
+            .execute()
+        )
+        sheets = response.get("sheets", [])
+        sheet = next(
+            (item for item in sheets if item.get("properties", {}).get("title") == worksheet),
+            None,
+        )
+        if sheet is None:
+            raise GoogleSheetsError(f"A aba {worksheet!r} não foi encontrada")
+        properties = sheet.get("properties", {})
+        cells: dict[tuple[int, int], tuple[Any, str | None]] = {}
+        max_row = 0
+        max_column = 0
+        for grid_data in sheet.get("data", []):
+            start_row = int(grid_data.get("startRow", 0))
+            start_column = int(grid_data.get("startColumn", 0))
+            for row_offset, row_data in enumerate(grid_data.get("rowData", [])):
+                for column_offset, cell in enumerate(row_data.get("values", [])):
+                    row_index = start_row + row_offset
+                    column_index = start_column + column_offset
+                    user_value = cell.get("userEnteredValue", {})
+                    effective = cell.get("effectiveValue", {})
+                    formula = user_value.get("formulaValue")
+                    value = self._cell_value(user_value, effective, cell.get("formattedValue"))
+                    if value is not None or formula:
+                        cells[(row_index, column_index)] = (value, formula)
+                        max_row = max(max_row, row_index + 1)
+                        max_column = max(max_column, column_index + 1)
+        values = [[None for _ in range(max_column)] for _ in range(max_row)]
+        formulas = [[None for _ in range(max_column)] for _ in range(max_row)]
+        for (row_index, column_index), (value, formula) in cells.items():
+            values[row_index][column_index] = value
+            formulas[row_index][column_index] = formula
+        return WorksheetGrid(
+            name=str(properties.get("title") or worksheet),
+            values=values,
+            formulas=formulas,
+            sheet_id=str(properties.get("sheetId") or ""),
+        )
+
+    def read_history(
+        self,
+        *,
+        worksheet: str,
+        year: int,
+        source_document_id: str | None = None,
+    ) -> HistoryParseResult:
+        grid = self.read_worksheet_grid(worksheet)
+        return parse_grid(
+            grid,
+            source_document_id=source_document_id or self.config.spreadsheet_id,
+            year=year,
+        )
+
+    @staticmethod
+    def _cell_value(
+        user_value: Mapping[str, Any],
+        effective_value: Mapping[str, Any],
+        formatted_value: str | None,
+    ) -> Any:
+        if "formulaValue" in user_value:
+            return effective_value.get("numberValue", formatted_value)
+        for key in ("numberValue", "stringValue", "boolValue", "errorValue"):
+            if key in user_value:
+                return user_value[key]
+        for key in ("numberValue", "stringValue", "boolValue"):
+            if key in effective_value:
+                return effective_value[key]
+        return formatted_value
+
     def sync_transactions(self, transactions: Iterable[Transaction]) -> dict[str, int]:
         worksheet = self.ensure_database_sheet()
         if "id" not in self.config.headers:
             raise GoogleSheetsError("A configuração da aba database precisa conter a coluna id")
-        range_name = f"'{worksheet}'!A:Z"
+        range_name = f"'{worksheet}'!A:{self._column_name(len(self.config.headers))}"
         result = (
             self.service.spreadsheets()
             .values()
@@ -132,31 +234,58 @@ class GoogleSheetsClient:
                 .execute()
             )
             rows = [headers]
-        elif rows[0] != headers:
-            raise GoogleSheetsError(
-                "O cabeçalho da aba database não corresponde à configuração atual; "
-                "nenhuma alteração foi feita"
-            )
+        else:
+            existing_headers = list(rows[0])
+            if "id" not in existing_headers:
+                raise GoogleSheetsError(
+                    "A aba Transacoes existente precisa conter a coluna id; nenhuma alteração foi feita"
+                )
+            headers = existing_headers + [
+                header for header in headers if header not in existing_headers
+            ]
+            if headers != existing_headers:
+                self.service.spreadsheets().values().update(
+                    spreadsheetId=self.config.spreadsheet_id,
+                    range=f"'{worksheet}'!A1:{self._column_name(len(headers))}1",
+                    valueInputOption="RAW",
+                    body={"values": [headers]},
+                ).execute()
 
         id_index = headers.index("id")
-        existing = {
+        source_key_index = headers.index("source_key") if "source_key" in headers else None
+        existing_by_id = {
             row[id_index]: row_number
             for row_number, row in enumerate(rows[1:], start=2)
             if len(row) > id_index and row[id_index]
         }
+        existing_by_source_key = {
+            row[source_key_index]: row_number
+            for row_number, row in enumerate(rows[1:], start=2)
+            if source_key_index is not None
+            and len(row) > source_key_index
+            and row[source_key_index]
+        }
         new_rows: list[list[Any]] = []
         updates: list[tuple[int, list[Any]]] = []
+        unchanged = 0
         for transaction in transactions:
             row = self._to_row(transaction, headers)
-            if transaction.id in existing:
-                updates.append((existing[transaction.id], row))
+            row_number = existing_by_id.get(transaction.id)
+            if row_number is None:
+                row_number = existing_by_source_key.get(transaction.source_key)
+            if row_number is not None:
+                existing_row = rows[row_number - 1] if row_number - 1 < len(rows) else []
+                if existing_row + [""] * (len(headers) - len(existing_row)) == row:
+                    unchanged += 1
+                else:
+                    updates.append((row_number, row))
             else:
                 new_rows.append(row)
 
         for row_number, row in updates:
             self.service.spreadsheets().values().update(
                 spreadsheetId=self.config.spreadsheet_id,
-                range=f"'{worksheet}'!A{row_number}",
+                range=f"'{worksheet}'!A{row_number}:{self._column_name(len(headers))}{row_number}",
                 valueInputOption="RAW",
                 body={"values": [row]},
             ).execute()
@@ -168,12 +297,40 @@ class GoogleSheetsClient:
                 insertDataOption="INSERT_ROWS",
                 body={"values": new_rows},
             ).execute()
-        return {"inserted": len(new_rows), "updated": len(updates)}
+        return {"inserted": len(new_rows), "updated": len(updates), "unchanged": unchanged}
 
     @staticmethod
     def _to_row(transaction: Transaction, headers: list[str]) -> list[Any]:
         values = {
             "id": transaction.id,
+            "source_key": transaction.source_key,
+            "external_id": transaction.external_id or "",
+            "data": transaction.occurred_on.strftime("%d/%m/%Y"),
+            "timestamp_original": transaction.occurred_at or "",
+            "descricao": transaction.description,
+            "valor": float(Decimal(transaction.amount)),
+            "moeda": transaction.currency,
+            "direcao": "crédito" if transaction.amount >= 0 else "débito",
+            "conta_id": transaction.account_id,
+            "conta_nome": transaction.raw.get("_account_alias") or transaction.account_id,
+            "fonte": transaction.source,
+            "tipo": transaction.kind,
+            "status": transaction.status,
+            "categoria_despesa": transaction.expense_category or "",
+            "categoria_transacao": transaction.transaction_category or "",
+            "subcategoria_transacao": transaction.transaction_subcategory or "",
+            "origem_classificacao": transaction.classification_origin or "",
+            "categoria_pluggy": transaction.source_category or "",
+            "categoria_pluggy_id": transaction.source_category_id or "",
+            "metodo_pagamento": transaction.payment_method or "",
+            "tipo_operacao": transaction.operation_type or "",
+            "estabelecimento": transaction.merchant_business_name or transaction.merchant_name or "",
+            "parcela": transaction.installment_number or "",
+            "total_parcelas": transaction.total_installments or "",
+            "transacao_pai": transaction.parent_id or "",
+            "exportado_em": transaction.exported_at or "",
+            "atualizado_em": transaction.source_updated_at or "",
+            # Nomes legados continuam disponíveis se a aba já os possuir.
             "source": transaction.source,
             "account_id": transaction.account_id,
             "date": transaction.occurred_on.isoformat(),
@@ -182,8 +339,22 @@ class GoogleSheetsClient:
             "kind": transaction.kind,
             "amount": float(Decimal(transaction.amount)),
             "currency": transaction.currency,
-            "status": transaction.status,
-            "source_key": transaction.source_key,
             "parent_id": transaction.parent_id or "",
         }
         return [values.get(header, "") for header in headers]
+
+    @staticmethod
+    def export_hash(transaction: Transaction) -> str:
+        values = GoogleSheetsClient._to_row(
+            transaction,
+            [header for header in DEFAULT_DATABASE_HEADERS if header not in {"exportado_em", "atualizado_em"}],
+        )
+        return hashlib.sha256(json.dumps(values, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _column_name(number: int) -> str:
+        result = ""
+        while number:
+            number, remainder = divmod(number - 1, 26)
+            result = chr(65 + remainder) + result
+        return result
