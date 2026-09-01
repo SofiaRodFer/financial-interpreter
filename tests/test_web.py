@@ -9,6 +9,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from financial_interpreter.domain import Transaction
+from financial_interpreter.config import Settings
+from financial_interpreter.secrets import MemorySecretStore
 from financial_interpreter.storage import TransactionStore
 from financial_interpreter.web import create_app
 
@@ -41,6 +43,34 @@ class WorkingBrowserConnector:
 
 
 class WebTests(unittest.TestCase):
+    def test_settings_override_env_and_store_secrets_in_keychain(self):
+        with TemporaryDirectory() as directory:
+            base = Settings(database_path=Path(directory) / "db.sqlite3", google_sheets_id="from-env")
+            store = TransactionStore(base.database_path)
+            keychain = MemorySecretStore()
+            with patch("financial_interpreter.web.Settings.from_env", return_value=base), patch(
+                "financial_interpreter.web.MacOSKeychain", return_value=keychain
+            ):
+                app = create_app(store=store, pluggy_connector=object())
+            endpoints = {
+                (route.path, method): route.endpoint
+                for route in app.routes
+                if hasattr(route, "endpoint")
+                for method in route.methods or ()
+            }
+            endpoints[("/api/settings", "PUT")](
+                SimpleNamespace(
+                    values={"google_sheets_id": "from-ui"},
+                    secrets={"pluggy_client_secret": "secret-from-ui"},
+                )
+            )
+            settings = endpoints[("/api/settings", "GET")]()
+            by_key = {item["key"]: item for item in settings["items"]}
+            self.assertEqual(by_key["google_sheets_id"]["value"], "from-ui")
+            self.assertEqual(by_key["google_sheets_id"]["source"], "override")
+            self.assertEqual(by_key["pluggy_client_secret"]["masked_value"], "••••••••")
+            self.assertEqual(keychain.get("pluggy-client-secret"), "secret-from-ui")
+
     @staticmethod
     def settings(directory: str):
         profile = Path(directory) / "profile"
@@ -107,6 +137,18 @@ class WebTests(unittest.TestCase):
                     transaction_subcategory="Supermercado",
                 )
             )
+            duplicate = endpoints["/api/classification-rules"](
+                SimpleNamespace(
+                    name="Supermercado novamente",
+                    match_type="contains",
+                    pattern="Zaffari",
+                    expense_category="Despesas variáveis",
+                    transaction_category="Alimentação",
+                    transaction_subcategory="Supermercado",
+                )
+            )
+            self.assertFalse(duplicate["created"])
+            self.assertEqual(duplicate["rule"]["id"], created["rule"]["id"])
             self.assertEqual(store.get("tx-rule").classification_origin, "rule")
             self.assertEqual(store.get("tx-rule").source_category, "Groceries")
 

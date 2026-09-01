@@ -91,8 +91,8 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 ### Fase 6 — Regras e classificação
 
 - [ ] Corrigir o falso erro de criação de regras capturando o formulário antes do `await`.
-- [ ] Diferenciar erro de criação de erro posterior de atualização da tela.
-- [ ] Tornar criação de regras idempotente.
+- [x] Diferenciar erro de criação de erro posterior de atualização da tela.
+- [x] Tornar criação de regras idempotente.
 - [ ] Manter categorias sugeridas pela Pluggy visíveis até decisão autoritativa.
 - [ ] Manter classificação em três etapas.
 - [x] Adicionar seletor de visualização padrão/árvore.

@@ -199,6 +199,21 @@ def create_app(
         rules = store.list_rules()
         return [apply_classification_rules(transaction, rules) for transaction in transactions]
 
+    def persist_transaction_accounts(transactions: list[Transaction]) -> None:
+        known = {item["account_id"] for item in store.list_accounts()}
+        for transaction in transactions:
+            if transaction.account_id in known:
+                continue
+            store.save_account(
+                {
+                    "account_id": transaction.account_id,
+                    "source": transaction.source,
+                    "api_name": transaction.account_id,
+                    "currency": transaction.currency,
+                }
+            )
+            known.add(transaction.account_id)
+
     def reapply_rules_to_existing() -> int:
         rules = store.list_rules()
         changed = 0
@@ -479,6 +494,22 @@ def create_app(
             request.transaction_subcategory,
         ):
             raise HTTPException(status_code=400, detail="Classificação fora do catálogo")
+        existing_rule = next(
+            (
+                item
+                for item in store.list_rules()
+                if item.enabled
+                and item.match_type == request.match_type
+                and item.pattern.casefold() == pattern.casefold()
+                and item.expense_category == request.expense_category
+                and item.transaction_category == request.transaction_category
+                and item.transaction_subcategory == request.transaction_subcategory
+            ),
+            None,
+        )
+        if existing_rule is not None:
+            affected = reapply_rules_to_existing()
+            return {"rule": existing_rule.__dict__, "affected": affected, "created": False}
         rule = ClassificationRule.create(
             name=name,
             match_type=request.match_type,
@@ -489,7 +520,7 @@ def create_app(
         )
         store.save_rule(rule)
         affected = reapply_rules_to_existing()
-        return {"rule": rule.__dict__, "affected": affected}
+        return {"rule": rule.__dict__, "affected": affected, "created": True}
 
     @app.delete("/api/classification-rules/{rule_id}")
     def delete_classification_rule(rule_id: str):
@@ -564,6 +595,7 @@ def create_app(
                 classification_origin="manual",
             )
         transaction = apply_rules([transaction])[0]
+        persist_transaction_accounts([transaction])
         store.upsert(transaction)
         return _serialize(transaction)
 
@@ -593,6 +625,7 @@ def create_app(
                 )
                 for raw in result.records
             ])
+            persist_transaction_accounts(normalized)
             for account in getattr(result, "accounts", []):
                 store.save_account(account)
             if active_mode == "api":
@@ -626,7 +659,9 @@ def create_app(
                 normalize_transaction(record, source="bradesco_pdf", account_id="bradesco-card")
                 for record in raw_records
             )
-        store.upsert_many(apply_rules(normalized))
+        normalized = apply_rules(normalized)
+        persist_transaction_accounts(normalized)
+        store.upsert_many(normalized)
         return {"status": "imported", "count": len(normalized), "files": [pdf.name for pdf in pdfs]}
 
     @app.post("/api/import/bradesco/files")
@@ -662,7 +697,9 @@ def create_app(
                 for record in raw_records
             )
             imported_files.append(filename)
-        store.upsert_many(apply_rules(normalized))
+        normalized = apply_rules(normalized)
+        persist_transaction_accounts(normalized)
+        store.upsert_many(normalized)
         return {"status": "imported", "count": len(normalized), "files": imported_files}
 
     @app.post("/api/transactions/{transaction_id}/category")
