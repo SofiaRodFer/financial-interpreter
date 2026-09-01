@@ -51,6 +51,6 @@ coll = COLLECT(
 BUNDLE(
     coll,
     name="Financial Interpreter.app",
-    icon=None,
+    icon=str(ROOT / "assets" / "financial-interpreter.icns"),
     bundle_identifier="com.sofiarodfer.financialinterpreter",
 )
