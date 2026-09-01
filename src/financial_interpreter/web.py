@@ -21,6 +21,7 @@ from .connectors.meu_pluggy import (
 )
 from .connectors.meu_pluggy_collector import MeuPluggyPageCollector
 from .connectors.pluggy_api import PluggyApiConfig, PluggyApiConnector
+from .csv_import import parse_csv
 from .domain import SplitPart, Transaction, join_transactions, split_transaction
 from .manual_templates import ManualTemplate
 from .normalization import normalize_transaction
@@ -125,6 +126,9 @@ def create_app(
     class SettingsUpdate(BaseModel):
         values: dict[str, str | None] | None = None
         secrets: dict[str, str | None] | None = None
+
+    class ConnectionTestRequest(BaseModel):
+        service: str = "all"
 
     class AccountAliasRequest(BaseModel):
         alias: str | None = None
@@ -408,6 +412,51 @@ def create_app(
             None,
         )
         return account or {"account_id": account_id, "alias": request.alias}
+
+    @app.post("/api/settings/test")
+    async def test_connections(request: ConnectionTestRequest):
+        if request.service not in {"all", "google", "pluggy"}:
+            raise HTTPException(status_code=400, detail="Serviço de conexão inválido")
+        results: list[dict[str, Any]] = []
+        if request.service in {"all", "google"}:
+            if sheets_client is None:
+                results.append({"service": "google", "status": "not_configured", "message": "Google Sheets não configurado"})
+            else:
+                try:
+                    metadata = sheets_client.test_connection()
+                    results.append({
+                        "service": "google",
+                        "status": "ok",
+                        "message": f"Planilha acessível: {metadata.get('properties', {}).get('title', 'sem título')}",
+                    })
+                except Exception as exc:
+                    results.append({"service": "google", "status": "error", "message": str(exc)})
+        if request.service in {"all", "pluggy"}:
+            if pluggy_connector is None:
+                results.append({"service": "pluggy", "status": "not_configured", "message": "Pluggy não configurado"})
+            elif hasattr(pluggy_connector, "test_connection"):
+                try:
+                    result = await pluggy_connector.test_connection()
+                    results.append({"service": "pluggy", **result})
+                except Exception as exc:
+                    results.append({"service": "pluggy", "status": "error", "message": str(exc)})
+            else:
+                results.append({"service": "pluggy", "status": "ok", "message": "Fonte Pluggy configurada"})
+        return {
+            "status": "ok" if all(item["status"] != "error" for item in results) else "error",
+            "items": results,
+        }
+
+    @app.post("/api/settings/google/reauthorize")
+    def reauthorize_google():
+        if sheets_client is None:
+            raise HTTPException(status_code=503, detail="Google Sheets ainda não está configurado")
+        try:
+            sheets_client.reauthorize()
+            metadata = sheets_client.test_connection()
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"status": "reauthorized", "spreadsheet": metadata.get("properties", {}).get("title")}
 
     @app.post("/api/import/google-sheet-history")
     def import_google_sheet_history(request: HistoryImportRequest):
@@ -703,6 +752,42 @@ def create_app(
         store.upsert_many(normalized)
         return {"status": "imported", "count": len(normalized), "files": imported_files}
 
+    @app.post("/api/import/csv/files")
+    async def import_csv_files(files: list[UploadFile] = File(...)):
+        if not files:
+            raise HTTPException(status_code=400, detail="Envie pelo menos um CSV")
+        normalized: list[Transaction] = []
+        imported_files: list[str] = []
+        issues: list[dict[str, Any]] = []
+        for upload in files:
+            filename = Path(upload.filename or "").name
+            if not filename.lower().endswith(".csv"):
+                raise HTTPException(status_code=422, detail=f"{filename or 'Arquivo'} não é um CSV")
+            content = await upload.read()
+            if not content:
+                raise HTTPException(status_code=422, detail=f"{filename} está vazio")
+            with NamedTemporaryFile(suffix=".csv") as temporary:
+                temporary.write(content)
+                temporary.flush()
+                try:
+                    result = parse_csv(
+                        temporary.name,
+                        source_name=filename,
+                        document_id=f"csv-upload:{hashlib.sha256(content).hexdigest()}",
+                    )
+                except Exception as exc:
+                    raise HTTPException(status_code=422, detail=f"Falha ao ler {filename}: {exc}") from exc
+            normalized.extend(
+                normalize_transaction(record, source="csv", account_id=str(record.get("account_id") or "csv"))
+                for record in result.records
+            )
+            issues.extend({"file": filename, **issue} for issue in result.issues)
+            imported_files.append(filename)
+        normalized = apply_rules(normalized)
+        persist_transaction_accounts(normalized)
+        store.upsert_many(normalized)
+        return {"status": "imported", "count": len(normalized), "files": imported_files, "issues": issues}
+
     @app.post("/api/transactions/{transaction_id}/category")
     def update_category(transaction_id: str, request: CategoryUpdate):
         item = store.get(transaction_id)
@@ -851,6 +936,26 @@ def create_app(
         store.upsert_many([updated, *children])
         return {"items": [_serialize(updated), *[_serialize(child) for child in children]]}
 
+    def selected_exportable(request: ExportRequest) -> list[Transaction]:
+        items = store.list()
+        if request.transaction_ids:
+            selected = set(request.transaction_ids)
+            items = [item for item in items if item.id in selected]
+        return [item for item in items if item.exportable]
+
+    @app.post("/api/export/preview")
+    def export_preview(request: ExportRequest):
+        if sheets_client is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Google Sheets ainda não está configurado. Defina GOOGLE_SHEETS_ID.",
+            )
+        try:
+            summary = sheets_client.preview_transactions(selected_exportable(request))
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"status": "preview", **summary}
+
     @app.post("/api/export")
     def export(request: ExportRequest):
         if sheets_client is None:
@@ -858,11 +963,7 @@ def create_app(
                 status_code=503,
                 detail="Google Sheets ainda não está configurado. Defina GOOGLE_SHEETS_ID.",
             )
-        items = store.list()
-        if request.transaction_ids:
-            selected = set(request.transaction_ids)
-            items = [item for item in items if item.id in selected]
-        exportable = [item for item in items if item.exportable]
+        exportable = selected_exportable(request)
         account_aliases = {
             item["account_id"]: item["alias"]
             for item in store.list_accounts()

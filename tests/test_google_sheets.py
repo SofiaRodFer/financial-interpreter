@@ -105,7 +105,17 @@ class GoogleSheetsTests(unittest.TestCase):
             client._service = FakeService(rows)
             self.assertEqual(client.sync_transactions([self.transaction()])["inserted"], 1)
             result = client.sync_transactions([self.transaction()])
-            self.assertEqual(result, {"inserted": 0, "updated": 0, "unchanged": 1})
+            self.assertEqual(
+                result,
+                {
+                    "inserted": 0,
+                    "updated": 0,
+                    "unchanged": 1,
+                    "failed": 0,
+                    "errors": [],
+                    "would_initialize": False,
+                },
+            )
 
     def test_read_worksheet_grid_preserves_sheet_identity(self):
         client = GoogleSheetsClient(
@@ -116,6 +126,19 @@ class GoogleSheetsTests(unittest.TestCase):
         grid = client.read_worksheet_grid("Listas de itens")
         self.assertEqual(grid.sheet_id, "7")
         self.assertEqual(grid.values[0][0], "Mês")
+
+    def test_preview_does_not_initialize_or_write_the_sheet(self):
+        with TemporaryDirectory() as directory:
+            rows = []
+            client = GoogleSheetsClient(
+                MemorySecretStore(),
+                GoogleSheetsConfig("sheet-id", Path(directory) / "credentials.json"),
+            )
+            client._service = FakeService(rows)
+            result = client.preview_transactions([self.transaction()])
+            self.assertEqual(result["inserted"], 1)
+            self.assertTrue(result["would_initialize"])
+            self.assertEqual(rows, [])
 
 
 if __name__ == "__main__":

@@ -46,6 +46,10 @@ class PluggyApiConnector:
             raise PluggyApiError("A API do Pluggy não retornou transações")
         return PluggyApiSyncResult(status="synchronized", records=records, accounts=accounts)
 
+    async def test_connection(self) -> dict[str, str]:
+        await asyncio.to_thread(self._authenticate)
+        return {"status": "ok", "message": "Credenciais aceitas pela API do Pluggy"}
+
     def _collect(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         api_key = self._authenticate()
         records: list[dict[str, Any]] = []

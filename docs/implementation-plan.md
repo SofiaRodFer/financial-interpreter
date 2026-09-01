@@ -26,8 +26,8 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 
 - [x] Registrar este plano no repositório.
 - [ ] Confirmar estado limpo/alterações pré-existentes antes de cada commit.
-- [ ] Criar fixtures pequenos e determinísticos para Pluggy, PDF, regras e Google Sheets.
-- [ ] Fazer backup automático do SQLite antes de migrações.
+- [x] Criar fixtures pequenos e determinísticos para Pluggy, PDF, regras, CSV e Google Sheets.
+- [x] Fazer backup automático do SQLite antes de migrações.
 - [ ] Manter compatibilidade com o banco existente.
 
 ### Fase 1 — Modelo de dados e configuração
@@ -63,7 +63,7 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 - [x] Validar a soma dos componentes contra o valor efetivo da célula.
 - [x] Usar chave estável por planilha, aba, célula e índice de componente.
 - [x] Reconciliar alteração, inclusão e remoção de componentes sem duplicar.
-- [x] Expor preview e relatório JSON; CSV fica para a integração da tela.
+- [x] Expor preview e relatório JSON; CSV pode ser lido pela CLI e pela tela de importação.
 
 ### Fase 4 — Google Sheets `Transacoes`
 
@@ -75,26 +75,26 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 - [x] Atualizar somente linhas alteradas.
 - [x] Persistir hash e horário da última exportação.
 - [x] Excluir da exportação transações desconsideradas, substituídas ou sem classificação autoritativa.
-- [ ] Mostrar inseridas, atualizadas, inalteradas e falhas na interface.
-- [ ] Adicionar retentativa para erros transitórios e modo de prévia.
+- [x] Mostrar inseridas, atualizadas, inalteradas e falhas na interface.
+- [x] Adicionar retentativa para erros transitórios e modo de prévia.
 
 ### Fase 5 — Configurações e aliases
 
 - [x] Criar tela de configurações com Pluggy, Meu Pluggy, Google Sheets, preferências e contas.
 - [x] Mostrar valores do `.env` mascarados e com indicação de origem.
-- [ ] Permitir substituir/remover overrides.
+- [x] Permitir substituir/remover overrides.
 - [x] Guardar tokens e segredos no Keychain.
-- [ ] Adicionar teste de conexão e reautorização Google.
+- [x] Adicionar teste de conexão e reautorização Google.
 - [x] Permitir nomear contas UUID, contas nomeadas, cartões e contas manuais.
 - [x] Mostrar alias no review, classificação e exportação, preservando o ID original.
 
 ### Fase 6 — Regras e classificação
 
-- [ ] Corrigir o falso erro de criação de regras capturando o formulário antes do `await`.
+- [x] Corrigir o falso erro de criação de regras capturando o formulário antes do `await`.
 - [x] Diferenciar erro de criação de erro posterior de atualização da tela.
 - [x] Tornar criação de regras idempotente.
-- [ ] Manter categorias sugeridas pela Pluggy visíveis até decisão autoritativa.
-- [ ] Manter classificação em três etapas.
+- [x] Manter categorias sugeridas pela Pluggy visíveis até decisão autoritativa.
+- [x] Manter classificação em três etapas.
 - [x] Adicionar seletor de visualização padrão/árvore.
 - [x] Implementar árvore da esquerda para a direita e drop apenas em folhas.
 - [x] Destacar apenas destinos compatíveis durante o arraste.

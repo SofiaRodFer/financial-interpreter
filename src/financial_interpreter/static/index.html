@@ -75,6 +75,7 @@
             <button id="splitBtn" class="button secondary" disabled>Separar</button>
             <button id="clearBtn" class="button ghost">Limpar seleção</button>
             <span id="sheetsStatus" class="status-pill neutral">Google Sheets pendente</span>
+            <button id="previewExportBtn" class="button ghost">Prévia</button>
             <button id="exportBtn" class="button primary">Atualizar Google Sheets</button>
           </div>
         </div>
@@ -110,14 +111,14 @@
           <div>
             <p class="eyebrow">ENTRADA DE DADOS</p>
             <h2>Importar arquivos</h2>
-            <p class="panel-description">Envie uma ou mais faturas PDF do Bradesco. O mesmo arquivo pode ser processado novamente sem criar transações duplicadas.</p>
+            <p class="panel-description">Envie faturas PDF do Bradesco ou extratos CSV. O mesmo arquivo pode ser processado novamente sem criar transações duplicadas.</p>
           </div>
         </div>
           <div class="import-form">
           <label id="pdfDropzone" class="dropzone">
-            <input id="pdfFiles" type="file" accept="application/pdf,.pdf" multiple hidden />
+            <input id="pdfFiles" type="file" accept="application/pdf,.pdf,text/csv,.csv" multiple hidden />
             <span class="dropzone-icon">↑</span>
-            <strong>Arraste seus PDFs aqui</strong>
+            <strong>Arraste seus PDFs ou CSVs aqui</strong>
             <span class="muted">ou clique para selecionar os arquivos</span>
           </label>
           <div id="selectedFiles" class="selected-files" aria-live="polite"></div>
@@ -125,7 +126,7 @@
             <span class="muted">Os arquivos são processados localmente e não ficam armazenados pela aplicação.</span>
             <div class="toolbar">
               <button id="importLocalBtn" class="button ghost" type="button">Processar PDFs de docs-local</button>
-              <button id="processPdfsBtn" class="button primary" type="button" disabled>Processar PDFs</button>
+              <button id="processPdfsBtn" class="button primary" type="button" disabled>Processar arquivos</button>
             </div>
           </div>
           <div class="sheet-history-card">
@@ -222,7 +223,12 @@
           </div>
           <div class="settings-actions">
             <span id="settingsStatus" class="muted">Valores carregados do ambiente.</span>
-            <button class="button primary" type="submit">Salvar configurações</button>
+            <div class="settings-buttons">
+              <button id="testConnectionsBtn" class="button ghost" type="button">Testar conexões</button>
+              <button id="reauthorizeGoogleBtn" class="button ghost" type="button">Reautorizar Google</button>
+              <button id="resetSettingsBtn" class="button ghost" type="button">Restaurar valores do .env</button>
+              <button class="button primary" type="submit">Salvar configurações</button>
+            </div>
           </div>
         </form>
         <section class="accounts-section">

@@ -13,7 +13,8 @@ O primeiro núcleo já está implementado:
 - exclusão lógica e rastreabilidade por origem;
 - contrato de autenticação passwordless pelo Keychain do macOS;
 - conector prioritário para a API oficial do Pluggy, com fallback Playwright persistente para o Meu Pluggy;
-- conector idempotente para a aba `database` do Google Sheets.
+- conector idempotente para a aba `Transacoes` do Google Sheets;
+- importador genérico de extratos CSV com delimitadores, codificações e colunas de débito/crédito comuns;
 - importador idempotente de PDFs de fatura do Bradesco;
 - classificação local em três etapas, sem tratar categorias da Pluggy como definitivas;
 - regras pessoais por nome exato, conteúdo, prefixo ou sufixo;
@@ -88,3 +89,17 @@ transações das contas bancárias e dos cartões; a aplicação normaliza a dir
 dos valores, classifica pagamentos de fatura e transferências para a própria
 usuária como `Autotransferência` e preserva as edições locais. Timestamps ISO com
 fuso são convertidos para `America/Sao_Paulo` antes da comparação de datas.
+
+### Importação de CSV
+
+Para interpretar um extrato CSV pela linha de comando:
+
+```bash
+financial-interpreter import-csv --file caminho/para/extrato.csv --output /tmp/extrato.json
+```
+
+Também é possível selecionar CSVs na tela `Importar dados`. O importador reconhece
+colunas de data, descrição, valor (ou débito/crédito), conta, moeda, direção,
+identificador e categoria sugerida. Linhas inválidas ficam em `issues` para
+revisão; repetir o mesmo arquivo conserva os mesmos identificadores e não cria
+duplicatas.

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
@@ -68,6 +69,27 @@ class GoogleSheetsClient:
         self.config = config
         self._service: Any | None = None
 
+    @staticmethod
+    def _execute(request: Any, *, attempts: int = 3) -> Any:
+        """Executa uma chamada Google com retry apenas para falhas transitórias."""
+        for attempt in range(attempts):
+            try:
+                return request.execute()
+            except Exception as exc:
+                response = getattr(exc, "resp", None)
+                status = getattr(response, "status", None)
+                retryable = isinstance(exc, (TimeoutError, ConnectionError)) or status in {
+                    429,
+                    500,
+                    502,
+                    503,
+                    504,
+                }
+                if not retryable or attempt == attempts - 1:
+                    raise
+                time.sleep(0.2 * (2**attempt))
+        raise AssertionError("A execução do Google Sheets terminou sem resultado")
+
     def _authorize(self) -> Any:
         try:
             from google.auth.transport.requests import Request
@@ -106,28 +128,38 @@ class GoogleSheetsClient:
         return self._service
 
     def ensure_database_sheet(self) -> str:
-        metadata = (
+        metadata = self._execute(
             self.service.spreadsheets()
             .get(spreadsheetId=self.config.spreadsheet_id, fields="sheets.properties")
-            .execute()
         )
         titles = {
             sheet["properties"]["title"] for sheet in metadata.get("sheets", [])
         }
         if self.config.worksheet not in titles:
-            (
+            self._execute(
                 self.service.spreadsheets()
                 .batchUpdate(
                     spreadsheetId=self.config.spreadsheet_id,
                     body={"requests": [{"addSheet": {"properties": {"title": self.config.worksheet}}}]},
                 )
-                .execute()
             )
         return self.config.worksheet
 
+    def test_connection(self) -> dict[str, Any]:
+        return self._execute(
+            self.service.spreadsheets().get(
+                spreadsheetId=self.config.spreadsheet_id,
+                fields="spreadsheetId,properties.title,sheets.properties",
+            )
+        )
+
+    def reauthorize(self) -> None:
+        self.secrets.delete(self.config.token_key)
+        self._service = None
+
     def read_worksheet_grid(self, worksheet: str) -> WorksheetGrid:
         """Lê valores, fórmulas e valores efetivos de uma aba."""
-        response = (
+        response = self._execute(
             self.service.spreadsheets()
             .get(
                 spreadsheetId=self.config.spreadsheet_id,
@@ -138,7 +170,6 @@ class GoogleSheetsClient:
                     "rowData(values(userEnteredValue,effectiveValue,formattedValue))))"
                 ),
             )
-            .execute()
         )
         sheets = response.get("sheets", [])
         sheet = next(
@@ -208,31 +239,33 @@ class GoogleSheetsClient:
                 return effective_value[key]
         return formatted_value
 
-    def sync_transactions(self, transactions: Iterable[Transaction]) -> dict[str, int]:
-        worksheet = self.ensure_database_sheet()
-        if "id" not in self.config.headers:
-            raise GoogleSheetsError("A configuração da aba database precisa conter a coluna id")
-        range_name = f"'{worksheet}'!A:{self._column_name(len(self.config.headers))}"
-        result = (
+    def _read_values(self, worksheet: str) -> list[list[Any]]:
+        result = self._execute(
             self.service.spreadsheets()
             .values()
-            .get(spreadsheetId=self.config.spreadsheet_id, range=range_name)
-            .execute()
+            .get(spreadsheetId=self.config.spreadsheet_id, range=f"'{worksheet}'")
         )
-        rows = result.get("values", [])
+        return result.get("values", [])
+
+    def _metadata_titles(self) -> set[str]:
+        metadata = self._execute(
+            self.service.spreadsheets()
+            .get(spreadsheetId=self.config.spreadsheet_id, fields="sheets.properties")
+        )
+        return {
+            sheet["properties"]["title"] for sheet in metadata.get("sheets", [])
+        }
+
+    def _plan_transactions(
+        self,
+        rows: list[list[Any]],
+        transactions: tuple[Transaction, ...],
+    ) -> tuple[list[str], list[list[Any]], list[tuple[int, list[Any]]], int, bool]:
+        if "id" not in self.config.headers:
+            raise GoogleSheetsError("A configuração da aba database precisa conter a coluna id")
+        was_empty = not rows
         headers = list(self.config.headers)
-        if not rows:
-            (
-                self.service.spreadsheets()
-                .values()
-                .update(
-                    spreadsheetId=self.config.spreadsheet_id,
-                    range=f"'{worksheet}'!A1",
-                    valueInputOption="RAW",
-                    body={"values": [headers]},
-                )
-                .execute()
-            )
+        if was_empty:
             rows = [headers]
         else:
             existing_headers = list(rows[0])
@@ -243,14 +276,6 @@ class GoogleSheetsClient:
             headers = existing_headers + [
                 header for header in headers if header not in existing_headers
             ]
-            if headers != existing_headers:
-                self.service.spreadsheets().values().update(
-                    spreadsheetId=self.config.spreadsheet_id,
-                    range=f"'{worksheet}'!A1:{self._column_name(len(headers))}1",
-                    valueInputOption="RAW",
-                    body={"values": [headers]},
-                ).execute()
-
         id_index = headers.index("id")
         source_key_index = headers.index("source_key") if "source_key" in headers else None
         existing_by_id = {
@@ -281,23 +306,91 @@ class GoogleSheetsClient:
                     updates.append((row_number, row))
             else:
                 new_rows.append(row)
+        return headers, new_rows, updates, unchanged, was_empty or headers != list(rows[0])
 
+    def sync_transactions(
+        self,
+        transactions: Iterable[Transaction],
+        *,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        transaction_list = tuple(transactions)
+        if dry_run:
+            if self.config.worksheet not in self._metadata_titles():
+                return {
+                    "inserted": len(transaction_list),
+                    "updated": 0,
+                    "unchanged": 0,
+                    "failed": 0,
+                    "errors": [],
+                    "would_initialize": bool(transaction_list),
+                }
+            worksheet = self.config.worksheet
+        else:
+            worksheet = self.ensure_database_sheet()
+        rows = self._read_values(worksheet)
+        headers, new_rows, updates, unchanged, header_changed = self._plan_transactions(
+            rows, transaction_list
+        )
+        result: dict[str, Any] = {
+            "inserted": len(new_rows),
+            "updated": len(updates),
+            "unchanged": unchanged,
+            "failed": 0,
+            "errors": [],
+            "would_initialize": not rows,
+        }
+        if dry_run:
+            return result
+        if not rows:
+            self._execute(
+                self.service.spreadsheets()
+                .values()
+                .update(
+                    spreadsheetId=self.config.spreadsheet_id,
+                    range=f"'{worksheet}'!A1",
+                    valueInputOption="RAW",
+                    body={"values": [headers]},
+                )
+            )
+        elif header_changed:
+            self._execute(
+                self.service.spreadsheets()
+                .values()
+                .update(
+                    spreadsheetId=self.config.spreadsheet_id,
+                    range=f"'{worksheet}'!A1:{self._column_name(len(headers))}1",
+                    valueInputOption="RAW",
+                    body={"values": [headers]},
+                )
+            )
         for row_number, row in updates:
-            self.service.spreadsheets().values().update(
-                spreadsheetId=self.config.spreadsheet_id,
-                range=f"'{worksheet}'!A{row_number}:{self._column_name(len(headers))}{row_number}",
-                valueInputOption="RAW",
-                body={"values": [row]},
-            ).execute()
+            self._execute(
+                self.service.spreadsheets()
+                .values()
+                .update(
+                    spreadsheetId=self.config.spreadsheet_id,
+                    range=f"'{worksheet}'!A{row_number}:{self._column_name(len(headers))}{row_number}",
+                    valueInputOption="RAW",
+                    body={"values": [row]},
+                )
+            )
         if new_rows:
-            self.service.spreadsheets().values().append(
-                spreadsheetId=self.config.spreadsheet_id,
-                range=f"'{worksheet}'!A1",
-                valueInputOption="RAW",
-                insertDataOption="INSERT_ROWS",
-                body={"values": new_rows},
-            ).execute()
-        return {"inserted": len(new_rows), "updated": len(updates), "unchanged": unchanged}
+            self._execute(
+                self.service.spreadsheets()
+                .values()
+                .append(
+                    spreadsheetId=self.config.spreadsheet_id,
+                    range=f"'{worksheet}'!A1",
+                    valueInputOption="RAW",
+                    insertDataOption="INSERT_ROWS",
+                    body={"values": new_rows},
+                )
+            )
+        return result
+
+    def preview_transactions(self, transactions: Iterable[Transaction]) -> dict[str, Any]:
+        return self.sync_transactions(transactions, dry_run=True)
 
     @staticmethod
     def _to_row(transaction: Transaction, headers: list[str]) -> list[Any]:

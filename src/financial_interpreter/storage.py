@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import replace
@@ -27,6 +28,7 @@ class TransactionStore:
         return connection
 
     def _initialize(self) -> None:
+        self._backup_before_migration()
         with self._connect() as connection:
             connection.execute(
                 """
@@ -81,15 +83,14 @@ class TransactionStore:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(occurred_on)"
             )
-            connection.execute(
-                "CREATE INDEX IF NOT EXISTS idx_transactions_external ON transactions(source, external_id)"
-            )
             columns = {
                 row["name"]
                 for row in connection.execute("PRAGMA table_info(transactions)").fetchall()
             }
             added_columns: set[str] = set()
             for column in (
+                "external_id",
+                "category",
                 "source_category",
                 "expense_category",
                 "transaction_category",
@@ -121,6 +122,9 @@ class TransactionStore:
                 if column not in columns:
                     connection.execute(f"ALTER TABLE transactions ADD COLUMN {column} TEXT")
                     added_columns.add(column)
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_transactions_external ON transactions(source, external_id)"
+            )
             if "classification_origin" in added_columns:
                 connection.execute(
                     """
@@ -183,6 +187,7 @@ class TransactionStore:
                         """,
                         (row["id"],),
                     )
+
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS classification_rules (
@@ -273,6 +278,60 @@ class TransactionStore:
                 ON historical_entries(source_document_id)
                 """
             )
+
+    def _backup_before_migration(self) -> None:
+        """Cria uma cópia única antes de alterar um banco legado."""
+        if not self.path.exists():
+            return
+        try:
+            with sqlite3.connect(self.path) as connection:
+                table = connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='transactions'"
+                ).fetchone()
+                if not table:
+                    return
+                columns = {
+                    row[1]
+                    for row in connection.execute("PRAGMA table_info(transactions)").fetchall()
+                }
+        except sqlite3.DatabaseError:
+            return
+        migration_columns = {
+            "external_id",
+            "category",
+            "source_category",
+            "expense_category",
+            "transaction_category",
+            "transaction_subcategory",
+            "classification_origin",
+            "superseded_by",
+            "occurred_at",
+            "source_created_at",
+            "source_updated_at",
+            "source_category_id",
+            "provider_code",
+            "provider_id",
+            "operation_type",
+            "operation_type_additional_info",
+            "payment_method",
+            "payer_name",
+            "receiver_name",
+            "merchant_name",
+            "merchant_business_name",
+            "merchant_cnpj",
+            "merchant_category",
+            "installment_number",
+            "total_installments",
+            "total_amount",
+            "purchase_date",
+            "exported_at",
+            "export_hash",
+        }
+        if columns >= migration_columns:
+            return
+        backup_path = self.path.with_name(f"{self.path.name}.pre-migration.bak")
+        if not backup_path.exists():
+            shutil.copy2(self.path, backup_path)
 
     def upsert(self, transaction: Transaction, *, preserve_local: bool = True) -> None:
         with self._connect() as connection:

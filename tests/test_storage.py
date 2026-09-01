@@ -12,6 +12,20 @@ from financial_interpreter.storage import TransactionStore
 
 
 class StorageTests(unittest.TestCase):
+    def test_legacy_database_gets_a_backup_before_migration(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "db.sqlite3"
+            import sqlite3
+
+            with sqlite3.connect(path) as connection:
+                connection.execute(
+                    "CREATE TABLE transactions (id TEXT PRIMARY KEY, source TEXT NOT NULL, account_id TEXT NOT NULL, occurred_on TEXT NOT NULL, description TEXT NOT NULL, amount TEXT NOT NULL, currency TEXT NOT NULL, source_key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, status TEXT NOT NULL, excluded INTEGER NOT NULL, raw_json TEXT NOT NULL)"
+                )
+            TransactionStore(path)
+            backup = Path(f"{path}.pre-migration.bak")
+            self.assertTrue(backup.exists())
+            self.assertGreater(backup.stat().st_size, 0)
+
     def test_historical_entries_are_idempotent_and_stale_components_are_removed(self):
         with TemporaryDirectory() as directory:
             store = TransactionStore(Path(directory) / "db.sqlite3")

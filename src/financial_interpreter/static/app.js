@@ -606,15 +606,28 @@ function renderSelectedFiles() {
 async function processPdfs() {
   if (!state.selectedFiles.length) return;
   $("#processPdfsBtn").disabled = true;
-  showMessage("Processando PDFs do Bradesco...");
-  const formData = new FormData();
-  state.selectedFiles.forEach((file) => formData.append("files", file, file.name));
+  showMessage("Processando arquivos...");
   try {
-    const result = await request("/api/import/bradesco/files", { method: "POST", body: formData });
+    const pdfs = state.selectedFiles.filter((file) => file.name.toLowerCase().endsWith(".pdf"));
+    const csvs = state.selectedFiles.filter((file) => file.name.toLowerCase().endsWith(".csv"));
+    let result = { count: 0, issues: [] };
+    if (pdfs.length) {
+      const pdfData = new FormData();
+      pdfs.forEach((file) => pdfData.append("files", file, file.name));
+      const pdfResult = await request("/api/import/bradesco/files", { method: "POST", body: pdfData });
+      result.count += pdfResult.count || 0;
+    }
+    if (csvs.length) {
+      const csvData = new FormData();
+      csvs.forEach((file) => csvData.append("files", file, file.name));
+      const csvResult = await request("/api/import/csv/files", { method: "POST", body: csvData });
+      result.count += csvResult.count || 0;
+      result.issues = csvResult.issues || [];
+    }
     state.selectedFiles = [];
     renderSelectedFiles();
     await loadTransactions();
-    showMessage(`${result.count || 0} lançamentos processados sem duplicar arquivos anteriores.`);
+    showMessage(`${result.count || 0} lançamentos processados sem duplicar arquivos anteriores.${result.issues.length ? ` ${result.issues.length} linhas ficaram pendentes.` : ""}`);
   } catch (error) { showMessage(error.message, true); }
   finally { $("#processPdfsBtn").disabled = state.selectedFiles.length === 0; }
 }
@@ -686,6 +699,54 @@ async function exportToSheets() {
   finally { $("#exportBtn").disabled = false; }
 }
 
+async function previewExport() {
+  if (!state.sheetsConfigured) {
+    showMessage("Google Sheets não está configurado.", true);
+    return;
+  }
+  const ids = state.transactions.filter((item) => item.exportable).map((item) => item.id);
+  $("#previewExportBtn").disabled = true;
+  try {
+    const result = await request("/api/export/preview", { method: "POST", body: JSON.stringify({ transaction_ids: ids }) });
+    showMessage(`Prévia: ${result.inserted || 0} novas, ${result.updated || 0} atualizadas, ${result.unchanged || 0} inalteradas.`);
+  } catch (error) { showMessage(`Não foi possível gerar a prévia: ${error.message}`, true); }
+  finally { $("#previewExportBtn").disabled = false; }
+}
+
+async function testConnections() {
+  $("#testConnectionsBtn").disabled = true;
+  try {
+    const result = await request("/api/settings/test", { method: "POST", body: JSON.stringify({ service: "all" }) });
+    const summary = (result.items || []).map((item) => `${item.service}: ${item.message}`).join(" · ");
+    $("#settingsStatus").textContent = summary || "Nenhuma conexão configurada.";
+    showMessage(summary || "Nenhuma conexão configurada.", result.status === "error");
+  } catch (error) { showMessage(`Falha no teste de conexão: ${error.message}`, true); }
+  finally { $("#testConnectionsBtn").disabled = false; }
+}
+
+async function reauthorizeGoogle() {
+  $("#reauthorizeGoogleBtn").disabled = true;
+  try {
+    await request("/api/settings/google/reauthorize", { method: "POST" });
+    showMessage("Google reautorizado com sucesso.");
+    await loadHealth();
+  } catch (error) { showMessage(`Não foi possível reautorizar o Google: ${error.message}`, true); }
+  finally { $("#reauthorizeGoogleBtn").disabled = false; }
+}
+
+async function resetSettings() {
+  if (!window.confirm("Remover os overrides da aplicação e voltar aos valores do .env?")) return;
+  const values = {};
+  const secrets = {};
+  document.querySelectorAll("[data-setting]").forEach((input) => { values[input.dataset.setting] = null; });
+  document.querySelectorAll("[data-secret-setting]").forEach((input) => { secrets[input.dataset.secretSetting] = null; });
+  try {
+    await request("/api/settings", { method: "PUT", body: JSON.stringify({ values, secrets }) });
+    await Promise.all([loadSettings(), loadHealth()]);
+    showMessage("Overrides removidos; os valores do .env voltaram a valer.");
+  } catch (error) { showMessage(`Não foi possível restaurar o .env: ${error.message}`, true); }
+}
+
 $("#startDate").value = monthStart();
 $("#endDate").value = today();
 $("#sortOrder").addEventListener("change", (event) => { state.sortOrder = event.target.value; renderTable(); renderClassification(); });
@@ -696,6 +757,7 @@ $("#generateBtn").addEventListener("click", () => loadTransactions().catch((erro
 $("#joinBtn").addEventListener("click", joinSelected);
 $("#splitBtn").addEventListener("click", splitSelected);
 $("#exportBtn").addEventListener("click", exportToSheets);
+$("#previewExportBtn").addEventListener("click", previewExport);
 $("#clearBtn").addEventListener("click", () => { state.selected.clear(); renderSummary(); renderTable(); });
 $("#selectAll").addEventListener("change", (event) => { state.transactions.forEach((item) => event.target.checked ? state.selected.add(item.id) : state.selected.delete(item.id)); renderSummary(); renderTable(); });
 
@@ -726,13 +788,16 @@ $("#refreshClassificationBtn").addEventListener("click", () => loadTransactions(
 $("#classificationViewMode").addEventListener("change", (event) => { state.classificationView = event.target.value; state.classificationSelectedId = null; renderClassification(); });
 $("#importSheetHistoryBtn").addEventListener("click", importSheetHistory);
 $("#settingsForm").addEventListener("submit", saveSettings);
+$("#testConnectionsBtn").addEventListener("click", testConnections);
+$("#reauthorizeGoogleBtn").addEventListener("click", reauthorizeGoogle);
+$("#resetSettingsBtn").addEventListener("click", resetSettings);
 $("#ruleTransactionCategory").addEventListener("change", updateRuleExpenseOptions);
 $("#ruleExpenseCategory").addEventListener("change", updateRuleSubcategoryOptions);
 $("#manualTemplate").addEventListener("change", (event) => applyManualTemplate(event.target.value));
 $("#saveManualTemplateBtn").addEventListener("click", saveManualTemplate);
 $("#deleteManualTemplateBtn").addEventListener("click", deleteManualTemplate);
 $("#pdfFiles").addEventListener("change", (event) => {
-  state.selectedFiles = [...event.target.files].filter((file) => file.name.toLowerCase().endsWith(".pdf"));
+  state.selectedFiles = [...event.target.files].filter((file) => /\.(pdf|csv)$/i.test(file.name));
   renderSelectedFiles();
   event.target.value = "";
 });
@@ -741,7 +806,7 @@ $("#pdfDropzone").addEventListener("dragleave", () => $("#pdfDropzone").classLis
 $("#pdfDropzone").addEventListener("drop", (event) => {
   event.preventDefault();
   $("#pdfDropzone").classList.remove("dragover");
-  state.selectedFiles = [...event.dataTransfer.files].filter((file) => file.name.toLowerCase().endsWith(".pdf"));
+  state.selectedFiles = [...event.dataTransfer.files].filter((file) => /\.(pdf|csv)$/i.test(file.name));
   renderSelectedFiles();
 });
 $("#manualForm").addEventListener("submit", async (event) => {
