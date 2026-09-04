@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Interpretador Financeiro</title>
-    <link rel="stylesheet" href="/static/styles.css?v=20260831-1" />
+    <link rel="stylesheet" href="/static/styles.css?v=20260903-1" />
   </head>
   <body>
     <main class="shell">
@@ -115,6 +115,10 @@
             <p id="analysisPeriodContext" class="panel-description">Selecione um período na tela de revisão para começar.</p>
           </div>
           <div class="analysis-heading-actions">
+            <div class="analysis-period-controls" aria-label="Período da análise">
+              <label>De <input id="analysisStartDate" type="date" /></label>
+              <label>Até <input id="analysisEndDate" type="date" /></label>
+            </div>
             <label class="analysis-compare-toggle"><input id="analysisCompareToggle" type="checkbox" /> Comparar períodos</label>
             <button id="analysisRefreshBtn" class="button secondary" type="button">Atualizar análise</button>
           </div>
@@ -388,12 +392,16 @@
                   <option value="">Sem template</option>
                 </select>
               </label>
+              <label class="field-label template-name-label">Nome do template
+                <input id="manualTemplateName" type="text" placeholder="Ex.: Almoço no PicPay benefício" />
+              </label>
               <div class="template-actions">
                 <button id="saveManualTemplateBtn" class="button secondary" type="button">Salvar campos como template</button>
                 <button id="deleteManualTemplateBtn" class="button ghost" type="button" disabled>Excluir template</button>
               </div>
             </div>
             <p class="template-hint">O valor nunca é salvo no template. Ao concluir um lançamento com template, somente o campo de valor será limpo.</p>
+            <p id="manualTemplateFeedback" class="template-feedback" role="status" aria-live="polite"></p>
           </div>
           <div class="manual-form-section">
             <div class="form-section-heading"><span>Informações do lançamento</span><small>Preencha somente os dados que aparecem no extrato.</small></div>
@@ -432,6 +440,6 @@
         <span id="lastAction">Pronto para começar</span>
       </footer>
     </main>
-    <script src="/static/app.js?v=20260831-1"></script>
+    <script src="/static/app.js?v=20260903-1"></script>
   </body>
 </html>

@@ -272,6 +272,27 @@ function loadAnalysisPreferences() {
   applyAnalysisVisibility();
 }
 
+function syncAnalysisPeriodInputs() {
+  $("#analysisStartDate").value = $("#startDate").value;
+  $("#analysisEndDate").value = $("#endDate").value;
+}
+
+async function applyAnalysisPeriod() {
+  const start = $("#analysisStartDate").value;
+  const end = $("#analysisEndDate").value;
+  if (!start || !end) {
+    showMessage("Informe o início e o fim do período da análise.", true);
+    return;
+  }
+  if (start > end) {
+    showMessage("A data inicial da análise não pode ser posterior à data final.", true);
+    return;
+  }
+  $("#startDate").value = start;
+  $("#endDate").value = end;
+  await loadTransactions();
+}
+
 function saveAnalysisPreferences() {
   try { window.localStorage.setItem("financial-interpreter-analysis", JSON.stringify({ sections: state.analysisSections, chartMode: state.analysisChartMode })); }
   catch (_error) { /* A personalização continua válida durante a sessão. */ }
@@ -527,7 +548,7 @@ function renderClassificationDestinations(transactionId = null) {
 }
 
 function treeLeafCompatible(item, expense, transaction, subcategory) {
-  if (!item) return false;
+  if (!item) return true;
   if (item.transaction_category && item.transaction_category !== transaction) return false;
   if (item.expense_category && item.expense_category !== expense) return false;
   if (item.transaction_subcategory && item.transaction_subcategory !== subcategory) return false;
@@ -637,6 +658,8 @@ function applyManualTemplate(templateId) {
   const template = state.manualTemplates.find((item) => item.id === templateId);
   if (!template) {
     $("#deleteManualTemplateBtn").disabled = true;
+    $("#manualTemplateName").value = "";
+    showTemplateFeedback("");
     return;
   }
   $("#manualDate").value = template.date;
@@ -645,7 +668,9 @@ function applyManualTemplate(templateId) {
   $("#manualDescription").value = template.description;
   $("#manualCategory").value = template.category || "";
   $("#manualAmount").value = "";
+  $("#manualTemplateName").value = template.name;
   $("#deleteManualTemplateBtn").disabled = false;
+  showTemplateFeedback(`Template “${template.name}” carregado.`);
 }
 
 function resetManualAmount() {
@@ -653,19 +678,33 @@ function resetManualAmount() {
   $("#manualAmount").focus();
 }
 
+function showTemplateFeedback(message, error = false) {
+  const node = $("#manualTemplateFeedback");
+  node.textContent = message;
+  node.classList.toggle("error", error);
+}
+
 async function saveManualTemplate() {
   const fields = Object.fromEntries(new FormData($("#manualForm")).entries());
-  if (!fields.date || !fields.account_id?.trim() || !fields.description?.trim()) {
-    showMessage("Preencha data, conta ou cartão e descrição antes de salvar o template.", true);
+  const name = $("#manualTemplateName").value.trim();
+  const button = $("#saveManualTemplateBtn");
+  showTemplateFeedback("");
+  if (!name) {
+    showTemplateFeedback("Dê um nome ao template antes de salvar.", true);
+    $("#manualTemplateName").focus();
     return;
   }
-  const name = window.prompt("Nome do template:", fields.description.trim());
-  if (!name?.trim()) return;
+  if (!fields.date || !fields.account_id?.trim() || !fields.description?.trim()) {
+    showTemplateFeedback("Preencha data, conta ou cartão e descrição antes de salvar o template.", true);
+    return;
+  }
+  button.disabled = true;
+  button.textContent = "Salvando…";
   try {
     const template = await request("/api/manual-templates", {
       method: "POST",
       body: JSON.stringify({
-        name: name.trim(),
+        name,
         date: fields.date,
         direction: fields.direction,
         account_id: fields.account_id,
@@ -675,8 +714,15 @@ async function saveManualTemplate() {
     });
     state.manualTemplates.push(template);
     renderManualTemplates(template.id);
+    showTemplateFeedback(`Template “${template.name}” salvo. O valor não faz parte dele.`);
     showMessage(`Template “${template.name}” salvo. O valor não faz parte dele.`);
-  } catch (error) { showMessage(`Não foi possível salvar o template: ${error.message}`, true); }
+  } catch (error) {
+    showTemplateFeedback(`Não foi possível salvar: ${error.message}`, true);
+    showMessage(`Não foi possível salvar o template: ${error.message}`, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Salvar campos como template";
+  }
 }
 
 async function deleteManualTemplate() {
@@ -940,6 +986,7 @@ async function resetSettings() {
 
 $("#startDate").value = monthStart();
 $("#endDate").value = today();
+syncAnalysisPeriodInputs();
 $("#sortOrder").addEventListener("change", (event) => { state.sortOrder = event.target.value; renderTable(); renderClassification(); });
 $("#syncBtn").addEventListener("click", sync);
 $("#bradescoBtn").addEventListener("click", importBradesco);
@@ -957,7 +1004,7 @@ function setView(view) {
   Object.entries(views).forEach(([name, selector]) => { $(selector).hidden = name !== view; });
   document.querySelectorAll("[data-view-tab]").forEach((tab) => tab.classList.toggle("active", tab.dataset.viewTab === view));
   if (view === "classification") renderClassification();
-  if (view === "analysis") loadAnalysis();
+  if (view === "analysis") { syncAnalysisPeriodInputs(); loadAnalysis(); }
 }
 
 function resetManualForm() {
@@ -965,6 +1012,8 @@ function resetManualForm() {
   $("#manualDate").value = today();
   $("#manualDirection").value = "debit";
   $("#manualTemplate").value = "";
+  $("#manualTemplateName").value = "";
+  showTemplateFeedback("");
   $("#deleteManualTemplateBtn").disabled = true;
 }
 
@@ -983,6 +1032,8 @@ $("#analysisRefreshBtn").addEventListener("click", () => loadAnalysis());
 $("#analysisPreviousPeriodBtn").addEventListener("click", () => { setPreviousAnalysisPeriod(); loadAnalysis(); });
 $("#analysisCompareStart").addEventListener("change", () => { if (state.analysisCompare) loadAnalysis(); });
 $("#analysisCompareEnd").addEventListener("change", () => { if (state.analysisCompare) loadAnalysis(); });
+$("#analysisStartDate").addEventListener("change", () => applyAnalysisPeriod().catch((error) => showMessage(error.message, true)));
+$("#analysisEndDate").addEventListener("change", () => applyAnalysisPeriod().catch((error) => showMessage(error.message, true)));
 $("#analysisChartMode").addEventListener("change", (event) => { state.analysisChartMode = event.target.value; saveAnalysisPreferences(); renderAnalysis(); });
 document.querySelectorAll("[data-analysis-toggle]").forEach((input) => input.addEventListener("change", (event) => { state.analysisSections[event.target.dataset.analysisToggle] = event.target.checked; saveAnalysisPreferences(); applyAnalysisVisibility(); }));
 $("#importSheetHistoryBtn").addEventListener("click", importSheetHistory);
