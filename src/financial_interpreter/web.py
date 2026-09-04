@@ -27,6 +27,8 @@ from .domain import SplitPart, Transaction, join_transactions, split_transaction
 from .manual_templates import ManualTemplate
 from .normalization import normalize_transaction
 from .secrets import MacOSKeychain
+from .sheet_history import parse_xlsx
+from .sheet_reconciliation import reconcile_history
 from .storage import TransactionStore
 
 
@@ -479,6 +481,43 @@ def create_app(
             "year": year,
             "summary": {**result.as_dict()["summary"], **persistence},
             "issues": [issue.as_dict() for issue in result.issues],
+        }
+
+    @app.post("/api/reconciliation/spreadsheet")
+    async def reconcile_spreadsheet(
+        file: UploadFile = File(...),
+        worksheet: str = Query(default="Listas de itens"),
+        year: int = Query(default=2026, ge=2000, le=2100),
+    ):
+        filename = Path(file.filename or "").name
+        if not filename.lower().endswith(".xlsx"):
+            raise HTTPException(status_code=422, detail="Envie uma planilha no formato XLSX")
+        content = await file.read()
+        if not content:
+            raise HTTPException(status_code=422, detail=f"{filename or 'A planilha'} está vazia")
+        document_id = f"reconciliation-upload:{hashlib.sha256(content).hexdigest()}"
+        with NamedTemporaryFile(suffix=".xlsx") as temporary:
+            temporary.write(content)
+            temporary.flush()
+            try:
+                history = parse_xlsx(
+                    temporary.name,
+                    sheet_name=worksheet,
+                    year=year,
+                    source_document_id=document_id,
+                )
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Não foi possível interpretar {filename}: {exc}",
+                ) from exc
+        result = reconcile_history(history, store.list())
+        return {
+            "status": "reconciled",
+            "filename": filename,
+            "worksheet": worksheet,
+            "year": year,
+            **result,
         }
 
     @app.get("/api/historical-entries")
