@@ -130,6 +130,24 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(len(result), 1)
             self.assertEqual(result[0].amount, Decimal("-42.50"))
 
+    def test_transaction_tags_are_normalized_and_persisted(self):
+        with TemporaryDirectory() as directory:
+            store = TransactionStore(Path(directory) / "db.sqlite3")
+            item = Transaction(
+                id="tx-tags",
+                source="fixture",
+                account_id="account-1",
+                occurred_on=date(2026, 8, 29),
+                description="Mercado",
+                amount=Decimal("-42.50"),
+            )
+            store.upsert(item)
+
+            result = store.set_tags(item.id, [" Casa ", "recorrente", "casa", ""])
+
+            self.assertEqual(result, ["Casa", "recorrente"])
+            self.assertEqual(store.list_tags(item.id), ["Casa", "recorrente"])
+
     def test_same_source_fingerprint_does_not_create_duplicate(self):
         with TemporaryDirectory() as directory:
             store = TransactionStore(Path(directory) / "db.sqlite3")

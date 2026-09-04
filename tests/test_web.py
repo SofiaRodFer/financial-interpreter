@@ -71,6 +71,55 @@ class GuardBrowserConnector:
 
 
 class WebTests(unittest.TestCase):
+    def test_transaction_detail_exposes_raw_data_tags_and_local_suggestions(self):
+        with TemporaryDirectory() as directory:
+            settings = self.settings(directory)
+            store = TransactionStore(settings.database_path)
+            known = Transaction(
+                id="known-market",
+                source="pluggy_api",
+                account_id="card",
+                occurred_on=date(2026, 8, 20),
+                description="Bistek Supermercados",
+                amount=Decimal("-90"),
+                merchant_name="Bistek",
+                expense_category="Despesas variáveis",
+                transaction_category="Alimentação",
+                transaction_subcategory="Supermercado",
+                classification_origin="manual",
+            )
+            target = Transaction(
+                id="new-market",
+                source="pluggy_api",
+                account_id="card",
+                occurred_on=date(2026, 8, 30),
+                description="Bistek loja 12",
+                amount=Decimal("-42.50"),
+                merchant_name="Bistek",
+                raw={"transaction": {"id": "pluggy-1", "providerCode": "abc"}},
+            )
+            store.upsert_many([known, target])
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = create_app(store=store, pluggy_connector=object())
+            endpoints = {
+                (route.path, method): route.endpoint
+                for route in app.routes
+                if hasattr(route, "endpoint")
+                for method in route.methods or ()
+            }
+
+            tags = endpoints[("/api/transactions/{transaction_id}/tags", "PUT")](
+                target.id, SimpleNamespace(tags=["mercado", "recorrente"])
+            )
+            detail = endpoints[("/api/transactions/{transaction_id}", "GET")](target.id)
+
+            self.assertEqual(tags["tags"], ["mercado", "recorrente"])
+            self.assertEqual(detail["transaction"]["tags"], ["mercado", "recorrente"])
+            self.assertEqual(detail["transaction"]["raw"]["transaction"]["id"], "pluggy-1")
+            self.assertEqual(
+                detail["suggestions"][0]["transaction_subcategory"], "Supermercado"
+            )
+
     def test_settings_override_env_and_store_secrets_in_keychain(self):
         with TemporaryDirectory() as directory:
             base = Settings(database_path=Path(directory) / "db.sqlite3", google_sheets_id="from-env")

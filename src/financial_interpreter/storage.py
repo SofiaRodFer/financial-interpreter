@@ -279,6 +279,19 @@ class TransactionStore:
                 ON historical_entries(source_document_id)
                 """
             )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS transaction_tags (
+                    transaction_id TEXT NOT NULL,
+                    tag TEXT NOT NULL COLLATE NOCASE,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (transaction_id, tag)
+                )
+                """
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_transaction_tags_tag ON transaction_tags(tag)"
+            )
 
     def _backup_before_migration(self) -> None:
         """Cria uma cópia única antes de alterar um banco legado."""
@@ -487,8 +500,47 @@ class TransactionStore:
         ``upsert`` comum.
         """
         with self._connect() as connection:
+            connection.execute(
+                "DELETE FROM transaction_tags WHERE transaction_id IN (SELECT id FROM transactions WHERE source = ?)",
+                (source,),
+            )
             cursor = connection.execute("DELETE FROM transactions WHERE source = ?", (source,))
             return cursor.rowcount
+
+    def list_tags(self, transaction_id: str) -> list[str]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT tag FROM transaction_tags WHERE transaction_id = ? ORDER BY tag COLLATE NOCASE",
+                (transaction_id,),
+            ).fetchall()
+        return [str(row["tag"]) for row in rows]
+
+    def set_tags(self, transaction_id: str, tags: Iterable[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for value in tags:
+            tag = " ".join(str(value).strip().split())[:40]
+            key = tag.casefold()
+            if not tag or key in seen:
+                continue
+            seen.add(key)
+            cleaned.append(tag)
+        if len(cleaned) > 20:
+            raise ValueError("Use no máximo 20 tags por transação")
+        with self._connect() as connection:
+            exists = connection.execute(
+                "SELECT 1 FROM transactions WHERE id = ?", (transaction_id,)
+            ).fetchone()
+            if not exists:
+                raise KeyError(transaction_id)
+            connection.execute(
+                "DELETE FROM transaction_tags WHERE transaction_id = ?", (transaction_id,)
+            )
+            connection.executemany(
+                "INSERT INTO transaction_tags (transaction_id, tag) VALUES (?, ?)",
+                [(transaction_id, tag) for tag in cleaned],
+            )
+        return sorted(cleaned, key=str.casefold)
 
     def upsert_many_fallback(
         self,

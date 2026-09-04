@@ -7,6 +7,7 @@ from typing import Any
 
 from .analysis import analyze_periods
 from .bradesco import BradescoPDFParser
+from .category_suggestions import suggest_categories
 from .category_catalog import load_category_catalog
 from .classification_rules import (
     MATCH_TYPES,
@@ -118,6 +119,9 @@ def create_app(
 
     class SplitRequest(BaseModel):
         parts: list[dict[str, str | None]]
+
+    class TagsRequest(BaseModel):
+        tags: list[str]
 
     class ExportRequest(BaseModel):
         transaction_ids: list[str] = []
@@ -560,7 +564,53 @@ def create_app(
         start: date | None = Query(default=None),
         end: date | None = Query(default=None),
     ):
-        return {"items": [_serialize(item) for item in store.list(start, end)]}
+        history = store.list()
+        items = []
+        for item in store.list(start, end):
+            serialized = _serialize(item)
+            if item.classification_origin not in {"manual", "rule", "system"}:
+                serialized["smart_suggestions"] = suggest_categories(
+                    item, history, category_catalog, limit=1
+                )
+            else:
+                serialized["smart_suggestions"] = []
+            items.append(serialized)
+        return {"items": items}
+
+    @app.get("/api/transactions/{transaction_id}")
+    def transaction_detail(transaction_id: str):
+        item = store.get(transaction_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="Transação não encontrada")
+        all_items = store.list(include_replaced=True)
+        account = next(
+            (account for account in store.list_accounts() if account["account_id"] == item.account_id),
+            None,
+        )
+        parent = store.get(item.parent_id) if item.parent_id else None
+        children = [candidate for candidate in all_items if candidate.parent_id == item.id]
+        transaction_payload = _serialize(item)
+        transaction_payload["raw"] = item.raw
+        transaction_payload["tags"] = store.list_tags(item.id)
+        return {
+            "transaction": transaction_payload,
+            "account": account,
+            "suggestions": suggest_categories(item, all_items, category_catalog),
+            "related": {
+                "parent": _serialize(parent) if parent else None,
+                "children": [_serialize(child) for child in children],
+            },
+        }
+
+    @app.put("/api/transactions/{transaction_id}/tags")
+    def update_transaction_tags(transaction_id: str, request: TagsRequest):
+        try:
+            tags = store.set_tags(transaction_id, request.tags)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Transação não encontrada") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"tags": tags}
 
     @app.get("/api/analysis")
     def analysis(
