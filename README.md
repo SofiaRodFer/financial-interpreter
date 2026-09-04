@@ -25,7 +25,11 @@ O primeiro núcleo já está implementado:
 - preferências do painel para escolher seções e alternar entre gráficos de barras
   e rosca, salvas localmente no navegador;
 - conciliação, em modo de prévia, entre os totais mensais da planilha existente e
-  combinações das transações obtidas pela Pluggy.
+  combinações das transações obtidas pela Pluggy;
+- página detalhada por transação com todos os campos normalizados, resposta bruta
+  da Pluggy, relações de junção/separação, categorização e tags;
+- sugestões locais de categoria que aprendem com as decisões manuais e regras,
+  sem serviço de IA pago e sem enviar dados financeiros para terceiros.
 
 A UI local já está disponível para revisão e exportação. Quando `PLUGGY_CLIENT_ID`,
 `PLUGGY_CLIENT_SECRET` e `PLUGGY_ITEM_IDS` estão preenchidos, a sincronização usa a
@@ -76,6 +80,17 @@ nas três etapas (categoria de transação, categoria de despesa e subcategoria)
 confira a prévia e use `Atualizar Google Sheets`. O envio grava somente os
 lançamentos tratados na aba `Transacoes`; reabrir, sincronizar ou exportar de
 novo é idempotente.
+
+Clique no nome de qualquer transação para abrir seus detalhes. Essa página mostra
+os campos normalizados e, em uma seção recolhível, o payload bruto preservado da
+Pluggy. Nela também é possível aplicar a hierarquia completa de categoria,
+adicionar tags, desconsiderar o lançamento e navegar entre transações resultantes
+de uma junção ou separação.
+
+As sugestões locais combinam estabelecimento, CNPJ, descrição, palavras em comum,
+categoria original da Pluggy e exemplos já classificados pela usuária. Somente
+classificações manuais e regras pessoais servem como rótulos de aprendizado. A
+sugestão é explicável, apresenta confiança e nunca é aplicada automaticamente.
 
 Na aba `Análise`, o mesmo período selecionado pode ser explorado por totais,
 categorias de despesa, categorias de transação, subcategorias, evolução mensal e

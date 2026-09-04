@@ -206,6 +206,36 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 - A suíte passou a contar `64` testes e a interface foi validada no navegador
   local sem erros de console.
 
+## Fase 11 — Detalhes, tags e classificação assistida (concluída)
+
+- Os prompts nativos de junção e separação foram removidos. Os dois fluxos usam
+  formulários próprios, compatíveis com WebKit, com prévia, total líquido ou
+  acumulado, carregamento e mensagens de validação e erro.
+- Junções rejeitam itens repetidos, desconsiderados ou já substituídos. Separações
+  rejeitam transações indisponíveis ou de valor zero e exigem que a soma feche
+  exatamente o valor original.
+- A descrição da tabela abre a página detalhada da transação. A página apresenta
+  todos os campos normalizados, dados da conta, relações de origem/filhos e o
+  payload bruto integral preservado pelo conector da Pluggy.
+- Tags são persistidas em `transaction_tags`, sem interferir na identidade ou na
+  sincronização da transação. São normalizadas, únicas por transação e limitadas
+  a 20 itens de até 40 caracteres.
+- A categorização completa pode ser feita na página detalhada e continua validada
+  contra o catálogo oficial da aplicação.
+- O sugeridor local usa somente classificações manuais e regras pessoais como
+  exemplos. Ele pondera descrição, estabelecimento, CNPJ, similaridade de termos,
+  categoria Pluggy e tipo de operação, complementados por sinais determinísticos
+  do domínio para o início sem histórico.
+- Cada sugestão retorna hierarquia válida, confiança, motivos e quantidade de
+  exemplos pessoais. Ela aparece na revisão, na fila de categorização e na página
+  detalhada, mas nunca é aplicada automaticamente.
+- O OpenCode não foi colocado no caminho crítico: ele é um cliente/agente que
+  depende de um provedor. Uma futura camada opcional poderá consumir diretamente
+  um endpoint local compatível com OpenAI, sem substituir o sugeridor explicável.
+- Em validação com a base atual, 108 de 303 transações do período receberam uma
+  sugestão em aproximadamente meio segundo. Os fluxos completos foram testados
+  em banco isolado e a suíte passou a contar `70` testes.
+
 ## Contrato do importador histórico
 
 Cada componente extraído deverá conter:
