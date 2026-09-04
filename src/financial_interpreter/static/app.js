@@ -1077,6 +1077,20 @@ function reconciliationTransaction(item, alternative = false) {
   </div>`;
 }
 
+function reconciliationApplyButton(item, transactions, alternativeIndex = null) {
+  if (!transactions.length) return "";
+  const alreadyClassified = transactions.every((transaction) => (
+    transaction.expense_category === item.expense_category
+    && transaction.transaction_category === item.transaction_category
+    && transaction.transaction_subcategory === item.transaction_subcategory
+    && transaction.classification_origin === "manual"
+  ));
+  if (alreadyClassified) return "";
+  const alternative = alternativeIndex === null ? "selected" : String(alternativeIndex);
+  const label = transactions.length === 1 ? "Aplicar categoria à transação" : `Aplicar categoria a ${transactions.length} transações`;
+  return `<button class="button secondary reconciliation-apply" type="button" data-reconciliation-item="${escapeHtml(item.id)}" data-reconciliation-alternative="${alternative}">${label}</button>`;
+}
+
 function renderReconciliation() {
   const result = state.reconciliation;
   const results = $("#reconciliationResults");
@@ -1097,10 +1111,10 @@ function renderReconciliation() {
   $("#reconciliationItems").innerHTML = items.length ? items.map((item) => {
     const status = reconciliationStatus(item.status);
     const matches = (item.transactions || []).map((transaction) => reconciliationTransaction(transaction)).join("");
-    const alternatives = (item.alternatives || []).map((alternative, index) => `<div class="reconciliation-alternative"><strong>Possibilidade ${index + 1}</strong>${alternative.map((transaction) => reconciliationTransaction(transaction, true)).join("")}</div>`).join("");
+    const alternatives = (item.alternatives || []).map((alternative, index) => `<div class="reconciliation-alternative"><strong>Possibilidade ${index + 1}</strong>${alternative.map((transaction) => reconciliationTransaction(transaction, true)).join("")}${reconciliationApplyButton(item, alternative, index)}</div>`).join("");
     let detail = `<p class="reconciliation-empty-detail">Nenhuma combinação das transações do mês fecha este valor.</p>`;
     if (item.status === "ambiguous") detail = alternatives;
-    else if (matches) detail = matches;
+    else if (matches) detail = `${matches}${reconciliationApplyButton(item, item.transactions || [])}`;
     return `<article class="reconciliation-item">
       <div class="reconciliation-item-heading">
         <div><span>${escapeHtml(displayPeriod(item.period))} · célula ${escapeHtml(item.source_cell)}</span><strong>${escapeHtml(item.category_path)}</strong></div>
@@ -1115,6 +1129,40 @@ function renderReconciliation() {
       <div class="reconciliation-matches">${detail}</div>
     </article>`;
   }).join("") : `<div class="classification-empty">Nenhum resultado para este filtro.</div>`;
+  $("#reconciliationItems").querySelectorAll("[data-reconciliation-item]").forEach((button) => button.addEventListener("click", () => applyReconciliationClassification(button)));
+}
+
+async function applyReconciliationClassification(button) {
+  const item = (state.reconciliation?.items || []).find((candidate) => candidate.id === button.dataset.reconciliationItem);
+  if (!item) { showMessage("O resultado da conciliação não está mais disponível. Compare a planilha novamente.", true); return; }
+  const alternative = button.dataset.reconciliationAlternative;
+  const transactions = alternative === "selected" ? (item.transactions || []) : (item.alternatives?.[Number(alternative)] || []);
+  if (!transactions.length) { showMessage("Nenhuma transação foi selecionada para receber a categoria.", true); return; }
+  const originalLabel = button.textContent;
+  button.disabled = true;
+  button.textContent = "Aplicando…";
+  try {
+    const result = await request("/api/transactions/classification/batch", {
+      method: "POST",
+      body: JSON.stringify({
+        transaction_ids: transactions.map((transaction) => transaction.id),
+        expense_category: item.expense_category,
+        transaction_category: item.transaction_category,
+        transaction_subcategory: item.transaction_subcategory,
+      }),
+    });
+    await loadTransactions();
+    await runReconciliation();
+    const message = `${result.count} ${result.count === 1 ? "transação classificada" : "transações classificadas"} como ${item.category_path}.`;
+    $("#reconciliationFeedback").textContent = message;
+    showMessage(message);
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = originalLabel;
+    $("#reconciliationFeedback").textContent = error.message;
+    $("#reconciliationFeedback").classList.add("error");
+    showMessage(`Não foi possível aplicar a categoria: ${error.message}`, true);
+  }
 }
 
 function selectReconciliationFile(file) {

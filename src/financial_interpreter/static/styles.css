@@ -115,6 +115,7 @@ select { appearance: none; padding-right: 36px; background-image: linear-gradien
 .reconciliation-transaction.alternative { background: #fffaf0; }
 .reconciliation-alternative { display: grid; gap: 6px; padding: 10px; border: 1px dashed #e2c98f; border-radius: 11px; }
 .reconciliation-alternative > strong { color: #91661c; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
+.reconciliation-apply { justify-self: end; margin-top: 4px; padding: 8px 12px; font-size: 11px; }
 .reconciliation-empty-detail { margin: 0; color: var(--muted); font-size: 11px; }
 .classification-layout { display: grid; grid-template-columns: minmax(310px, .9fr) minmax(390px, 1.1fr); gap: 24px; padding: 25px; }
 .classification-queue { min-width: 0; }
