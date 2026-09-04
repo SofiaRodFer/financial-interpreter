@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Interpretador Financeiro</title>
-    <link rel="stylesheet" href="/static/styles.css?v=20260903-2" />
+    <link rel="stylesheet" href="/static/styles.css?v=20260904-2" />
   </head>
   <body>
     <main class="shell">
@@ -105,6 +105,67 @@
             <h3>Nenhuma transação carregada</h3>
             <p>Sincronize o Meu Pluggy ou selecione outro período para começar.</p>
           </div>
+        </div>
+      </section>
+
+      <section id="transactionDetailView" class="panel transaction-detail" hidden>
+        <div class="detail-topbar">
+          <button id="detailBackBtn" class="button ghost" type="button">← Voltar às transações</button>
+          <div class="detail-top-actions">
+            <span id="detailSourceBadge" class="status-pill neutral">Origem</span>
+            <button id="detailExcludeBtn" class="button secondary" type="button">Desconsiderar</button>
+          </div>
+        </div>
+        <div class="detail-hero">
+          <div>
+            <p id="detailDate" class="eyebrow"></p>
+            <h2 id="detailDescription">Transação</h2>
+            <p id="detailAccount" class="panel-description"></p>
+          </div>
+          <strong id="detailAmount" class="detail-amount"></strong>
+        </div>
+        <div id="detailFeedback" class="message" role="status" aria-live="polite"></div>
+        <div class="detail-layout">
+          <div class="detail-main">
+            <section class="detail-card">
+              <div class="detail-section-heading"><div><p class="step-kicker">SUGESTÃO LOCAL</p><h3>Classificação inteligente</h3></div><span>Aprende com suas classificações</span></div>
+              <div id="detailSuggestions" class="suggestion-list"></div>
+            </section>
+            <section class="detail-card">
+              <div class="detail-section-heading"><div><p class="step-kicker">SUA DECISÃO</p><h3>Categorizar transação</h3></div></div>
+              <form id="detailClassificationForm" class="detail-classification-grid">
+                <label class="field-label">Categoria de despesa<select id="detailExpenseCategory" required></select></label>
+                <label class="field-label">Categoria da transação<select id="detailTransactionCategory" required></select></label>
+                <label class="field-label">Subcategoria<select id="detailTransactionSubcategory" required></select></label>
+                <button id="detailClassifyBtn" class="button primary" type="submit">Salvar classificação</button>
+              </form>
+            </section>
+            <section class="detail-card">
+              <div class="detail-section-heading"><div><p class="step-kicker">ORGANIZAÇÃO PESSOAL</p><h3>Tags</h3></div><span>Separe por vírgulas</span></div>
+              <form id="detailTagsForm" class="detail-tags-form">
+                <input id="detailTagsInput" type="text" placeholder="Ex.: recorrente, viagem, reembolsável" />
+                <button id="detailTagsBtn" class="button secondary" type="submit">Salvar tags</button>
+              </form>
+              <div id="detailTagChips" class="tag-chips"></div>
+            </section>
+            <section class="detail-card">
+              <div class="detail-section-heading"><div><p class="step-kicker">DADOS NORMALIZADOS</p><h3>Informações disponíveis</h3></div></div>
+              <dl id="detailFields" class="detail-fields"></dl>
+            </section>
+          </div>
+          <aside class="detail-aside">
+            <section class="detail-card">
+              <div class="detail-section-heading"><div><p class="step-kicker">RASTREABILIDADE</p><h3>Transações relacionadas</h3></div></div>
+              <div id="detailRelated" class="related-list"></div>
+            </section>
+            <section class="detail-card raw-card">
+              <details>
+                <summary>Dados brutos completos da Pluggy</summary>
+                <p>Resposta original preservada localmente, incluindo campos ainda não usados pela aplicação.</p>
+                <pre id="detailRaw"></pre>
+              </details>
+            </section>
+          </aside>
         </div>
       </section>
 
@@ -536,6 +597,6 @@
         <span id="lastAction">Pronto para começar</span>
       </footer>
     </main>
-    <script src="/static/app.js?v=20260904-1"></script>
+    <script src="/static/app.js?v=20260904-2"></script>
   </body>
 </html>

@@ -1,4 +1,4 @@
-const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
+const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, transactionDetail: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
 const $ = (selector) => document.querySelector(selector);
 
 function today() {
@@ -89,17 +89,21 @@ function renderSummary() {
 function renderTable() {
   const body = $("#transactionsBody");
   $("#emptyState").style.display = state.transactions.length ? "none" : "block";
-  body.innerHTML = sortedTransactions().map((item) => `
+  body.innerHTML = sortedTransactions().map((item) => {
+    const smart = item.smart_suggestions?.[0];
+    const smartPath = smart ? [smart.expense_category, smart.transaction_category, smart.transaction_subcategory].join(" › ") : "";
+    return `
     <tr>
       <td><input class="row-check" type="checkbox" data-id="${escapeHtml(item.id)}" ${state.selected.has(item.id) ? "checked" : ""} /></td>
       <td>${escapeHtml(displayDate(item.date))}</td>
-      <td><div class="description">${escapeHtml(item.description)}</div><div class="muted">${escapeHtml(item.source)}</div></td>
+      <td><button class="transaction-link" type="button" data-open-transaction="${escapeHtml(item.id)}">${escapeHtml(item.description)}</button><div class="muted">${escapeHtml(item.source)}</div></td>
       <td>${escapeHtml(accountLabel(item))}</td>
-      <td><div class="category-cell"><span class="readonly-category">${escapeHtml(classificationPath(item))}</span>${item.source_category ? `<small>Sugestão Pluggy: ${escapeHtml(item.source_category)}</small>` : ""}</div></td>
+      <td><div class="category-cell"><span class="readonly-category">${escapeHtml(classificationPath(item))}</span>${smart ? `<small class="smart-suggestion">Sugestão local: ${escapeHtml(smartPath)}</small>` : ""}${item.source_category ? `<small>Sugestão Pluggy: ${escapeHtml(item.source_category)}</small>` : ""}</div></td>
       <td class="amount ${Number(item.amount) >= 0 ? "credit" : ""}">${amount(item.amount)}</td>
       <td><span class="badge ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span></td>
       <td><button class="row-action" data-toggle-excluded-id="${escapeHtml(item.id)}" data-excluded="${item.excluded}">${item.excluded ? "Reconsiderar" : "Desconsiderar"}</button></td>
-    </tr>`).join("");
+    </tr>`;
+  }).join("");
   body.querySelectorAll(".row-check").forEach((checkbox) => checkbox.addEventListener("change", (event) => {
     const id = event.target.dataset.id;
     event.target.checked ? state.selected.add(id) : state.selected.delete(id);
@@ -112,6 +116,160 @@ function renderTable() {
     try { await request(`/api/transactions/${id}/${excluded ? "restore" : "exclude"}`, { method: "POST" }); state.selected.delete(id); await loadTransactions(); showMessage(excluded ? "Transação considerada novamente." : "Transação desconsiderada da exportação."); }
     catch (error) { showMessage(error.message, true); }
   }));
+  body.querySelectorAll("[data-open-transaction]").forEach((button) => button.addEventListener("click", () => openTransactionDetail(button.dataset.openTransaction)));
+}
+
+const detailFieldLabels = {
+  external_id: "ID externo", occurred_at: "Data e hora original", source_created_at: "Criada na origem",
+  source_updated_at: "Atualizada na origem", source_category: "Categoria da Pluggy",
+  source_category_id: "ID da categoria Pluggy", provider_code: "Código do provedor",
+  provider_id: "ID do provedor", operation_type: "Tipo de operação",
+  operation_type_additional_info: "Detalhes da operação", payment_method: "Forma de pagamento",
+  payer_name: "Pagador", receiver_name: "Recebedor", merchant_name: "Estabelecimento",
+  merchant_business_name: "Razão social", merchant_cnpj: "CNPJ", merchant_category: "Categoria do estabelecimento",
+  installment_number: "Parcela", total_installments: "Total de parcelas", total_amount: "Valor total",
+  purchase_date: "Data da compra", kind: "Tipo interno", status: "Status", currency: "Moeda",
+  classification_origin: "Origem da classificação", parent_id: "Transação pai", superseded_by: "Substituída por",
+  account_id: "ID técnico da conta", id: "ID local", source: "Fonte",
+};
+
+function detailAccountLabel(data) {
+  const account = data.account || {};
+  return account.alias || account.marketing_name || account.api_name || account.institution || accountLabel(data.transaction);
+}
+
+function confidenceLabel(value) {
+  return { high: "Alta confiança", medium: "Confiança média", low: "Baixa confiança" }[value] || value;
+}
+
+function renderDetailSelectors(transaction) {
+  const expenseSelect = $("#detailExpenseCategory");
+  const transactionSelect = $("#detailTransactionCategory");
+  const subcategorySelect = $("#detailTransactionSubcategory");
+  const expenseNames = Object.keys(state.categoryCatalog);
+  expenseSelect.innerHTML = `<option value="">Selecione…</option>${expenseNames.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("")}`;
+  expenseSelect.value = transaction.expense_category || "";
+  const categories = Object.keys(state.categoryCatalog[expenseSelect.value] || {});
+  transactionSelect.innerHTML = `<option value="">Selecione…</option>${categories.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("")}`;
+  transactionSelect.value = categories.includes(transaction.transaction_category) ? transaction.transaction_category : "";
+  const subcategories = state.categoryCatalog[expenseSelect.value]?.[transactionSelect.value] || [];
+  subcategorySelect.innerHTML = `<option value="">Selecione…</option>${subcategories.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("")}`;
+  subcategorySelect.value = subcategories.includes(transaction.transaction_subcategory) ? transaction.transaction_subcategory : "";
+}
+
+function updateDetailTransactionCategories() {
+  const expense = $("#detailExpenseCategory").value;
+  const categories = Object.keys(state.categoryCatalog[expense] || {});
+  $("#detailTransactionCategory").innerHTML = `<option value="">Selecione…</option>${categories.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("")}`;
+  updateDetailSubcategories();
+}
+
+function updateDetailSubcategories() {
+  const subcategories = state.categoryCatalog[$("#detailExpenseCategory").value]?.[$("#detailTransactionCategory").value] || [];
+  $("#detailTransactionSubcategory").innerHTML = `<option value="">Selecione…</option>${subcategories.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("")}`;
+}
+
+function renderTransactionDetail() {
+  const data = state.transactionDetail;
+  if (!data) return;
+  const item = data.transaction;
+  $("#detailDate").textContent = `${displayDate(item.date)}${item.occurred_at ? ` · ${item.occurred_at}` : ""}`;
+  $("#detailDescription").textContent = item.description || "Sem descrição";
+  $("#detailAccount").textContent = detailAccountLabel(data);
+  $("#detailAmount").textContent = amount(item.amount);
+  $("#detailAmount").classList.toggle("credit", Number(item.amount) >= 0);
+  $("#detailSourceBadge").textContent = item.source === "pluggy_api" ? "Pluggy API" : item.source;
+  $("#detailExcludeBtn").textContent = item.excluded ? "Reconsiderar" : "Desconsiderar";
+  $("#detailExcludeBtn").classList.toggle("danger", !item.excluded);
+  renderDetailSelectors(item);
+
+  $("#detailSuggestions").innerHTML = data.suggestions?.length ? data.suggestions.map((suggestion, index) => {
+    const path = [suggestion.expense_category, suggestion.transaction_category, suggestion.transaction_subcategory].join(" › ");
+    const reasons = suggestion.reasons?.join("; ") || "sem evidência suficiente";
+    return `<article class="suggestion-card"><div><span class="suggestion-confidence">${escapeHtml(confidenceLabel(suggestion.confidence))}</span><strong>${escapeHtml(path)}</strong><small>${escapeHtml(reasons)}${suggestion.evidence_count ? ` · ${suggestion.evidence_count} exemplo(s) seu(s)` : ""}</small></div><button class="button secondary" type="button" data-apply-suggestion="${index}">Usar sugestão</button></article>`;
+  }).join("") : `<div class="classification-empty">Ainda não há histórico ou sinais suficientes para sugerir uma categoria.</div>`;
+  $("#detailSuggestions").querySelectorAll("[data-apply-suggestion]").forEach((button) => button.addEventListener("click", () => applyDetailSuggestion(Number(button.dataset.applySuggestion))));
+
+  $("#detailTagsInput").value = (item.tags || []).join(", ");
+  $("#detailTagChips").innerHTML = item.tags?.length ? item.tags.map((tag) => `<span class="tag-chip">#${escapeHtml(tag)}</span>`).join("") : `<span class="muted">Nenhuma tag adicionada.</span>`;
+
+  const hidden = new Set(["description", "date", "amount", "expense_category", "transaction_category", "transaction_subcategory", "raw", "tags", "exportable", "smart_suggestions", "excluded"]);
+  const fields = Object.entries(item).filter(([key, value]) => !hidden.has(key) && value !== null && value !== "" && value !== false);
+  $("#detailFields").innerHTML = fields.map(([key, value]) => `<div class="detail-field"><dt>${escapeHtml(detailFieldLabels[key] || key.replaceAll("_", " "))}</dt><dd>${escapeHtml(typeof value === "boolean" ? (value ? "Sim" : "Não") : value)}</dd></div>`).join("");
+  $("#detailRaw").textContent = JSON.stringify({ transaction: item.raw || {}, account: data.account?.raw || {} }, null, 2);
+
+  const related = [data.related?.parent, ...(data.related?.children || [])].filter(Boolean);
+  $("#detailRelated").innerHTML = related.length ? related.map((relatedItem) => `<button class="related-item" type="button" data-related-id="${escapeHtml(relatedItem.id)}"><strong>${escapeHtml(relatedItem.description)}</strong><small>${displayDate(relatedItem.date)} · ${amount(relatedItem.amount)} · ${escapeHtml(relatedItem.status)}</small></button>`).join("") : `<span class="muted">Esta transação não foi juntada, separada ou substituída.</span>`;
+  $("#detailRelated").querySelectorAll("[data-related-id]").forEach((button) => button.addEventListener("click", () => openTransactionDetail(button.dataset.relatedId)));
+}
+
+async function openTransactionDetail(transactionId) {
+  state.transactionDetail = null;
+  setView("detail");
+  $("#detailDescription").textContent = "Carregando transação…";
+  $("#detailFeedback").textContent = "";
+  try {
+    state.transactionDetail = await request(`/api/transactions/${transactionId}`);
+    renderTransactionDetail();
+  } catch (error) {
+    $("#detailFeedback").textContent = `Não foi possível abrir a transação: ${error.message}`;
+    $("#detailFeedback").classList.add("error");
+  }
+}
+
+async function saveDetailClassification(event) {
+  event.preventDefault();
+  const item = state.transactionDetail?.transaction;
+  if (!item) return;
+  const payload = {
+    expense_category: $("#detailExpenseCategory").value,
+    transaction_category: $("#detailTransactionCategory").value,
+    transaction_subcategory: $("#detailTransactionSubcategory").value,
+  };
+  if (Object.values(payload).some((value) => !value)) { showDetailFeedback("Escolha os três níveis da categoria.", true); return; }
+  const button = $("#detailClassifyBtn");
+  button.disabled = true;
+  try {
+    await request(`/api/transactions/${item.id}/classification`, { method: "POST", body: JSON.stringify(payload) });
+    await loadTransactions();
+    await openTransactionDetail(item.id);
+    showDetailFeedback("Classificação salva. Ela já será usada nas próximas sugestões.");
+  } catch (error) { showDetailFeedback(`Não foi possível classificar: ${error.message}`, true); }
+  finally { button.disabled = false; }
+}
+
+async function applyDetailSuggestion(index) {
+  const suggestion = state.transactionDetail?.suggestions?.[index];
+  const item = state.transactionDetail?.transaction;
+  if (!suggestion || !item) return;
+  try {
+    await request(`/api/transactions/${item.id}/classification`, { method: "POST", body: JSON.stringify(suggestion) });
+    await loadTransactions();
+    await openTransactionDetail(item.id);
+    showDetailFeedback("Sugestão aplicada e incorporada ao seu histórico de classificação.");
+  } catch (error) { showDetailFeedback(`Não foi possível aplicar a sugestão: ${error.message}`, true); }
+}
+
+async function saveDetailTags(event) {
+  event.preventDefault();
+  const item = state.transactionDetail?.transaction;
+  if (!item) return;
+  const tags = $("#detailTagsInput").value.split(",").map((tag) => tag.trim()).filter(Boolean);
+  const button = $("#detailTagsBtn");
+  button.disabled = true;
+  try {
+    await request(`/api/transactions/${item.id}/tags`, { method: "PUT", body: JSON.stringify({ tags }) });
+    await openTransactionDetail(item.id);
+    showDetailFeedback("Tags salvas.");
+  } catch (error) { showDetailFeedback(`Não foi possível salvar as tags: ${error.message}`, true); }
+  finally { button.disabled = false; }
+}
+
+function showDetailFeedback(message, error = false) {
+  const node = $("#detailFeedback");
+  node.textContent = message;
+  node.classList.toggle("error", error);
+  showMessage(message, error);
 }
 
 function isoDateFromLocal(value) {
@@ -1230,7 +1388,7 @@ $("#clearBtn").addEventListener("click", () => { state.selected.clear(); renderS
 $("#selectAll").addEventListener("change", (event) => { state.transactions.forEach((item) => event.target.checked ? state.selected.add(item.id) : state.selected.delete(item.id)); renderSummary(); renderTable(); });
 
 function setView(view) {
-  const views = { review: "#reviewView", analysis: "#analysisView", import: "#importView", reconciliation: "#reconciliationView", classification: "#classificationView", rules: "#rulesView", manual: "#manualView", settings: "#settingsView" };
+  const views = { review: "#reviewView", detail: "#transactionDetailView", analysis: "#analysisView", import: "#importView", reconciliation: "#reconciliationView", classification: "#classificationView", rules: "#rulesView", manual: "#manualView", settings: "#settingsView" };
   Object.entries(views).forEach(([name, selector]) => { $(selector).hidden = name !== view; });
   document.querySelectorAll("[data-view-tab]").forEach((tab) => tab.classList.toggle("active", tab.dataset.viewTab === view));
   if (view === "classification") renderClassification();
@@ -1289,6 +1447,21 @@ $("#ruleExpenseCategory").addEventListener("change", updateRuleSubcategoryOption
 $("#manualTemplate").addEventListener("change", (event) => applyManualTemplate(event.target.value));
 $("#saveManualTemplateBtn").addEventListener("click", saveManualTemplate);
 $("#deleteManualTemplateBtn").addEventListener("click", deleteManualTemplate);
+$("#detailBackBtn").addEventListener("click", () => setView("review"));
+$("#detailExpenseCategory").addEventListener("change", updateDetailTransactionCategories);
+$("#detailTransactionCategory").addEventListener("change", updateDetailSubcategories);
+$("#detailClassificationForm").addEventListener("submit", saveDetailClassification);
+$("#detailTagsForm").addEventListener("submit", saveDetailTags);
+$("#detailExcludeBtn").addEventListener("click", async () => {
+  const item = state.transactionDetail?.transaction;
+  if (!item) return;
+  try {
+    await request(`/api/transactions/${item.id}/${item.excluded ? "restore" : "exclude"}`, { method: "POST" });
+    await loadTransactions();
+    await openTransactionDetail(item.id);
+    showDetailFeedback(item.excluded ? "Transação considerada novamente." : "Transação desconsiderada.");
+  } catch (error) { showDetailFeedback(error.message, true); }
+});
 $("#pdfFiles").addEventListener("change", (event) => {
   state.selectedFiles = [...event.target.files].filter((file) => /\.(pdf|csv)$/i.test(file.name));
   renderSelectedFiles();
