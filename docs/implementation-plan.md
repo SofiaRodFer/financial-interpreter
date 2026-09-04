@@ -176,6 +176,36 @@ Consolidar dados da API Pluggy, do fallback Meu Pluggy, de PDFs Bradesco e de la
 - A suíte passou a contar `59` testes; o endpoint foi exercitado com dados reais
   da base API-only e a UI foi validada com comparação de períodos e modo rosca.
 
+## Fase 10 — Conciliação com a planilha existente (concluída)
+
+- A tela de análise recebeu seletores próprios de início e fim, sincronizados
+  com o período principal da aplicação.
+- As folhas de subcategoria da árvore ficam disponíveis mesmo antes de uma
+  transação ser selecionada; após a seleção, a compatibilidade continua sendo
+  aplicada para orientar os destinos possíveis.
+- A revisão usa somente alias, nome da conta ou instituição e nunca mostra o
+  UUID bruto. Contas ainda sem nome aparecem como `Conta sem nome`.
+- O cadastro de template manual passou a usar um nome informado na própria tela,
+  estado de carregamento e mensagens de sucesso ou erro compatíveis com WebKit.
+- `POST /api/reconciliation/spreadsheet` recebe um XLSX, reutiliza o parser do
+  histórico e compara cada célula mensal com a base canônica de transações.
+- A fonte é escolhida de forma exclusiva: `pluggy_api` quando disponível e
+  `meu_pluggy` apenas como fallback, sem misturar as duas origens.
+- Componentes explícitos de fórmulas são comparados individualmente. Totais
+  estáticos usam uma busca limitada de subconjuntos, com limites de candidatos,
+  tamanho de combinação e estados para manter o processamento previsível.
+- Classificações locais compatíveis aumentam a confiança; classificações que
+  contradizem a hierarquia da célula retiram a transação daquele conjunto de
+  candidatos. Sugestões da Pluggy não são tratadas como classificação local.
+- A tela `Conferir planilha` aceita seleção ou arrastar e soltar, apresenta
+  resumo, filtros, nível de confiança, fórmulas, combinações encontradas e
+  alternativas ambíguas. A operação é somente leitura.
+- A planilha real em `docs-local` foi processada com a base API-only: `153`
+  células analisadas, `73` correspondências, `139` transações identificadas e
+  nenhuma alteração na base.
+- A suíte passou a contar `64` testes e a interface foi validada no navegador
+  local sem erros de console.
+
 ## Contrato do importador histórico
 
 Cada componente extraído deverá conter:

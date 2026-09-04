@@ -19,11 +19,13 @@ O primeiro núcleo já está implementado:
 - classificação local em três etapas, sem tratar categorias da Pluggy como definitivas;
 - regras pessoais por nome exato, conteúdo, prefixo ou sufixo;
 - lançamentos manuais integrados às regras e ao mesmo fluxo de revisão;
-- templates persistidos para lançamentos manuais, com categoria e demais campos fixos reutilizáveis sem salvar o valor.
+- templates persistidos para lançamentos manuais, com categoria e demais campos fixos reutilizáveis sem salvar o valor;
 - painel de análise financeira com rankings, transações ofensoras, evolução mensal,
   projeções de planejamento e comparação de períodos;
 - preferências do painel para escolher seções e alternar entre gráficos de barras
-  e rosca, salvas localmente no navegador.
+  e rosca, salvas localmente no navegador;
+- conciliação, em modo de prévia, entre os totais mensais da planilha existente e
+  combinações das transações obtidas pela Pluggy.
 
 A UI local já está disponível para revisão e exportação. Quando `PLUGGY_CLIENT_ID`,
 `PLUGGY_CLIENT_SECRET` e `PLUGGY_ITEM_IDS` estão preenchidos, a sincronização usa a
@@ -80,6 +82,13 @@ categorias de despesa, categorias de transação, subcategorias, evolução mens
 maiores gastos. A opção `Comparar períodos` adiciona um recorte de referência e
 mostra as variações. A projeção é uma estimativa baseada no ritmo observado, não
 um limite bancário nem uma previsão garantida de renda.
+
+Na aba `Conferir planilha`, envie o arquivo XLSX, informe a aba das categorias e
+o ano. A aplicação interpreta as células mensais, compara componentes explícitos
+das fórmulas e procura combinações que fechem totais agregados. O resultado
+separa correspondências exatas, parciais, ambíguas e não encontradas, informa a
+confiança e mostra as transações candidatas. Essa operação é somente leitura:
+ela não classifica nem modifica transações automaticamente.
 
 ### Configurações
 
