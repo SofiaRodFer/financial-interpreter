@@ -166,6 +166,7 @@ select { appearance: none; padding-right: 36px; background-image: linear-gradien
 .expense-filter-button span { margin-left: 4px; }
 .expense-filter-button.active { border-color: var(--mint-strong); background: var(--mint); color: var(--mint-strong); }
 .source-suggestion { margin: -2px 0 8px; color: #9a742d; font-size: 10px; font-weight: 700; }
+.source-suggestion.smart { color: var(--mint-strong); }
 .classification-path { display: inline-flex; margin: -1px 0 8px; padding: 4px 7px; border-radius: 7px; background: #edf5f0; color: var(--mint-strong); font-size: 10px; font-weight: 750; }
 .destination-hint { margin: -5px 0 15px; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .classification-destination-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }

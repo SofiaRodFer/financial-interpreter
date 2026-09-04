@@ -620,13 +620,17 @@ function renderClassification() {
   const start = displayDate($("#startDate").value) || "início";
   const end = displayDate($("#endDate").value) || "hoje";
   $("#classificationContext").textContent = `${start} até ${end} · ${state.sortOrder === "desc" ? "mais recentes primeiro" : "mais antigas primeiro"}`;
-  queue.innerHTML = pending.length ? pending.map((item) => `
+  queue.innerHTML = pending.length ? pending.map((item) => {
+    const smart = item.smart_suggestions?.[0];
+    return `
     <article class="classification-card ${item.id === state.classificationSelectedId ? "selected" : ""}" draggable="true" data-classification-id="${escapeHtml(item.id)}">
       <div class="card-description">${escapeHtml(item.description || "Sem descrição")}</div>
+      ${smart ? `<div class="source-suggestion smart">Sugestão local: ${escapeHtml([smart.expense_category, smart.transaction_category, smart.transaction_subcategory].join(" › "))} · ${escapeHtml(confidenceLabel(smart.confidence))}</div>` : ""}
       ${item.source_category ? `<div class="source-suggestion">Sugestão da fonte: ${escapeHtml(item.source_category)}</div>` : ""}
       ${item.transaction_category ? `<div class="classification-path">${escapeHtml(item.transaction_category)}${item.expense_category ? ` › ${escapeHtml(item.expense_category)}` : ""}</div>` : ""}
       <div class="card-meta"><span>${escapeHtml(displayDate(item.date))} · ${escapeHtml(accountLabel(item))}</span><span class="card-amount">${amount(item.amount)}</span></div>
-    </article>`).join("") : `<div class="classification-empty">Nenhuma transação aguarda esta etapa no período selecionado.</div>`;
+    </article>`;
+  }).join("") : `<div class="classification-empty">Nenhuma transação aguarda esta etapa no período selecionado.</div>`;
 
   queue.querySelectorAll("[data-classification-id]").forEach((card) => {
     card.addEventListener("click", () => selectClassificationCard(card.dataset.classificationId));
