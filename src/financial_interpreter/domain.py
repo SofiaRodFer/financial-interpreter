@@ -154,6 +154,18 @@ def join_transactions(
     items = tuple(transactions)
     if len(items) < 2:
         raise ValueError("É necessário selecionar pelo menos duas transações")
+    if len({item.id for item in items}) != len(items):
+        raise ValueError("A mesma transação não pode ser selecionada mais de uma vez")
+    unavailable = [
+        item.description
+        for item in items
+        if item.excluded or item.superseded_by or item.status in {"consolidated", "split", "replaced"}
+    ]
+    if unavailable:
+        raise ValueError(
+            "Existem transações desconsideradas ou já substituídas na seleção: "
+            + ", ".join(unavailable)
+        )
     currencies = {item.currency for item in items}
     if len(currencies) != 1:
         raise ValueError("Não é possível juntar transações em moedas diferentes")
@@ -187,6 +199,14 @@ def split_transaction(
     transaction: Transaction,
     parts: Iterable[SplitPart],
 ) -> tuple[Transaction, tuple[Transaction, ...]]:
+    if transaction.excluded or transaction.superseded_by or transaction.status in {
+        "consolidated",
+        "split",
+        "replaced",
+    }:
+        raise ValueError("A transação está desconsiderada ou já foi substituída")
+    if transaction.amount == 0:
+        raise ValueError("Uma transação de valor zero não pode ser separada")
     split_parts = tuple(parts)
     if len(split_parts) < 2:
         raise ValueError("É necessário informar pelo menos duas partes")

@@ -82,8 +82,8 @@ function renderSummary() {
   )).length;
   $("#countExportable").textContent = state.transactions.filter((item) => item.exportable).length;
   $("#selectionCount").textContent = state.selected.size;
-  $("#joinBtn").disabled = state.selected.size < 2;
-  $("#splitBtn").disabled = state.selected.size !== 1;
+  $("#joinBtn").classList.toggle("needs-selection", state.selected.size < 2);
+  $("#splitBtn").classList.toggle("needs-selection", state.selected.size !== 1);
 }
 
 function renderTable() {
@@ -1018,21 +1018,127 @@ async function importSheetHistory() {
 async function joinSelected() {
   const selectedItems = state.transactions.filter((item) => state.selected.has(item.id));
   if (selectedItems.length < 2) { showMessage("Selecione pelo menos duas transações para juntar.", true); return; }
-  const description = window.prompt("Descrição da transação consolidada:", "Transação consolidada");
-  if (!description) return;
-  const category = window.prompt("Categoria (opcional):", "");
-  try { await request("/api/transactions/join", { method: "POST", body: JSON.stringify({ transaction_ids: selectedItems.map((item) => item.id), description, category: category || null }) }); state.selected.clear(); await loadTransactions(); showMessage("Transações juntadas com sucesso."); }
-  catch (error) { showMessage(`Não foi possível juntar: ${selectedItems.map(transactionLabel).join("; ")}. Motivo: ${error.message}`, true); }
+  const total = selectedItems.reduce((sum, item) => sum + Number(item.amount), 0);
+  $("#joinSelectionPreview").innerHTML = `${selectedItems.map((item) => `<div class="dialog-selection-row"><span>${escapeHtml(transactionLabel(item))}</span><strong>${amount(item.amount)}</strong></div>`).join("")}<div class="dialog-selection-row dialog-selection-total"><span>Valor líquido</span><strong>${amount(total)}</strong></div>`;
+  $("#joinDescription").value = selectedItems.length === 2 ? `${selectedItems[0].description} (líquido)` : "Transação consolidada";
+  setDialogFeedback("joinFeedback", "");
+  openActionDialog("joinDialog", "#joinDescription");
 }
 
 async function splitSelected() {
+  if (state.selected.size !== 1) { showMessage("Selecione exatamente uma transação para separar.", true); return; }
   const id = [...state.selected][0];
   const item = state.transactions.find((entry) => entry.id === id);
-  const raw = window.prompt(`Informe uma parte por linha no formato descrição|valor|categoria. Valor original: ${item.amount}`, "Aluguel|-900|Moradia\nÁgua|-150|Moradia\nGás|-150|Moradia");
-  if (!raw) return;
-  const parts = raw.split("\n").map((line) => { const [description, value, category] = line.split("|").map((value) => value.trim()); return { description, amount: value, category: category || null }; }).filter((part) => part.description && part.amount);
-  try { await request(`/api/transactions/${id}/split`, { method: "POST", body: JSON.stringify({ parts }) }); state.selected.clear(); await loadTransactions(); showMessage("Transação separada com sucesso."); }
-  catch (error) { showMessage(error.message, true); }
+  if (!item) { showMessage("A transação selecionada não está mais disponível. Atualize a lista.", true); return; }
+  $("#splitTransactionPreview").innerHTML = `<div class="dialog-selection-row"><span>${escapeHtml(transactionLabel(item))}</span><strong>${amount(item.amount)}</strong></div>`;
+  $("#splitExpectedTotal").textContent = `O total precisa ser ${amount(Math.abs(Number(item.amount)))}. Informe valores positivos; a direção será preservada.`;
+  $("#splitParts").innerHTML = "";
+  addSplitPart();
+  addSplitPart();
+  updateSplitTotal();
+  setDialogFeedback("splitFeedback", "");
+  openActionDialog("splitDialog", ".split-description");
+}
+
+function openActionDialog(id, focusSelector) {
+  const dialog = $(`#${id}`);
+  dialog.hidden = false;
+  document.body.classList.add("dialog-open");
+  window.setTimeout(() => dialog.querySelector(focusSelector)?.focus(), 0);
+}
+
+function closeActionDialog(id) {
+  $(`#${id}`).hidden = true;
+  if (!document.querySelector(".action-dialog:not([hidden])")) document.body.classList.remove("dialog-open");
+}
+
+function setDialogFeedback(id, message, error = false) {
+  const node = $(`#${id}`);
+  node.textContent = message;
+  node.classList.toggle("error", error);
+}
+
+function addSplitPart() {
+  const index = $("#splitParts").children.length + 1;
+  const row = document.createElement("div");
+  row.className = "split-part";
+  row.innerHTML = `<label class="field-label">Descrição da parte <input class="split-description" type="text" placeholder="Ex.: Aluguel" aria-label="Descrição da parte ${index}" required /></label><label class="field-label">Valor <input class="split-amount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="0,00" aria-label="Valor da parte ${index}" required /></label><button class="split-remove" type="button" aria-label="Remover parte ${index}">×</button>`;
+  row.querySelector(".split-remove").addEventListener("click", () => {
+    if ($("#splitParts").children.length <= 2) {
+      setDialogFeedback("splitFeedback", "A separação precisa ter pelo menos duas partes.", true);
+      return;
+    }
+    row.remove();
+    updateSplitTotal();
+  });
+  row.querySelector(".split-amount").addEventListener("input", updateSplitTotal);
+  $("#splitParts").appendChild(row);
+}
+
+function updateSplitTotal() {
+  const total = [...document.querySelectorAll("#splitParts .split-amount")].reduce((sum, input) => sum + (Number(input.value) || 0), 0);
+  $("#splitRunningTotal").textContent = amount(total);
+}
+
+async function submitJoin(event) {
+  event.preventDefault();
+  const selectedItems = state.transactions.filter((item) => state.selected.has(item.id));
+  const description = $("#joinDescription").value.trim();
+  if (selectedItems.length < 2) { setDialogFeedback("joinFeedback", "A seleção mudou. Escolha novamente pelo menos duas transações.", true); return; }
+  if (!description) { setDialogFeedback("joinFeedback", "Informe uma descrição para a transação resultante.", true); return; }
+  const button = $("#confirmJoinBtn");
+  button.disabled = true;
+  button.textContent = "Juntando…";
+  setDialogFeedback("joinFeedback", "Processando e preservando as transações originais…");
+  try {
+    await request("/api/transactions/join", { method: "POST", body: JSON.stringify({ transaction_ids: selectedItems.map((item) => item.id), description, category: null }) });
+    state.selected.clear();
+    await loadTransactions();
+    closeActionDialog("joinDialog");
+    showMessage("Transações juntadas com sucesso. As originais continuam rastreáveis.");
+  } catch (error) {
+    const message = `Não foi possível juntar: ${error.message}`;
+    setDialogFeedback("joinFeedback", message, true);
+    showMessage(message, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Juntar transações";
+  }
+}
+
+async function submitSplit(event) {
+  event.preventDefault();
+  const id = [...state.selected][0];
+  const item = state.transactions.find((entry) => entry.id === id);
+  if (!item || state.selected.size !== 1) { setDialogFeedback("splitFeedback", "A seleção mudou. Escolha novamente uma transação.", true); return; }
+  const direction = Number(item.amount) < 0 ? -1 : 1;
+  const parts = [...document.querySelectorAll("#splitParts .split-part")].map((row) => ({
+    description: row.querySelector(".split-description").value.trim(),
+    amount: String((Number(row.querySelector(".split-amount").value) || 0) * direction),
+    category: null,
+  }));
+  if (parts.length < 2 || parts.some((part) => !part.description || Number(part.amount) === 0)) { setDialogFeedback("splitFeedback", "Preencha a descrição e um valor maior que zero em todas as partes.", true); return; }
+  const informed = parts.reduce((sum, part) => sum + Math.abs(Number(part.amount)), 0);
+  const expected = Math.abs(Number(item.amount));
+  if (Math.abs(informed - expected) > 0.001) { setDialogFeedback("splitFeedback", `O total informado é ${amount(informed)}, mas precisa ser ${amount(expected)}.`, true); return; }
+  const button = $("#confirmSplitBtn");
+  button.disabled = true;
+  button.textContent = "Separando…";
+  setDialogFeedback("splitFeedback", "Criando as partes e preservando a transação original…");
+  try {
+    await request(`/api/transactions/${id}/split`, { method: "POST", body: JSON.stringify({ parts }) });
+    state.selected.clear();
+    await loadTransactions();
+    closeActionDialog("splitDialog");
+    showMessage("Transação separada com sucesso. As novas partes estão prontas para categorização.");
+  } catch (error) {
+    const message = `Não foi possível separar: ${error.message}`;
+    setDialogFeedback("splitFeedback", message, true);
+    showMessage(message, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Separar transação";
+  }
 }
 
 async function exportToSheets() {
@@ -1110,6 +1216,14 @@ $("#settingsBtn").addEventListener("click", () => setView("settings"));
 $("#generateBtn").addEventListener("click", () => loadTransactions().catch((error) => showMessage(error.message, true)));
 $("#joinBtn").addEventListener("click", joinSelected);
 $("#splitBtn").addEventListener("click", splitSelected);
+$("#joinForm").addEventListener("submit", submitJoin);
+$("#splitForm").addEventListener("submit", submitSplit);
+$("#addSplitPartBtn").addEventListener("click", addSplitPart);
+document.querySelectorAll("[data-close-dialog]").forEach((button) => button.addEventListener("click", () => closeActionDialog(button.dataset.closeDialog)));
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  document.querySelectorAll(".action-dialog:not([hidden])").forEach((dialog) => closeActionDialog(dialog.id));
+});
 $("#exportBtn").addEventListener("click", exportToSheets);
 $("#previewExportBtn").addEventListener("click", previewExport);
 $("#clearBtn").addEventListener("click", () => { state.selected.clear(); renderSummary(); renderTable(); });

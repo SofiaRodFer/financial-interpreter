@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 import unittest
@@ -90,6 +91,14 @@ class DomainTests(unittest.TestCase):
         self.assertEqual(consolidated.kind, "consolidated")
         self.assertTrue(all(item.excluded for item in children))
         self.assertTrue(all(item.parent_id == consolidated.id for item in children))
+
+    def test_join_rejects_excluded_or_repeated_transactions(self):
+        first = replace(transaction("Compra", "-100"), excluded=True)
+        second = transaction("Reembolso", "20")
+        with self.assertRaisesRegex(ValueError, "desconsideradas"):
+            join_transactions([first, second], description="Líquido")
+        with self.assertRaisesRegex(ValueError, "mais de uma vez"):
+            join_transactions([second, second], description="Duplicada")
 
 
     def test_split_transaction_requires_exact_total(self):

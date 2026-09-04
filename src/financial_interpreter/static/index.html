@@ -73,8 +73,8 @@
         <div class="review-toolbar">
           <div class="selection-copy"><span id="selectionCount">0</span> selecionadas</div>
           <div class="review-actions">
-            <button id="joinBtn" class="button secondary" disabled>Juntar</button>
-            <button id="splitBtn" class="button secondary" disabled>Separar</button>
+            <button id="joinBtn" class="button secondary" title="Selecione duas ou mais transações">Juntar</button>
+            <button id="splitBtn" class="button secondary" title="Selecione exatamente uma transação">Separar</button>
             <button id="clearBtn" class="button ghost">Limpar seleção</button>
             <span id="sheetsStatus" class="status-pill neutral">Google Sheets pendente</span>
             <button id="previewExportBtn" class="button ghost">Prévia</button>
@@ -488,11 +488,54 @@
         </form>
       </section>
 
+      <div id="joinDialog" class="action-dialog" hidden>
+        <button class="dialog-backdrop" type="button" data-close-dialog="joinDialog" aria-label="Fechar"></button>
+        <section class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="joinDialogTitle">
+          <div class="dialog-heading">
+            <div><p class="eyebrow">CONSOLIDAR LANÇAMENTOS</p><h2 id="joinDialogTitle">Juntar transações</h2></div>
+            <button class="dialog-close" type="button" data-close-dialog="joinDialog" aria-label="Fechar">×</button>
+          </div>
+          <form id="joinForm" class="dialog-form">
+            <p class="panel-description">As originais serão preservadas no histórico e substituídas por um lançamento com o valor líquido.</p>
+            <div id="joinSelectionPreview" class="dialog-selection"></div>
+            <label class="field-label">Descrição da transação resultante
+              <input id="joinDescription" type="text" value="Transação consolidada" required />
+            </label>
+            <p id="joinFeedback" class="dialog-feedback" role="status" aria-live="polite"></p>
+            <div class="dialog-actions">
+              <button class="button ghost" type="button" data-close-dialog="joinDialog">Cancelar</button>
+              <button id="confirmJoinBtn" class="button primary" type="submit">Juntar transações</button>
+            </div>
+          </form>
+        </section>
+      </div>
+
+      <div id="splitDialog" class="action-dialog" hidden>
+        <button class="dialog-backdrop" type="button" data-close-dialog="splitDialog" aria-label="Fechar"></button>
+        <section class="dialog-card dialog-card-wide" role="dialog" aria-modal="true" aria-labelledby="splitDialogTitle">
+          <div class="dialog-heading">
+            <div><p class="eyebrow">DIVIDIR LANÇAMENTO</p><h2 id="splitDialogTitle">Separar transação</h2></div>
+            <button class="dialog-close" type="button" data-close-dialog="splitDialog" aria-label="Fechar">×</button>
+          </div>
+          <form id="splitForm" class="dialog-form">
+            <div id="splitTransactionPreview" class="dialog-selection"></div>
+            <div class="split-heading"><strong>Partes da transação</strong><button id="addSplitPartBtn" class="button secondary" type="button">Adicionar parte</button></div>
+            <div id="splitParts" class="split-parts"></div>
+            <div class="split-total"><span>Total informado</span><strong id="splitRunningTotal">R$ 0,00</strong><small id="splitExpectedTotal"></small></div>
+            <p id="splitFeedback" class="dialog-feedback" role="status" aria-live="polite"></p>
+            <div class="dialog-actions">
+              <button class="button ghost" type="button" data-close-dialog="splitDialog">Cancelar</button>
+              <button id="confirmSplitBtn" class="button primary" type="submit">Separar transação</button>
+            </div>
+          </form>
+        </section>
+      </div>
+
       <footer class="footer">
         <span>Dados tratados localmente</span>
         <span id="lastAction">Pronto para começar</span>
       </footer>
     </main>
-    <script src="/static/app.js?v=20260903-2"></script>
+    <script src="/static/app.js?v=20260904-1"></script>
   </body>
 </html>
