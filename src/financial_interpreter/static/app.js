@@ -73,6 +73,10 @@ function classificationPath(item) {
   return values.length ? values.join(" › ") : "Ainda não classificada";
 }
 
+function shouldShowPluggySuggestion(item) {
+  return Boolean(item.source_category) && !["manual", "rule", "system"].includes(item.classification_origin);
+}
+
 function renderSummary() {
   $("#countTotal").textContent = state.transactions.length;
   $("#countPending").textContent = state.transactions.filter((item) => (
@@ -98,7 +102,7 @@ function renderTable() {
       <td>${escapeHtml(displayDate(item.date))}</td>
       <td><button class="transaction-link" type="button" data-open-transaction="${escapeHtml(item.id)}">${escapeHtml(item.description)}</button><div class="muted">${escapeHtml(item.source)}</div></td>
       <td>${escapeHtml(accountLabel(item))}</td>
-      <td><div class="category-cell"><span class="readonly-category">${escapeHtml(classificationPath(item))}</span>${smart ? `<small class="smart-suggestion">Sugestão local: ${escapeHtml(smartPath)}</small>` : ""}${item.source_category ? `<small>Sugestão Pluggy: ${escapeHtml(item.source_category)}</small>` : ""}</div></td>
+      <td><div class="category-cell"><span class="readonly-category">${escapeHtml(classificationPath(item))}</span>${smart ? `<small class="smart-suggestion">Sugestão local: ${escapeHtml(smartPath)}</small>` : ""}${shouldShowPluggySuggestion(item) ? `<small>Sugestão Pluggy: ${escapeHtml(item.source_category)}</small>` : ""}</div></td>
       <td class="amount ${Number(item.amount) >= 0 ? "credit" : ""}">${amount(item.amount)}</td>
       <td><span class="badge ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span></td>
       <td><button class="row-action" data-toggle-excluded-id="${escapeHtml(item.id)}" data-excluded="${item.excluded}">${item.excluded ? "Reconsiderar" : "Desconsiderar"}</button></td>
