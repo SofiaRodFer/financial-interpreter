@@ -71,6 +71,48 @@ class GuardBrowserConnector:
 
 
 class WebTests(unittest.TestCase):
+    def test_batch_classification_applies_spreadsheet_path_as_manual_choice(self):
+        with TemporaryDirectory() as directory:
+            settings = self.settings(directory)
+            store = TransactionStore(settings.database_path)
+            store.upsert_many(
+                [
+                    Transaction(
+                        id=transaction_id,
+                        source="pluggy_api",
+                        account_id="card",
+                        occurred_on=date(2026, 1, 10),
+                        description=transaction_id,
+                        amount=Decimal(amount),
+                        source_category="Groceries",
+                    )
+                    for transaction_id, amount in (("first", "-70"), ("second", "-50"))
+                ]
+            )
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = create_app(store=store, pluggy_connector=object())
+            endpoint = next(
+                route.endpoint
+                for route in app.routes
+                if getattr(route, "path", None) == "/api/transactions/classification/batch"
+            )
+
+            result = endpoint(
+                SimpleNamespace(
+                    transaction_ids=["first", "second", "first"],
+                    expense_category="Despesas variáveis",
+                    transaction_category="Habitação",
+                    transaction_subcategory="Cachorro",
+                )
+            )
+
+            self.assertEqual(result["count"], 2)
+            for transaction_id in ("first", "second"):
+                item = store.get(transaction_id)
+                self.assertEqual(item.transaction_subcategory, "Cachorro")
+                self.assertEqual(item.classification_origin, "manual")
+                self.assertEqual(item.source_category, "Groceries")
+
     def test_transaction_detail_exposes_raw_data_tags_and_local_suggestions(self):
         with TemporaryDirectory() as directory:
             settings = self.settings(directory)

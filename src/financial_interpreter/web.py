@@ -161,6 +161,9 @@ def create_app(
         transaction_category: str
         transaction_subcategory: str
 
+    class BatchClassificationRequest(ClassificationRequest):
+        transaction_ids: list[str]
+
     class ClassificationStageRequest(BaseModel):
         value: str
 
@@ -948,6 +951,45 @@ def create_app(
         )
         store.upsert(updated, preserve_local=False)
         return _serialize(updated)
+
+    @app.post("/api/transactions/classification/batch")
+    def classify_transactions_batch(request: BatchClassificationRequest):
+        transaction_ids = list(dict.fromkeys(request.transaction_ids))
+        if not transaction_ids:
+            raise HTTPException(status_code=400, detail="Selecione ao menos uma transação")
+        if not classification_path_is_valid(
+            request.expense_category,
+            request.transaction_category,
+            request.transaction_subcategory,
+        ):
+            raise HTTPException(status_code=400, detail="Classificação fora do catálogo")
+
+        items = [store.get(transaction_id) for transaction_id in transaction_ids]
+        missing = [
+            transaction_id
+            for transaction_id, item in zip(transaction_ids, items, strict=True)
+            if item is None
+        ]
+        if missing:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Transações não encontradas: {', '.join(missing)}",
+            )
+
+        updated_items = []
+        for item in items:
+            assert item is not None
+            updated = replace(
+                item,
+                category=request.transaction_subcategory,
+                expense_category=request.expense_category,
+                transaction_category=request.transaction_category,
+                transaction_subcategory=request.transaction_subcategory,
+                classification_origin="manual",
+            )
+            store.upsert(updated, preserve_local=False)
+            updated_items.append(_serialize(updated))
+        return {"count": len(updated_items), "items": updated_items}
 
     @app.post("/api/transactions/{transaction_id}/classification/transaction-category")
     def classify_transaction_category(transaction_id: str, request: ClassificationStageRequest):
