@@ -74,6 +74,47 @@ select { appearance: none; padding-right: 36px; background-image: linear-gradien
 .sheet-history-controls { display: grid; grid-template-columns: 1fr 150px auto; align-items: end; gap: 10px; }
 .sheet-history-controls .button { min-height: 44px; }
 .import-result { grid-column: 1 / -1; color: var(--mint-strong); font-size: 12px; }
+.reconciliation-workspace { display: grid; gap: 22px; padding: 25px; }
+.reconciliation-upload-card { padding: 20px; border: 1px solid #cfe3d7; border-radius: 16px; background: linear-gradient(135deg, #f3faf6, #fff); }
+.reconciliation-dropzone { min-height: 150px; }
+.reconciliation-upload-options { display: grid; grid-template-columns: minmax(240px, 1fr) 150px auto; align-items: end; gap: 12px; margin-top: 17px; }
+.reconciliation-upload-options .button { min-height: 44px; }
+.reconciliation-results { display: grid; gap: 19px; }
+.reconciliation-summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 11px; }
+.reconciliation-summary-grid article { padding: 16px; border: 1px solid var(--line); border-radius: 13px; background: #fbfdfb; }
+.reconciliation-summary-grid article.success { border-color: #b8dfcc; background: #f1faf5; }
+.reconciliation-summary-grid article.warning { border-color: #ead4a7; background: #fffaf0; }
+.reconciliation-summary-grid span, .reconciliation-summary-grid strong { display: block; }
+.reconciliation-summary-grid span { color: var(--muted); font-size: 10px; font-weight: 750; text-transform: uppercase; letter-spacing: .05em; }
+.reconciliation-summary-grid strong { margin-top: 7px; font-size: 25px; letter-spacing: -.03em; }
+.reconciliation-result-heading { display: flex; align-items: end; justify-content: space-between; gap: 18px; }
+.reconciliation-result-heading h3 { margin: 4px 0 0; font-size: 19px; }
+.reconciliation-result-heading label { min-width: 210px; }
+.reconciliation-items { display: grid; gap: 11px; }
+.reconciliation-item { padding: 17px; border: 1px solid var(--line); border-radius: 14px; background: #fff; box-shadow: 0 6px 18px rgba(29, 57, 44, .04); }
+.reconciliation-item-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
+.reconciliation-item-heading > div:first-child span, .reconciliation-item-heading > div:first-child strong { display: block; }
+.reconciliation-item-heading > div:first-child span { margin-bottom: 5px; color: var(--muted); font-size: 10px; font-weight: 750; text-transform: uppercase; letter-spacing: .04em; }
+.reconciliation-item-heading > div:first-child strong { font-size: 14px; line-height: 1.4; }
+.reconciliation-item-value { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
+.reconciliation-item-value > strong { font-size: 15px; }
+.match-badge, .mapped-badge { display: inline-flex; align-items: center; border-radius: 999px; font-size: 10px; font-weight: 800; }
+.match-badge { padding: 5px 8px; background: #eef2ed; color: var(--muted); }
+.match-badge.success { background: var(--mint); color: var(--mint-strong); }
+.match-badge.warning { background: #fff0cf; color: #91661c; }
+.mapped-badge { padding: 4px 7px; background: #e9f6ef; color: var(--mint-strong); }
+.reconciliation-item-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 11px; color: var(--muted); font-size: 10px; }
+.reconciliation-matches { display: grid; gap: 7px; margin-top: 12px; padding-top: 12px; border-top: 1px solid #edf1ed; }
+.reconciliation-transaction { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 9px 11px; border: 1px solid #dce7e0; border-radius: 10px; background: #f8fbf9; }
+.reconciliation-transaction > div { min-width: 0; }
+.reconciliation-transaction strong, .reconciliation-transaction small { display: block; }
+.reconciliation-transaction strong { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.reconciliation-transaction small { margin-top: 3px; color: var(--muted); font-size: 9px; }
+.reconciliation-transaction > span { flex: 0 0 auto; font-size: 12px; font-weight: 800; }
+.reconciliation-transaction.alternative { background: #fffaf0; }
+.reconciliation-alternative { display: grid; gap: 6px; padding: 10px; border: 1px dashed #e2c98f; border-radius: 11px; }
+.reconciliation-alternative > strong { color: #91661c; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
+.reconciliation-empty-detail { margin: 0; color: var(--muted); font-size: 11px; }
 .classification-layout { display: grid; grid-template-columns: minmax(310px, .9fr) minmax(390px, 1.1fr); gap: 24px; padding: 25px; }
 .classification-queue { min-width: 0; }
 .section-label { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; color: var(--muted); font-size: 11px; font-weight: 850; letter-spacing: .1em; }
@@ -319,3 +360,5 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--mint-str
 code { padding: 2px 5px; border-radius: 5px; background: #edf5f0; color: var(--mint-strong); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
 @media (max-width: 920px) { .classification-layout, .rules-layout, .settings-grid { grid-template-columns: 1fr; } .analysis-chart-grid { grid-template-columns: 1fr; } .analysis-kpi-grid, .planning-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .classification-cards { max-height: 360px; } .category-board { position: static; } }
 @media (max-width: 760px) { .shell { padding: 22px 14px; } .topbar, .panel-heading, .review-toolbar, .form-actions { align-items: flex-start; flex-direction: column; } .summary-grid { grid-template-columns: 1fr; } .top-actions { width: 100%; } .top-actions .button { flex: 1; } .form-grid, .manual-primary-grid, .manual-description-grid, .rule-condition-grid, .manual-template-controls, .sheet-history-card, .sheet-history-controls, .account-card { grid-template-columns: 1fr; } .form-span { grid-column: auto; } .category-board { width: 100%; } .category-board-heading { flex-direction: column; } .selected-transaction-hint { max-width: 100%; } .classification-stage-tabs { grid-template-columns: 1fr; padding: 0 14px; } .classification-stage { border-bottom: 1px solid var(--line); border-left: 3px solid transparent; } .classification-stage.active { border-bottom-color: var(--line); border-left-color: var(--mint-strong); } .classification-destination-grid, .destination-group { grid-template-columns: 1fr; } .destination-group h4 { grid-column: 1; } .rules-layout { padding: 15px; } .form-section-heading { align-items: flex-start; flex-direction: column; } .import-actions .toolbar { width: 100%; } .import-actions .button { width: 100%; } .template-actions, .template-actions .button { width: 100%; } .analysis-heading-actions, .analysis-compare-controls, .analysis-customize { width: 100%; } .analysis-period-controls { width: 100%; } .analysis-compare-controls { grid-template-columns: 1fr 1fr; } .analysis-compare-controls > div, .analysis-compare-controls .button { grid-column: 1 / -1; } .analysis-customize > div { width: 100%; margin-right: 0; } .analysis-chart-mode { width: 100%; justify-content: space-between; margin-left: 0; } .analysis-chart-mode select { width: 160px; } .analysis-dashboard { padding: 15px; } .analysis-kpi-grid, .planning-grid { grid-template-columns: 1fr; } .analysis-section-heading { align-items: flex-start; flex-direction: column; gap: 7px; } .donut-layout { grid-template-columns: 1fr; justify-items: center; } .donut-legend { width: 100%; } .settings-form, .accounts-section { padding-left: 15px; padding-right: 15px; } .settings-actions { align-items: stretch; flex-direction: column; } .settings-buttons { justify-content: stretch; } .settings-buttons .button { flex: 1; } }
+@media (max-width: 920px) { .reconciliation-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .reconciliation-workspace { padding: 15px; } .reconciliation-upload-options, .reconciliation-summary-grid { grid-template-columns: 1fr; } .reconciliation-result-heading, .reconciliation-item-heading { align-items: stretch; flex-direction: column; } .reconciliation-result-heading label { min-width: 0; } .reconciliation-item-value { justify-content: space-between; } }

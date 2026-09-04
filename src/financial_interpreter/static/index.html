@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Interpretador Financeiro</title>
-    <link rel="stylesheet" href="/static/styles.css?v=20260903-1" />
+    <link rel="stylesheet" href="/static/styles.css?v=20260903-2" />
   </head>
   <body>
     <main class="shell">
@@ -44,6 +44,7 @@
         <button class="tab-button active" data-view-tab="review" type="button">Revisar transações</button>
         <button class="tab-button" data-view-tab="analysis" type="button">Análise</button>
         <button class="tab-button" data-view-tab="import" type="button">Importar dados</button>
+        <button class="tab-button" data-view-tab="reconciliation" type="button">Conferir planilha</button>
         <button class="tab-button" data-view-tab="classification" type="button">Categorizar</button>
           <button class="tab-button" data-view-tab="rules" type="button">Regras</button>
           <button class="tab-button" data-view-tab="manual" type="button">Lançamento manual</button>
@@ -239,6 +240,58 @@
             </div>
             <div id="sheetHistoryResult" class="import-result" aria-live="polite"></div>
           </div>
+        </div>
+      </section>
+
+      <section id="reconciliationView" class="panel" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">CONCILIAÇÃO DO HISTÓRICO</p>
+            <h2>O que já está na sua planilha?</h2>
+            <p class="panel-description">Envie sua planilha de controle. A aplicação compara os valores mensais de cada categoria com as transações da fonte Pluggy, sem alterar nenhuma classificação.</p>
+          </div>
+        </div>
+        <div class="reconciliation-workspace">
+          <section class="reconciliation-upload-card">
+            <label id="reconciliationDropzone" class="dropzone reconciliation-dropzone">
+              <input id="reconciliationFile" type="file" accept="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.xlsx" hidden />
+              <span class="dropzone-icon">↔</span>
+              <strong>Arraste a planilha XLSX aqui</strong>
+              <span id="reconciliationFileLabel" class="muted">ou clique para selecionar o arquivo</span>
+            </label>
+            <div class="reconciliation-upload-options">
+              <label class="field-label">Aba das categorias <input id="reconciliationWorksheet" type="text" value="Listas de itens" /></label>
+              <label class="field-label">Ano da planilha <input id="reconciliationYear" type="number" value="2026" min="2000" max="2100" /></label>
+              <button id="runReconciliationBtn" class="button primary" type="button" disabled>Comparar com a Pluggy</button>
+            </div>
+            <p id="reconciliationFeedback" class="template-feedback" role="status" aria-live="polite"></p>
+          </section>
+
+          <section id="reconciliationResults" class="reconciliation-results" hidden>
+            <div class="reconciliation-summary-grid">
+              <article><span>Células analisadas</span><strong id="reconciliationCells">0</strong></article>
+              <article class="success"><span>Encontradas</span><strong id="reconciliationMatched">0</strong></article>
+              <article class="warning"><span>Precisam de revisão</span><strong id="reconciliationReview">0</strong></article>
+              <article><span>Transações identificadas</span><strong id="reconciliationTransactions">0</strong></article>
+            </div>
+            <div class="reconciliation-result-heading">
+              <div>
+                <span class="step-kicker">RESULTADO DA COMPARAÇÃO</span>
+                <h3 id="reconciliationResultTitle">Correspondências encontradas</h3>
+                <p id="reconciliationResultMeta" class="panel-description"></p>
+              </div>
+              <label>Mostrar
+                <select id="reconciliationStatusFilter">
+                  <option value="all">Todos os resultados</option>
+                  <option value="matched">Encontrados</option>
+                  <option value="partial">Parciais</option>
+                  <option value="ambiguous">Ambíguos</option>
+                  <option value="unmatched">Não encontrados</option>
+                </select>
+              </label>
+            </div>
+            <div id="reconciliationItems" class="reconciliation-items"></div>
+          </section>
         </div>
       </section>
 
@@ -440,6 +493,6 @@
         <span id="lastAction">Pronto para começar</span>
       </footer>
     </main>
-    <script src="/static/app.js?v=20260903-1"></script>
+    <script src="/static/app.js?v=20260903-2"></script>
   </body>
 </html>

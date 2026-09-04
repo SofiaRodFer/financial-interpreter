@@ -1,4 +1,4 @@
-const state = { transactions: [], selected: new Set(), selectedFiles: [], categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
+const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
 const $ = (selector) => document.querySelector(selector);
 
 function today() {
@@ -375,6 +375,10 @@ async function loadSettings() {
       input.placeholder = setting.masked_value ? `${setting.masked_value} · ${setting.source}` : "Não configurado";
     } else input.value = setting.value || "";
   });
+  const historicalWorksheet = state.settings.find((setting) => setting.key === "historical_worksheet")?.value;
+  const historicalYear = state.settings.find((setting) => setting.key === "historical_year")?.value;
+  if (historicalWorksheet) $("#reconciliationWorksheet").value = historicalWorksheet;
+  if (historicalYear) $("#reconciliationYear").value = historicalYear;
   $("#settingsStatus").textContent = "Valores carregados. Segredos permanecem mascarados.";
 }
 
@@ -880,6 +884,117 @@ async function processLocalPdfs() {
   finally { $("#importLocalBtn").disabled = false; }
 }
 
+function reconciliationStatus(status) {
+  return {
+    matched: { label: "Encontrado", className: "success" },
+    partial: { label: "Parcial", className: "warning" },
+    ambiguous: { label: "Ambíguo", className: "warning" },
+    unmatched: { label: "Não encontrado", className: "neutral" },
+  }[status] || { label: status, className: "neutral" };
+}
+
+function reconciliationConfidence(confidence) {
+  return { high: "Confiança alta", medium: "Confiança média", low: "Confiança baixa" }[confidence] || "";
+}
+
+function displayPeriod(value) {
+  const match = String(value || "").match(/^(\d{4})-(\d{2})$/);
+  if (!match) return value || "";
+  const month = new Date(`${value}-01T12:00:00`).toLocaleDateString("pt-BR", { month: "short" }).replace(".", "");
+  return `${month}/${match[1]}`;
+}
+
+function reconciliationTransaction(item, alternative = false) {
+  return `<div class="reconciliation-transaction ${alternative ? "alternative" : ""}">
+    <div><strong>${escapeHtml(item.description || "Sem descrição")}</strong><small>${escapeHtml(displayDate(item.date))} · ${escapeHtml(accountLabel(item))}</small></div>
+    <span>${amount(item.amount)}</span>
+  </div>`;
+}
+
+function renderReconciliation() {
+  const result = state.reconciliation;
+  const results = $("#reconciliationResults");
+  if (!result) {
+    results.hidden = true;
+    return;
+  }
+  results.hidden = false;
+  const summary = result.summary || {};
+  $("#reconciliationCells").textContent = summary.cells || 0;
+  $("#reconciliationMatched").textContent = summary.matched || 0;
+  $("#reconciliationReview").textContent = (summary.partial || 0) + (summary.ambiguous || 0) + (summary.unmatched || 0) + (summary.parse_issues || 0);
+  $("#reconciliationTransactions").textContent = summary.matched_transactions || 0;
+  $("#reconciliationResultTitle").textContent = `${summary.matched || 0} de ${summary.cells || 0} células explicadas`;
+  $("#reconciliationResultMeta").textContent = `${result.filename} · ${result.worksheet} · fonte ${result.source === "pluggy_api" ? "Pluggy API" : result.source === "meu_pluggy" ? "Meu Pluggy (fallback)" : "não disponível"} · ${amount(summary.matched_total || 0)} encontrados de ${amount(summary.sheet_total || 0)}${summary.parse_issues ? ` · ${summary.parse_issues} fórmulas não puderam ser interpretadas` : ""}`;
+  const filter = $("#reconciliationStatusFilter").value;
+  const items = (result.items || []).filter((item) => filter === "all" || item.status === filter);
+  $("#reconciliationItems").innerHTML = items.length ? items.map((item) => {
+    const status = reconciliationStatus(item.status);
+    const matches = (item.transactions || []).map((transaction) => reconciliationTransaction(transaction)).join("");
+    const alternatives = (item.alternatives || []).map((alternative, index) => `<div class="reconciliation-alternative"><strong>Possibilidade ${index + 1}</strong>${alternative.map((transaction) => reconciliationTransaction(transaction, true)).join("")}</div>`).join("");
+    let detail = `<p class="reconciliation-empty-detail">Nenhuma combinação das transações do mês fecha este valor.</p>`;
+    if (item.status === "ambiguous") detail = alternatives;
+    else if (matches) detail = matches;
+    return `<article class="reconciliation-item">
+      <div class="reconciliation-item-heading">
+        <div><span>${escapeHtml(displayPeriod(item.period))} · célula ${escapeHtml(item.source_cell)}</span><strong>${escapeHtml(item.category_path)}</strong></div>
+        <div class="reconciliation-item-value"><strong>${amount(item.sheet_amount)}</strong><span class="match-badge ${status.className}">${status.label}</span></div>
+      </div>
+      <div class="reconciliation-item-meta">
+        <span>${item.match_method === "components" ? "Comparação pelos valores da fórmula" : "Combinação pelo total da célula"}</span>
+        ${item.confidence ? `<span>${reconciliationConfidence(item.confidence)}</span>` : ""}
+        ${item.already_classified ? `<span class="mapped-badge">Já categorizada corretamente</span>` : ""}
+        ${item.formula ? `<code>${escapeHtml(item.formula)}</code>` : ""}
+      </div>
+      <div class="reconciliation-matches">${detail}</div>
+    </article>`;
+  }).join("") : `<div class="classification-empty">Nenhum resultado para este filtro.</div>`;
+}
+
+function selectReconciliationFile(file) {
+  if (!file || !file.name.toLowerCase().endsWith(".xlsx")) {
+    state.reconciliationFile = null;
+    $("#runReconciliationBtn").disabled = true;
+    $("#reconciliationFileLabel").textContent = "Selecione uma planilha no formato XLSX";
+    $("#reconciliationFeedback").textContent = "Somente arquivos .xlsx podem ser comparados.";
+    $("#reconciliationFeedback").classList.add("error");
+    return;
+  }
+  state.reconciliationFile = file;
+  state.reconciliation = null;
+  $("#reconciliationResults").hidden = true;
+  $("#runReconciliationBtn").disabled = false;
+  $("#reconciliationFileLabel").textContent = `${file.name} · ${Math.max(1, Math.round(file.size / 1024))} KB`;
+  $("#reconciliationFeedback").textContent = "Planilha pronta para comparação.";
+  $("#reconciliationFeedback").classList.remove("error");
+}
+
+async function runReconciliation() {
+  if (!state.reconciliationFile) return;
+  const button = $("#runReconciliationBtn");
+  const worksheet = $("#reconciliationWorksheet").value.trim() || "Listas de itens";
+  const year = Number($("#reconciliationYear").value) || new Date().getFullYear();
+  const body = new FormData();
+  body.append("file", state.reconciliationFile, state.reconciliationFile.name);
+  button.disabled = true;
+  button.textContent = "Comparando…";
+  $("#reconciliationFeedback").textContent = "Lendo categorias, meses e combinações de valores…";
+  $("#reconciliationFeedback").classList.remove("error");
+  try {
+    state.reconciliation = await request(`/api/reconciliation/spreadsheet?worksheet=${encodeURIComponent(worksheet)}&year=${year}`, { method: "POST", body });
+    renderReconciliation();
+    $("#reconciliationFeedback").textContent = "Comparação concluída. Nenhuma transação foi alterada.";
+    showMessage("Planilha comparada com a base canônica da Pluggy.");
+  } catch (error) {
+    $("#reconciliationFeedback").textContent = error.message;
+    $("#reconciliationFeedback").classList.add("error");
+    showMessage(`Não foi possível comparar a planilha: ${error.message}`, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Comparar com a Pluggy";
+  }
+}
+
 async function importSheetHistory() {
   $("#importSheetHistoryBtn").disabled = true;
   $("#sheetHistoryResult").textContent = "Lendo a aba de histórico...";
@@ -986,6 +1101,7 @@ async function resetSettings() {
 
 $("#startDate").value = monthStart();
 $("#endDate").value = today();
+$("#reconciliationYear").value = String(new Date().getFullYear());
 syncAnalysisPeriodInputs();
 $("#sortOrder").addEventListener("change", (event) => { state.sortOrder = event.target.value; renderTable(); renderClassification(); });
 $("#syncBtn").addEventListener("click", sync);
@@ -1000,7 +1116,7 @@ $("#clearBtn").addEventListener("click", () => { state.selected.clear(); renderS
 $("#selectAll").addEventListener("change", (event) => { state.transactions.forEach((item) => event.target.checked ? state.selected.add(item.id) : state.selected.delete(item.id)); renderSummary(); renderTable(); });
 
 function setView(view) {
-  const views = { review: "#reviewView", analysis: "#analysisView", import: "#importView", classification: "#classificationView", rules: "#rulesView", manual: "#manualView", settings: "#settingsView" };
+  const views = { review: "#reviewView", analysis: "#analysisView", import: "#importView", reconciliation: "#reconciliationView", classification: "#classificationView", rules: "#rulesView", manual: "#manualView", settings: "#settingsView" };
   Object.entries(views).forEach(([name, selector]) => { $(selector).hidden = name !== view; });
   document.querySelectorAll("[data-view-tab]").forEach((tab) => tab.classList.toggle("active", tab.dataset.viewTab === view));
   if (view === "classification") renderClassification();
@@ -1025,6 +1141,19 @@ document.querySelectorAll("[data-classification-step]").forEach((tab) => tab.add
 }));
 $("#processPdfsBtn").addEventListener("click", processPdfs);
 $("#importLocalBtn").addEventListener("click", processLocalPdfs);
+$("#runReconciliationBtn").addEventListener("click", runReconciliation);
+$("#reconciliationStatusFilter").addEventListener("change", renderReconciliation);
+$("#reconciliationFile").addEventListener("change", (event) => {
+  selectReconciliationFile(event.target.files[0]);
+  event.target.value = "";
+});
+$("#reconciliationDropzone").addEventListener("dragover", (event) => { event.preventDefault(); $("#reconciliationDropzone").classList.add("dragover"); });
+$("#reconciliationDropzone").addEventListener("dragleave", () => $("#reconciliationDropzone").classList.remove("dragover"));
+$("#reconciliationDropzone").addEventListener("drop", (event) => {
+  event.preventDefault();
+  $("#reconciliationDropzone").classList.remove("dragover");
+  selectReconciliationFile(event.dataTransfer.files[0]);
+});
 $("#refreshClassificationBtn").addEventListener("click", () => loadTransactions().catch((error) => showMessage(error.message, true)));
 $("#classificationViewMode").addEventListener("change", (event) => { state.classificationView = event.target.value; state.classificationSelectedId = null; renderClassification(); });
 $("#analysisCompareToggle").addEventListener("change", (event) => { state.analysisCompare = event.target.checked; if (state.analysisCompare) setPreviousAnalysisPeriod(); renderAnalysis(); loadAnalysis(); });
