@@ -97,7 +97,8 @@ def normalize_transaction(
     transaction_category = None
     transaction_subcategory = None
     classification_origin = None
-    if is_automatic_transfer(description):
+    excluded = is_automatic_transfer(description)
+    if excluded:
         category = AUTO_TRANSFER_CATEGORY
         classification_origin = "system"
 
@@ -117,7 +118,8 @@ def normalize_transaction(
         transaction_subcategory=transaction_subcategory,
         classification_origin=classification_origin,
         kind=str(raw.get("kind") or "unknown"),
-        status=str(field("status") or "pending").lower(),
+        status="excluded" if excluded else str(field("status") or "pending").lower(),
+        excluded=excluded,
         raw=dict(raw),
         occurred_at=str(field("occurred_at", "date") or "") or None,
         source_created_at=str(field("source_created_at", "createdAt") or "") or None,

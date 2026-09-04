@@ -58,6 +58,8 @@ class DomainTests(unittest.TestCase):
             account_id="account",
         )
         self.assertEqual(result.category, AUTO_TRANSFER_CATEGORY)
+        self.assertTrue(result.excluded)
+        self.assertEqual(result.status, "excluded")
         self.assertFalse(result.exportable)
 
     def test_normalization_marks_transactions_to_self_as_non_exportable_transfers(self):
@@ -72,6 +74,8 @@ class DomainTests(unittest.TestCase):
             account_id="account",
         )
         self.assertEqual(result.category, AUTO_TRANSFER_CATEGORY)
+        self.assertTrue(result.excluded)
+        self.assertEqual(result.status, "excluded")
         self.assertFalse(result.exportable)
 
 

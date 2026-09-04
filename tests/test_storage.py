@@ -202,6 +202,53 @@ class StorageTests(unittest.TestCase):
 
             self.assertEqual(store.list()[0].category, "Moradia")
 
+    def test_existing_self_transfer_is_excluded_during_initialization(self):
+        with TemporaryDirectory() as directory:
+            database = Path(directory) / "db.sqlite3"
+            store = TransactionStore(database)
+            store.upsert(
+                Transaction(
+                    id="self-transfer",
+                    source="pluggy_api",
+                    account_id="picpay",
+                    occurred_on=date(2026, 7, 3),
+                    description="PIX ENVIADO SOFIA RODRIGUES FERREIRA COM SALDO",
+                    amount=Decimal("-10000"),
+                    source_category="Same person transfer",
+                )
+            )
+
+            migrated_store = TransactionStore(database)
+            self.assertEqual(migrated_store.exclude_system_autotransfers(), 0)
+            migrated = migrated_store.get("self-transfer")
+
+            self.assertEqual(migrated.category, "Autotransferência")
+            self.assertEqual(migrated.classification_origin, "system")
+            self.assertTrue(migrated.excluded)
+            self.assertEqual(migrated.status, "excluded")
+
+    def test_backfill_excludes_previously_detected_autotransfer(self):
+        with TemporaryDirectory() as directory:
+            store = TransactionStore(Path(directory) / "db.sqlite3")
+            store.upsert(
+                Transaction(
+                    id="old-self-transfer",
+                    source="pluggy_api",
+                    account_id="picpay",
+                    occurred_on=date(2026, 7, 3),
+                    description="PIX ENVIADO SOFIA RODRIGUES FERREIRA COM SALDO",
+                    amount=Decimal("-10000"),
+                    category="Autotransferência",
+                    classification_origin="system",
+                    status="posted",
+                )
+            )
+
+            self.assertEqual(store.exclude_system_autotransfers(), 1)
+            updated = store.get("old-self-transfer")
+            self.assertTrue(updated.excluded)
+            self.assertEqual(updated.status, "excluded")
+
     def test_period_filter(self):
         with TemporaryDirectory() as directory:
             store = TransactionStore(Path(directory) / "db.sqlite3")

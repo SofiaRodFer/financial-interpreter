@@ -13,6 +13,7 @@ from typing import Any
 from .classification_rules import ClassificationRule
 from .domain import Transaction, normalize_description
 from .manual_templates import ManualTemplate
+from .normalization import AUTO_TRANSFER_CATEGORY, is_automatic_transfer
 from .sheet_history import HistoricalEntry
 
 
@@ -167,26 +168,20 @@ class TransactionStore:
             ).fetchall():
                 if row["classification_origin"] is not None:
                     continue
-                description = normalize_description(row["description"])
                 imported_category = normalize_description(
                     row["category"] or row["source_category"] or ""
                 )
-                is_bill_payment = "FATURA" in description and any(
-                    token in description.split()
-                    for token in ("PAGAMENTO", "PAGTO", "PGTO", "PAG")
-                )
                 if (
                     imported_category == "AUTOTRANSFERENCIA"
-                    or "SOFIA RODRIGUES FERREIRA" in description
-                    or is_bill_payment
+                    or is_automatic_transfer(row["description"])
                 ):
                     connection.execute(
                         """
                         UPDATE transactions
-                        SET category = 'Autotransferência', classification_origin = 'system'
+                        SET category = ?, classification_origin = 'system', excluded = 1, status = 'excluded'
                         WHERE id = ?
                         """,
-                        (row["id"],),
+                        (AUTO_TRANSFER_CATEGORY, row["id"]),
                     )
 
             connection.execute(
@@ -204,6 +199,7 @@ class TransactionStore:
                 )
                 """
             )
+
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS manual_templates (
@@ -292,6 +288,36 @@ class TransactionStore:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_transaction_tags_tag ON transaction_tags(tag)"
             )
+
+    def exclude_system_autotransfers(self) -> int:
+        """Desconsidera autotransferências identificadas em versões anteriores."""
+        changed = 0
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, description, category, source_category
+                FROM transactions
+                WHERE classification_origin = 'system' AND excluded = 0
+                """
+            ).fetchall()
+            for row in rows:
+                is_autotransfer = (
+                    normalize_description(row["category"] or row["source_category"] or "")
+                    == "AUTOTRANSFERENCIA"
+                    or is_automatic_transfer(row["description"])
+                )
+                if not is_autotransfer:
+                    continue
+                connection.execute(
+                    """
+                    UPDATE transactions
+                    SET category = ?, excluded = 1, status = 'excluded'
+                    WHERE id = ?
+                    """,
+                    (AUTO_TRANSFER_CATEGORY, row["id"]),
+                )
+                changed += 1
+        return changed
 
     def _backup_before_migration(self) -> None:
         """Cria uma cópia única antes de alterar um banco legado."""

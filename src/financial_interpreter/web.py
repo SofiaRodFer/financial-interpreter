@@ -24,7 +24,7 @@ from .connectors.meu_pluggy import (
 from .connectors.meu_pluggy_collector import MeuPluggyPageCollector
 from .connectors.pluggy_api import PluggyApiConfig, PluggyApiConnector
 from .csv_import import parse_csv
-from .domain import SplitPart, Transaction, join_transactions, split_transaction
+from .domain import SplitPart, Transaction, join_transactions, normalize_description, split_transaction
 from .manual_templates import ManualTemplate
 from .normalization import normalize_transaction
 from .secrets import MacOSKeychain
@@ -178,6 +178,7 @@ def create_app(
     base_settings = Settings.from_env()
     category_catalog = load_category_catalog()
     store = store or TransactionStore(base_settings.database_path)
+    store.exclude_system_autotransfers()
     keychain = MacOSKeychain()
     stored_settings = store.list_settings()
     non_secret_overrides = {
@@ -1061,7 +1062,17 @@ def create_app(
         item = store.get(transaction_id)
         if item is None:
             raise HTTPException(status_code=404, detail="Transação não encontrada")
-        updated = replace(item, excluded=False, status="pending")
+        updated = replace(
+            item,
+            excluded=False,
+            status="pending",
+            classification_origin=(
+                "manual"
+                if item.classification_origin == "system"
+                and normalize_description(item.category or "") == "AUTOTRANSFERENCIA"
+                else item.classification_origin
+            ),
+        )
         store.upsert(updated)
         return _serialize(updated)
 
