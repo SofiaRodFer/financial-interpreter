@@ -202,6 +202,20 @@ select { appearance: none; padding-right: 36px; background-image: linear-gradien
 .form-section-heading small { color: var(--muted); font-size: 10px; }
 .field-label { display: block; color: #62716c; font-size: 11px; font-weight: 800; letter-spacing: .02em; }
 .rule-condition-grid { display: grid; grid-template-columns: .8fr 1.2fr; gap: 12px; margin-top: 13px; }
+.rule-conditions { display: grid; gap: 4px; }
+.rule-condition-row { position: relative; grid-template-columns: .8fr 1.2fr auto; align-items: end; }
+.icon-button { width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 9px; background: #fff; color: var(--danger); font-size: 20px; line-height: 1; }
+.small-button { width: fit-content; margin-top: 12px; padding: 8px 11px; font-size: 11px; }
+.rule-form-actions, .rule-card-actions { display: flex; align-items: center; gap: 8px; }
+.rule-form-actions .rule-submit { flex: 1; }
+.rule-card-actions { flex-shrink: 0; }
+.search-field { min-width: 190px; }
+.search-field input { min-width: 190px; }
+.detail-rule-builder { overflow: hidden; }
+.detail-rule-builder summary { display: flex; align-items: center; justify-content: space-between; gap: 14px; cursor: pointer; list-style: none; }
+.detail-rule-builder summary::-webkit-details-marker { display: none; }
+.detail-rule-builder summary small { color: var(--muted); font-size: 11px; }
+.compact-rule-form { margin-top: 18px; padding: 0; border: 0; background: transparent; }
 .rule-target-box { display: grid; gap: 12px; margin-top: 18px; padding: 16px; border: 1px solid #cfe3d7; border-radius: 13px; background: #f3faf6; }
 .rule-submit { width: 100%; margin-top: 16px; }
 .rules-list { display: grid; gap: 9px; }
@@ -326,6 +340,10 @@ select { appearance: none; padding-right: 36px; background-image: linear-gradien
 .message { min-height: 0; padding: 0 25px; color: var(--mint-strong); font-size: 13px; }
 .message:not(:empty) { padding-top: 14px; }
 .message.error { color: var(--danger); }
+.toast { position: fixed; right: 22px; bottom: 22px; z-index: 200; max-width: min(420px, calc(100vw - 44px)); padding: 13px 16px; border: 1px solid transparent; border-radius: 12px; box-shadow: 0 14px 32px rgba(20, 39, 30, .18); color: #fff; font-size: 13px; font-weight: 750; opacity: 0; pointer-events: none; transform: translateY(12px); transition: opacity .2s ease, transform .2s ease; }
+.toast.visible { opacity: 1; transform: translateY(0); }
+.toast.success { border-color: #177b5b; background: #16795a; }
+.toast.error { border-color: #b94141; background: #b94141; }
 .action-dialog { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 24px; }
 .dialog-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: rgba(20, 34, 31, .55); backdrop-filter: blur(4px); }
 .dialog-card { position: relative; width: min(560px, 100%); max-height: calc(100vh - 48px); overflow: auto; border: 1px solid var(--line); border-radius: 18px; background: #fff; box-shadow: 0 24px 80px rgba(14, 31, 25, .28); }

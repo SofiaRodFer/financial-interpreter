@@ -58,6 +58,7 @@
             <h2>Dados para a planilha</h2>
           </div>
           <div class="toolbar">
+            <label class="search-field">Buscar transação <input id="reviewSearch" type="search" placeholder="Nome da transação" autocomplete="off" /></label>
             <label>De <input id="startDate" type="date" /></label>
             <label>Até <input id="endDate" type="date" /></label>
             <label>Ordenar
@@ -140,6 +141,21 @@
                 <button id="detailClassifyBtn" class="button primary" type="submit">Salvar classificação</button>
               </form>
             </section>
+            <details class="detail-card detail-rule-builder">
+              <summary><span><p class="step-kicker">AUTOMAÇÃO</p><strong>Criar regra com esta transação</strong></span><small>Aplicar a outras transações semelhantes</small></summary>
+              <form id="detailRuleForm" class="rule-form compact-rule-form">
+                <label class="field-label">Nome da regra <input id="detailRuleName" type="text" required /></label>
+                <div id="detailRuleConditions" class="rule-conditions"></div>
+                <button id="addDetailRuleConditionBtn" class="button ghost small-button" type="button">+ Adicionar condição</button>
+                <div class="rule-target-box">
+                  <span class="step-kicker">CLASSIFICAR COMO</span>
+                  <label class="field-label">Categoria <select id="detailRuleTransactionCategory" required></select></label>
+                  <label class="field-label">Grupo financeiro <select id="detailRuleExpenseCategory" required></select></label>
+                  <label class="field-label">Subcategoria <select id="detailRuleTransactionSubcategory" required></select></label>
+                </div>
+                <button class="button primary rule-submit" type="submit">Criar e aplicar regra</button>
+              </form>
+            </details>
             <section class="detail-card">
               <div class="detail-section-heading"><div><p class="step-kicker">ORGANIZAÇÃO PESSOAL</p><h3>Tags</h3></div><span>Separe por vírgulas</span></div>
               <form id="detailTagsForm" class="detail-tags-form">
@@ -459,29 +475,21 @@
             <h2>Regras de classificação</h2>
             <p class="panel-description">Crie regras com base no nome da transação. Quando uma regra sua corresponder, a transação não entra nas filas manuais.</p>
           </div>
+          <label class="search-field">Buscar regra <input id="rulesSearch" type="search" placeholder="Nome ou condição" autocomplete="off" /></label>
         </div>
         <div class="rules-layout">
           <form id="ruleForm" class="rule-form">
-            <div class="form-section-heading"><span>Nova regra</span><small>A primeira regra correspondente será aplicada.</small></div>
+            <div class="form-section-heading"><span id="ruleFormTitle">Nova regra</span><small id="ruleFormHint">Basta uma condição corresponder.</small></div>
             <label class="field-label">Nome da regra <input id="ruleName" name="name" type="text" placeholder="Ex.: Compras no supermercado" required /></label>
-            <div class="rule-condition-grid">
-              <label class="field-label">Quando o nome
-                <select id="ruleMatchType" name="match_type">
-                  <option value="contains">contém</option>
-                  <option value="equals">é exatamente</option>
-                  <option value="starts_with">começa com</option>
-                  <option value="ends_with">termina com</option>
-                </select>
-              </label>
-              <label class="field-label">Texto procurado <input id="rulePattern" name="pattern" type="text" placeholder="Ex.: Zaffari" required /></label>
-            </div>
+            <div id="ruleConditions" class="rule-conditions"></div>
+            <button id="addRuleConditionBtn" class="button ghost small-button" type="button">+ Adicionar condição</button>
             <div class="rule-target-box">
               <span class="step-kicker">CLASSIFICAR COMO</span>
               <label class="field-label">Categoria <select id="ruleTransactionCategory" name="transaction_category" required></select></label>
               <label class="field-label">Grupo financeiro <select id="ruleExpenseCategory" name="expense_category" required></select></label>
               <label class="field-label">Subcategoria <select id="ruleTransactionSubcategory" name="transaction_subcategory" required></select></label>
             </div>
-            <button class="button primary rule-submit" type="submit">Criar e aplicar regra</button>
+            <div class="rule-form-actions"><button id="ruleSubmitBtn" class="button primary rule-submit" type="submit">Criar e aplicar regra</button><button id="cancelRuleEditBtn" class="button ghost" type="button" hidden>Cancelar edição</button></div>
           </form>
           <section class="rules-list-panel">
             <div class="form-section-heading"><span>Regras ativas</span><small id="rulesCount">0 regras</small></div>
@@ -601,6 +609,7 @@
         <span id="lastAction">Pronto para começar</span>
       </footer>
     </main>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script src="/static/app.js?v=20260904-3"></script>
   </body>
 </html>

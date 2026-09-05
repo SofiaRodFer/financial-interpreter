@@ -1,4 +1,4 @@
-const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, transactionDetail: null, reviewScrollY: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
+const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, transactionDetail: null, reviewScrollY: null, reviewSearch: "", rulesSearch: "", editingRuleId: null, toastTimeout: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
 const $ = (selector) => document.querySelector(selector);
 
 function today() {
@@ -26,6 +26,15 @@ function showMessage(message, error = false) {
   node.textContent = message || "";
   node.classList.toggle("error", error);
   $("#lastAction").textContent = message || "Pronto para começar";
+  const toast = $("#toast");
+  clearTimeout(state.toastTimeout);
+  if (!message) {
+    toast.className = "toast";
+    return;
+  }
+  toast.textContent = message;
+  toast.className = `toast visible ${error ? "error" : "success"}`;
+  state.toastTimeout = setTimeout(() => { toast.className = "toast"; }, 4200);
 }
 
 async function request(path, options = {}) {
@@ -49,6 +58,15 @@ function sortedTransactions() {
     const dateOrder = left.date.localeCompare(right.date) * direction;
     return dateOrder || left.id.localeCompare(right.id) * direction;
   });
+}
+
+function normalizedSearch(value) {
+  return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR");
+}
+
+function visibleTransactions() {
+  const query = normalizedSearch(state.reviewSearch);
+  return sortedTransactions().filter((item) => !query || normalizedSearch(item.description).includes(query));
 }
 
 function transactionLabel(item) {
@@ -92,8 +110,9 @@ function renderSummary() {
 
 function renderTable() {
   const body = $("#transactionsBody");
-  $("#emptyState").style.display = state.transactions.length ? "none" : "block";
-  body.innerHTML = sortedTransactions().map((item) => {
+  const transactions = visibleTransactions();
+  $("#emptyState").style.display = transactions.length ? "none" : "block";
+  body.innerHTML = transactions.map((item) => {
     const smart = item.smart_suggestions?.[0];
     const smartPath = smart ? [smart.expense_category, smart.transaction_category, smart.transaction_subcategory].join(" › ") : "";
     return `
@@ -173,6 +192,17 @@ function updateDetailSubcategories() {
   $("#detailTransactionSubcategory").innerHTML = `<option value="">Selecione…</option>${subcategories.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("")}`;
 }
 
+function prepareDetailRuleBuilder(transaction) {
+  const values = {
+    expense_category: transaction.expense_category,
+    transaction_category: transaction.transaction_category,
+    transaction_subcategory: transaction.transaction_subcategory,
+  };
+  $("#detailRuleName").value = transaction.description ? `Classificar ${transaction.description}` : "Nova regra";
+  renderRuleConditions("detailRuleConditions", [{ match_type: "contains", pattern: transaction.description || "" }]);
+  initializeRuleSelectors("detailRule", values);
+}
+
 function renderTransactionDetail() {
   const data = state.transactionDetail;
   if (!data) return;
@@ -186,6 +216,7 @@ function renderTransactionDetail() {
   $("#detailExcludeBtn").textContent = item.excluded ? "Reconsiderar" : "Desconsiderar";
   $("#detailExcludeBtn").classList.toggle("danger", !item.excluded);
   renderDetailSelectors(item);
+  prepareDetailRuleBuilder(item);
 
   $("#detailSuggestions").innerHTML = data.suggestions?.length ? data.suggestions.map((suggestion, index) => {
     const path = [suggestion.expense_category, suggestion.transaction_category, suggestion.transaction_subcategory].join(" › ");
@@ -935,22 +966,119 @@ function setSelectOptions(select, values, selectedValue = null) {
   select.innerHTML = values.map((value) => `<option value="${escapeHtml(value)}" ${value === selectedValue ? "selected" : ""}>${escapeHtml(value)}</option>`).join("");
 }
 
-function updateRuleExpenseOptions() {
-  const transactionCategory = $("#ruleTransactionCategory").value;
+const ruleOperatorLabels = { contains: "contém", equals: "é exatamente", starts_with: "começa com", ends_with: "termina com" };
+
+function ruleConditions(rule) {
+  return rule.conditions?.length ? rule.conditions : [{ match_type: rule.match_type, pattern: rule.pattern }];
+}
+
+function conditionMarkup(condition, removable) {
+  return `<div class="rule-condition-grid rule-condition-row"><label class="field-label">Quando o nome<select data-rule-match-type><option value="contains" ${condition.match_type === "contains" ? "selected" : ""}>contém</option><option value="equals" ${condition.match_type === "equals" ? "selected" : ""}>é exatamente</option><option value="starts_with" ${condition.match_type === "starts_with" ? "selected" : ""}>começa com</option><option value="ends_with" ${condition.match_type === "ends_with" ? "selected" : ""}>termina com</option></select></label><label class="field-label">Texto procurado<input data-rule-pattern type="text" value="${escapeHtml(condition.pattern || "")}" placeholder="Ex.: Zaffari" required /></label>${removable ? '<button class="icon-button remove-rule-condition" type="button" title="Remover condição" aria-label="Remover condição">×</button>' : ""}</div>`;
+}
+
+function renderRuleConditions(containerId, conditions = [{ match_type: "contains", pattern: "" }]) {
+  const container = $(`#${containerId}`);
+  container.innerHTML = conditions.map((condition, index) => conditionMarkup(condition, conditions.length > 1 || index > 0)).join("");
+  container.querySelectorAll(".remove-rule-condition").forEach((button) => button.addEventListener("click", () => {
+    button.closest(".rule-condition-row").remove();
+    const rows = container.querySelectorAll(".rule-condition-row");
+    if (!rows.length) renderRuleConditions(containerId);
+    else if (rows.length === 1) rows[0].querySelector(".remove-rule-condition")?.remove();
+  }));
+}
+
+function addRuleCondition(containerId) {
+  const conditions = collectRuleConditions(containerId);
+  conditions.push({ match_type: "contains", pattern: "" });
+  renderRuleConditions(containerId, conditions);
+}
+
+function collectRuleConditions(containerId) {
+  return [...$(`#${containerId}`).querySelectorAll(".rule-condition-row")].map((row) => ({
+    match_type: row.querySelector("[data-rule-match-type]").value,
+    pattern: row.querySelector("[data-rule-pattern]").value.trim(),
+  })).filter((condition) => condition.pattern);
+}
+
+function updateRuleExpenseOptions(prefix = "rule", selectedExpense = null, selectedSubcategory = null) {
+  const transactionCategory = $(`#${prefix}TransactionCategory`).value;
   const expenses = expensesFor(transactionCategory);
-  setSelectOptions($("#ruleExpenseCategory"), expenses);
-  updateRuleSubcategoryOptions();
+  setSelectOptions($(`#${prefix}ExpenseCategory`), expenses, selectedExpense);
+  updateRuleSubcategoryOptions(prefix, selectedSubcategory);
 }
 
-function updateRuleSubcategoryOptions() {
-  const transactionCategory = $("#ruleTransactionCategory").value;
-  const expenseCategory = $("#ruleExpenseCategory").value;
-  setSelectOptions($("#ruleTransactionSubcategory"), state.categoryCatalog[expenseCategory]?.[transactionCategory] || []);
+function updateRuleSubcategoryOptions(prefix = "rule", selectedSubcategory = null) {
+  const transactionCategory = $(`#${prefix}TransactionCategory`).value;
+  const expenseCategory = $(`#${prefix}ExpenseCategory`).value;
+  setSelectOptions($(`#${prefix}TransactionSubcategory`), state.categoryCatalog[expenseCategory]?.[transactionCategory] || [], selectedSubcategory);
 }
 
-function initializeRuleSelectors() {
-  setSelectOptions($("#ruleTransactionCategory"), transactionCategories());
-  updateRuleExpenseOptions();
+function initializeRuleSelectors(prefix = "rule", values = {}) {
+  setSelectOptions($(`#${prefix}TransactionCategory`), transactionCategories(), values.transaction_category);
+  updateRuleExpenseOptions(prefix, values.expense_category, values.transaction_subcategory);
+}
+
+function rulePayload(prefix, conditionsContainerId) {
+  return {
+    name: $(`#${prefix}Name`).value.trim(),
+    conditions: collectRuleConditions(conditionsContainerId),
+    transaction_category: $(`#${prefix}TransactionCategory`).value,
+    expense_category: $(`#${prefix}ExpenseCategory`).value,
+    transaction_subcategory: $(`#${prefix}TransactionSubcategory`).value,
+  };
+}
+
+function resetRuleEditor() {
+  state.editingRuleId = null;
+  $("#ruleForm").reset();
+  $("#ruleFormTitle").textContent = "Nova regra";
+  $("#ruleFormHint").textContent = "Basta uma condição corresponder.";
+  $("#ruleSubmitBtn").textContent = "Criar e aplicar regra";
+  $("#cancelRuleEditBtn").hidden = true;
+  renderRuleConditions("ruleConditions");
+  initializeRuleSelectors();
+}
+
+function editRule(ruleId) {
+  const rule = state.rules.find((item) => item.id === ruleId);
+  if (!rule) return;
+  state.editingRuleId = ruleId;
+  $("#ruleName").value = rule.name;
+  $("#ruleFormTitle").textContent = "Editar regra";
+  $("#ruleFormHint").textContent = "Basta uma condição corresponder.";
+  $("#ruleSubmitBtn").textContent = "Salvar alterações";
+  $("#cancelRuleEditBtn").hidden = false;
+  renderRuleConditions("ruleConditions", ruleConditions(rule));
+  initializeRuleSelectors("rule", rule);
+  $("#ruleForm").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function submitRuleForm(event, prefix, conditionsContainerId, ruleId = null) {
+  event.preventDefault();
+  const payload = rulePayload(prefix, conditionsContainerId);
+  if (!payload.conditions.length) {
+    showMessage("Adicione pelo menos uma condição com texto.", true);
+    return;
+  }
+  const button = event.currentTarget.querySelector('[type="submit"]');
+  button.disabled = true;
+  try {
+    const result = await request(
+      ruleId ? `/api/classification-rules/${ruleId}` : "/api/classification-rules",
+      { method: ruleId ? "PUT" : "POST", body: JSON.stringify(payload) },
+    );
+    await Promise.all([loadRules(), loadTransactions()]);
+    if (prefix === "rule") resetRuleEditor();
+    else {
+      $(".detail-rule-builder").open = false;
+      prepareDetailRuleBuilder(state.transactionDetail.transaction);
+    }
+    showMessage(ruleId ? `Regra atualizada e aplicada a ${result.affected || 0} transações.` : `Regra criada e aplicada a ${result.affected || 0} transações.`);
+  } catch (error) {
+    showMessage(`Não foi possível salvar a regra: ${error.message}`, true);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function loadRules() {
@@ -960,13 +1088,15 @@ async function loadRules() {
 }
 
 function renderRules() {
-  $("#rulesCount").textContent = `${state.rules.length} ${state.rules.length === 1 ? "regra" : "regras"}`;
-  const operatorLabels = { contains: "contém", equals: "é exatamente", starts_with: "começa com", ends_with: "termina com" };
-  $("#rulesList").innerHTML = state.rules.length ? state.rules.map((rule) => `
+  const query = normalizedSearch(state.rulesSearch);
+  const rules = state.rules.filter((rule) => !query || normalizedSearch([rule.name, ...ruleConditions(rule).map((condition) => `${condition.match_type} ${condition.pattern}`)].join(" ")).includes(query));
+  $("#rulesCount").textContent = `${rules.length}${rules.length !== state.rules.length ? ` de ${state.rules.length}` : ""} ${state.rules.length === 1 ? "regra" : "regras"}`;
+  $("#rulesList").innerHTML = rules.length ? rules.map((rule) => `
     <article class="rule-card">
-      <div class="rule-card-copy"><strong>${escapeHtml(rule.name)}</strong><span>Nome ${operatorLabels[rule.match_type] || escapeHtml(rule.match_type)} “${escapeHtml(rule.pattern)}”</span><small>${escapeHtml(rule.transaction_category)} › ${escapeHtml(rule.expense_category)} › ${escapeHtml(rule.transaction_subcategory)}</small></div>
-      <button class="row-action danger" type="button" data-delete-rule="${escapeHtml(rule.id)}">Excluir</button>
+      <div class="rule-card-copy"><strong>${escapeHtml(rule.name)}</strong>${ruleConditions(rule).map((condition) => `<span>Nome ${ruleOperatorLabels[condition.match_type] || escapeHtml(condition.match_type)} “${escapeHtml(condition.pattern)}”</span>`).join("")}<small>${escapeHtml(rule.transaction_category)} › ${escapeHtml(rule.expense_category)} › ${escapeHtml(rule.transaction_subcategory)}</small></div>
+      <div class="rule-card-actions"><button class="row-action" type="button" data-edit-rule="${escapeHtml(rule.id)}">Editar</button><button class="row-action danger" type="button" data-delete-rule="${escapeHtml(rule.id)}">Excluir</button></div>
     </article>`).join("") : `<div class="classification-empty">Nenhuma regra criada. As transações seguem para as filas manuais.</div>`;
+  $("#rulesList").querySelectorAll("[data-edit-rule]").forEach((button) => button.addEventListener("click", () => editRule(button.dataset.editRule)));
   $("#rulesList").querySelectorAll("[data-delete-rule]").forEach((button) => button.addEventListener("click", async () => {
     try {
       const result = await request(`/api/classification-rules/${button.dataset.deleteRule}`, { method: "DELETE" });
@@ -1458,7 +1588,7 @@ document.addEventListener("keydown", (event) => {
 $("#exportBtn").addEventListener("click", exportToSheets);
 $("#previewExportBtn").addEventListener("click", previewExport);
 $("#clearBtn").addEventListener("click", () => { state.selected.clear(); renderSummary(); renderTable(); });
-$("#selectAll").addEventListener("change", (event) => { state.transactions.forEach((item) => event.target.checked ? state.selected.add(item.id) : state.selected.delete(item.id)); renderSummary(); renderTable(); });
+$("#selectAll").addEventListener("change", (event) => { visibleTransactions().forEach((item) => event.target.checked ? state.selected.add(item.id) : state.selected.delete(item.id)); renderSummary(); renderTable(); });
 
 function setView(view) {
   const views = { review: "#reviewView", detail: "#transactionDetailView", analysis: "#analysisView", import: "#importView", reconciliation: "#reconciliationView", classification: "#classificationView", rules: "#rulesView", manual: "#manualView", settings: "#settingsView" };
@@ -1515,8 +1645,15 @@ $("#settingsForm").addEventListener("submit", saveSettings);
 $("#testConnectionsBtn").addEventListener("click", testConnections);
 $("#reauthorizeGoogleBtn").addEventListener("click", reauthorizeGoogle);
 $("#resetSettingsBtn").addEventListener("click", resetSettings);
-$("#ruleTransactionCategory").addEventListener("change", updateRuleExpenseOptions);
-$("#ruleExpenseCategory").addEventListener("change", updateRuleSubcategoryOptions);
+$("#reviewSearch").addEventListener("input", (event) => { state.reviewSearch = event.target.value; renderTable(); });
+$("#rulesSearch").addEventListener("input", (event) => { state.rulesSearch = event.target.value; renderRules(); });
+$("#ruleTransactionCategory").addEventListener("change", () => updateRuleExpenseOptions());
+$("#ruleExpenseCategory").addEventListener("change", () => updateRuleSubcategoryOptions());
+$("#detailRuleTransactionCategory").addEventListener("change", () => updateRuleExpenseOptions("detailRule"));
+$("#detailRuleExpenseCategory").addEventListener("change", () => updateRuleSubcategoryOptions("detailRule"));
+$("#addRuleConditionBtn").addEventListener("click", () => addRuleCondition("ruleConditions"));
+$("#addDetailRuleConditionBtn").addEventListener("click", () => addRuleCondition("detailRuleConditions"));
+$("#cancelRuleEditBtn").addEventListener("click", resetRuleEditor);
 $("#manualTemplate").addEventListener("change", (event) => applyManualTemplate(event.target.value));
 $("#saveManualTemplateBtn").addEventListener("click", saveManualTemplate);
 $("#deleteManualTemplateBtn").addEventListener("click", deleteManualTemplate);
@@ -1563,18 +1700,9 @@ $("#manualForm").addEventListener("submit", async (event) => {
     showMessage(templateSelected ? "Lançamento adicionado. O template continua preenchido para o próximo valor." : "Lançamento manual adicionado.");
   } catch (error) { showMessage(`Não foi possível adicionar: ${error.message}`, true); }
 });
-$("#ruleForm").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const payload = Object.fromEntries(new FormData(form).entries());
-  try {
-    const result = await request("/api/classification-rules", { method: "POST", body: JSON.stringify(payload) });
-    form.reset();
-    initializeRuleSelectors();
-    await Promise.all([loadRules(), loadTransactions()]);
-    showMessage(`Regra criada e aplicada a ${result.affected || 0} transações.`);
-  } catch (error) { showMessage(`Não foi possível criar a regra: ${error.message}`, true); }
-});
+$("#ruleForm").addEventListener("submit", (event) => submitRuleForm(event, "rule", "ruleConditions", state.editingRuleId));
+$("#detailRuleForm").addEventListener("submit", (event) => submitRuleForm(event, "detailRule", "detailRuleConditions"));
+resetRuleEditor();
 resetManualForm();
 loadAnalysisPreferences();
 
