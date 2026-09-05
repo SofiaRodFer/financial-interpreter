@@ -23,5 +23,14 @@
     "Lazer": ["Viagens", "Cinema/teatro/outros", "Restaurante/bares", "Delivery"],
     "Vestuário": ["Roupas", "Calçados", "Acessórios"],
     "Outros": ["Presentes/doações", "Compras gerais"]
+  },
+  "Receitas": {
+    "Receitas": ["Salário", "Cashback", "Bônus/PPR", "13º salário/FGTS anv.", "Proventos/Investim.", "Férias/Recisão", "Benefícios", "Sobreaviso/Hora ext.", "Outros"]
+  },
+  "Investimentos": {
+    "Investimentos": ["Ações", "Renda fixa", "Reserva Emergencial", "Outros"]
+  },
+  "Autotransferências": {
+    "Autotransferências": ["Autotransferência"]
   }
 }

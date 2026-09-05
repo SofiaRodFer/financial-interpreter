@@ -11,6 +11,7 @@ from .domain import Transaction, money, normalize_description
 
 
 AUTO_TRANSFER_CATEGORY = "Autotransferência"
+AUTO_TRANSFER_PATH = ("Autotransferências", "Autotransferências", AUTO_TRANSFER_CATEGORY)
 LOCAL_TIMEZONE = ZoneInfo("America/Sao_Paulo")
 _SELF_NAME = "SOFIA RODRIGUES FERREIRA"
 _BILL_PAYMENT_RE = re.compile(
@@ -100,6 +101,7 @@ def normalize_transaction(
     excluded = is_automatic_transfer(description)
     if excluded:
         category = AUTO_TRANSFER_CATEGORY
+        expense_category, transaction_category, transaction_subcategory = AUTO_TRANSFER_PATH
         classification_origin = "system"
 
     return Transaction(

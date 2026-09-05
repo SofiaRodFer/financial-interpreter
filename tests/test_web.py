@@ -71,6 +71,58 @@ class GuardBrowserConnector:
 
 
 class WebTests(unittest.TestCase):
+    def test_classification_accepts_income_and_investment_catalog_paths(self):
+        with TemporaryDirectory() as directory:
+            settings = self.settings(directory)
+            store = TransactionStore(settings.database_path)
+            store.upsert_many(
+                [
+                    Transaction(
+                        id="salary",
+                        source="pluggy_api",
+                        account_id="picpay",
+                        occurred_on=date(2026, 9, 4),
+                        description="Pagamento de salário recebido",
+                        amount=Decimal("8570.55"),
+                    ),
+                    Transaction(
+                        id="investment",
+                        source="pluggy_api",
+                        account_id="nubank",
+                        occurred_on=date(2026, 9, 4),
+                        description="Aplicação RDB",
+                        amount=Decimal("-1000"),
+                    ),
+                ]
+            )
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = create_app(store=store, pluggy_connector=object())
+            endpoint = next(
+                route.endpoint
+                for route in app.routes
+                if getattr(route, "path", None) == "/api/transactions/{transaction_id}/classification"
+            )
+
+            endpoint(
+                "salary",
+                SimpleNamespace(
+                    expense_category="Receitas",
+                    transaction_category="Receitas",
+                    transaction_subcategory="Salário",
+                ),
+            )
+            endpoint(
+                "investment",
+                SimpleNamespace(
+                    expense_category="Investimentos",
+                    transaction_category="Investimentos",
+                    transaction_subcategory="Renda fixa",
+                ),
+            )
+
+            self.assertEqual(store.get("salary").transaction_subcategory, "Salário")
+            self.assertEqual(store.get("investment").transaction_subcategory, "Renda fixa")
+
     def test_batch_classification_applies_spreadsheet_path_as_manual_choice(self):
         with TemporaryDirectory() as directory:
             settings = self.settings(directory)

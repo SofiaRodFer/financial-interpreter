@@ -13,7 +13,7 @@ from typing import Any
 from .classification_rules import ClassificationRule
 from .domain import Transaction, normalize_description
 from .manual_templates import ManualTemplate
-from .normalization import AUTO_TRANSFER_CATEGORY, is_automatic_transfer
+from .normalization import AUTO_TRANSFER_CATEGORY, AUTO_TRANSFER_PATH, is_automatic_transfer
 from .sheet_history import HistoricalEntry
 
 
@@ -178,10 +178,12 @@ class TransactionStore:
                     connection.execute(
                         """
                         UPDATE transactions
-                        SET category = ?, classification_origin = 'system', excluded = 1, status = 'excluded'
+                        SET category = ?, expense_category = ?, transaction_category = ?,
+                            transaction_subcategory = ?, classification_origin = 'system',
+                            excluded = 1, status = 'excluded'
                         WHERE id = ?
                         """,
-                        (AUTO_TRANSFER_CATEGORY, row["id"]),
+                        (AUTO_TRANSFER_CATEGORY, *AUTO_TRANSFER_PATH, row["id"]),
                     )
 
             connection.execute(
@@ -297,7 +299,13 @@ class TransactionStore:
                 """
                 SELECT id, description, category, source_category
                 FROM transactions
-                WHERE classification_origin = 'system' AND excluded = 0
+                WHERE classification_origin = 'system'
+                  AND (
+                    excluded = 0
+                    OR expense_category IS NULL
+                    OR transaction_category IS NULL
+                    OR transaction_subcategory IS NULL
+                  )
                 """
             ).fetchall()
             for row in rows:
@@ -311,10 +319,11 @@ class TransactionStore:
                 connection.execute(
                     """
                     UPDATE transactions
-                    SET category = ?, excluded = 1, status = 'excluded'
+                    SET category = ?, expense_category = ?, transaction_category = ?,
+                        transaction_subcategory = ?, excluded = 1, status = 'excluded'
                     WHERE id = ?
                     """,
-                    (AUTO_TRANSFER_CATEGORY, row["id"]),
+                    (AUTO_TRANSFER_CATEGORY, *AUTO_TRANSFER_PATH, row["id"]),
                 )
                 changed += 1
         return changed

@@ -134,8 +134,8 @@
             <section class="detail-card">
               <div class="detail-section-heading"><div><p class="step-kicker">SUA DECISÃO</p><h3>Categorizar transação</h3></div></div>
               <form id="detailClassificationForm" class="detail-classification-grid">
-                <label class="field-label">Categoria de despesa<select id="detailExpenseCategory" required></select></label>
-                <label class="field-label">Categoria da transação<select id="detailTransactionCategory" required></select></label>
+                <label class="field-label">Grupo financeiro<select id="detailExpenseCategory" required></select></label>
+                <label class="field-label">Categoria<select id="detailTransactionCategory" required></select></label>
                 <label class="field-label">Subcategoria<select id="detailTransactionSubcategory" required></select></label>
                 <button id="detailClassifyBtn" class="button primary" type="submit">Salvar classificação</button>
               </form>
@@ -377,7 +377,7 @@
         </div>
         <nav class="classification-stage-tabs" aria-label="Etapas de classificação">
           <button class="classification-stage active" data-classification-step="transaction" type="button"><span>1</span><span><strong>Categoria da transação</strong><small>Qual é o assunto?</small></span><b id="transactionStageCount">0</b></button>
-          <button class="classification-stage" data-classification-step="expense" type="button"><span>2</span><span><strong>Categoria de despesa</strong><small>Somente ambiguidades</small></span><b id="expenseStageCount">0</b></button>
+          <button class="classification-stage" data-classification-step="expense" type="button"><span>2</span><span><strong>Grupo financeiro</strong><small>Somente ambiguidades</small></span><b id="expenseStageCount">0</b></button>
           <button class="classification-stage" data-classification-step="subcategory" type="button"><span>3</span><span><strong>Subcategoria</strong><small>Detalhamento final</small></span><b id="subcategoryStageCount">0</b></button>
         </nav>
         <div class="classification-layout">
@@ -477,8 +477,8 @@
             </div>
             <div class="rule-target-box">
               <span class="step-kicker">CLASSIFICAR COMO</span>
-              <label class="field-label">Categoria da transação <select id="ruleTransactionCategory" name="transaction_category" required></select></label>
-              <label class="field-label">Categoria de despesa <select id="ruleExpenseCategory" name="expense_category" required></select></label>
+              <label class="field-label">Categoria <select id="ruleTransactionCategory" name="transaction_category" required></select></label>
+              <label class="field-label">Grupo financeiro <select id="ruleExpenseCategory" name="expense_category" required></select></label>
               <label class="field-label">Subcategoria <select id="ruleTransactionSubcategory" name="transaction_subcategory" required></select></label>
             </div>
             <button class="button primary rule-submit" type="submit">Criar e aplicar regra</button>

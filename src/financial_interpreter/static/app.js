@@ -703,8 +703,8 @@ function renderClassificationDestinations(transactionId = null) {
     $("#classificationDestinationHint").textContent = "Distribua os lançamentos por assunto. A classificação da fonte aparece apenas como sugestão.";
     root.innerHTML = transactionCategories().map((category) => destinationButton(category, category)).join("");
   } else if (state.classificationStep === "expense") {
-    $("#classificationDestinationTitle").textContent = "Categorias de despesa";
-    $("#classificationDestinationHint").textContent = selected ? "Somente os destinos compatíveis permanecem disponíveis para esta transação." : "Comece a arrastar uma transação para revelar os destinos compatíveis.";
+    $("#classificationDestinationTitle").textContent = "Grupos financeiros";
+    $("#classificationDestinationHint").textContent = selected ? "Somente os grupos financeiros compatíveis permanecem disponíveis para esta transação." : "Comece a arrastar uma transação para revelar os destinos compatíveis.";
     const compatible = selected ? expensesFor(selected.transaction_category) : Object.keys(state.categoryCatalog);
     root.innerHTML = Object.keys(state.categoryCatalog).map((expense) => destinationButton(expense, expense, !selected || compatible.includes(expense))).join("");
   } else {
@@ -746,7 +746,7 @@ function renderClassificationTree(selected) {
         ${paths.filter((path, index, all) => all.findIndex((candidate) => candidate.expense === path.expense && candidate.transaction === path.transaction) === index).map((path) => `<div class="tree-node tree-transaction-node"><small>${escapeHtml(path.expense)}</small><strong>${escapeHtml(path.transaction)}</strong></div>`).join("")}
       </div>
       <div class="tree-level">
-        <span class="tree-level-title">Categoria de despesa</span>
+        <span class="tree-level-title">Grupo financeiro</span>
         ${Object.keys(state.categoryCatalog).map((expense) => `<div class="tree-node tree-expense-node">${escapeHtml(expense)}</div>`).join("")}
       </div>
     </div>` : `<div class="tree-placeholder">Selecione ou arraste uma transação para liberar os destinos compatíveis.</div>`;

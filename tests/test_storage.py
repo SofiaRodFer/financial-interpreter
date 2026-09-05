@@ -223,6 +223,9 @@ class StorageTests(unittest.TestCase):
             migrated = migrated_store.get("self-transfer")
 
             self.assertEqual(migrated.category, "Autotransferência")
+            self.assertEqual(migrated.expense_category, "Autotransferências")
+            self.assertEqual(migrated.transaction_category, "Autotransferências")
+            self.assertEqual(migrated.transaction_subcategory, "Autotransferência")
             self.assertEqual(migrated.classification_origin, "system")
             self.assertTrue(migrated.excluded)
             self.assertEqual(migrated.status, "excluded")
@@ -248,6 +251,31 @@ class StorageTests(unittest.TestCase):
             updated = store.get("old-self-transfer")
             self.assertTrue(updated.excluded)
             self.assertEqual(updated.status, "excluded")
+            self.assertEqual(updated.expense_category, "Autotransferências")
+
+    def test_backfill_classifies_already_excluded_autotransfer(self):
+        with TemporaryDirectory() as directory:
+            store = TransactionStore(Path(directory) / "db.sqlite3")
+            store.upsert(
+                Transaction(
+                    id="already-excluded-self-transfer",
+                    source="pluggy_api",
+                    account_id="picpay",
+                    occurred_on=date(2026, 7, 3),
+                    description="PIX RECEBIDO SOFIA RODRIGUES FERREIRA",
+                    amount=Decimal("10000"),
+                    category="Autotransferência",
+                    classification_origin="system",
+                    excluded=True,
+                    status="excluded",
+                )
+            )
+
+            self.assertEqual(store.exclude_system_autotransfers(), 1)
+            updated = store.get("already-excluded-self-transfer")
+            self.assertEqual(updated.expense_category, "Autotransferências")
+            self.assertEqual(updated.transaction_category, "Autotransferências")
+            self.assertEqual(updated.transaction_subcategory, "Autotransferência")
 
     def test_period_filter(self):
         with TemporaryDirectory() as directory:

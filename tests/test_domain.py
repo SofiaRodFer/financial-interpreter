@@ -7,7 +7,13 @@ import unittest
 
 from financial_interpreter.domain import SplitPart, Transaction, join_transactions, split_transaction
 from financial_interpreter.bradesco import BradescoPDFError, BradescoPDFParser
-from financial_interpreter.normalization import AUTO_TRANSFER_CATEGORY, normalize_transaction, parse_date, parse_money
+from financial_interpreter.normalization import (
+    AUTO_TRANSFER_CATEGORY,
+    AUTO_TRANSFER_PATH,
+    normalize_transaction,
+    parse_date,
+    parse_money,
+)
 
 
 def transaction(description: str, amount: str, account: str = "account") -> Transaction:
@@ -60,6 +66,10 @@ class DomainTests(unittest.TestCase):
             account_id="account",
         )
         self.assertEqual(result.category, AUTO_TRANSFER_CATEGORY)
+        self.assertEqual(
+            (result.expense_category, result.transaction_category, result.transaction_subcategory),
+            AUTO_TRANSFER_PATH,
+        )
         self.assertTrue(result.excluded)
         self.assertEqual(result.status, "excluded")
         self.assertFalse(result.exportable)
@@ -76,6 +86,10 @@ class DomainTests(unittest.TestCase):
             account_id="account",
         )
         self.assertEqual(result.category, AUTO_TRANSFER_CATEGORY)
+        self.assertEqual(
+            (result.expense_category, result.transaction_category, result.transaction_subcategory),
+            AUTO_TRANSFER_PATH,
+        )
         self.assertTrue(result.excluded)
         self.assertEqual(result.status, "excluded")
         self.assertFalse(result.exportable)
