@@ -100,7 +100,7 @@ def create_app(
     sheets_client: GoogleSheetsClient | None = None,
 ):
     try:
-        from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+        from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
         from fastapi.responses import FileResponse
         from fastapi.staticfiles import StaticFiles
         from pydantic import BaseModel
@@ -821,7 +821,7 @@ def create_app(
             raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     @app.post("/api/import/bradesco")
-    def import_bradesco():
+    def import_bradesco(password: str | None = Form(default=None)):
         pdfs = sorted(Path("docs-local").glob("*.pdf"))
         if not pdfs:
             return {"status": "not_found", "count": 0, "message": "Nenhum PDF do Bradesco foi encontrado em docs-local"}
@@ -829,7 +829,7 @@ def create_app(
         normalized: list[Transaction] = []
         for pdf in pdfs:
             try:
-                raw_records = parser.parse(pdf)
+                raw_records = parser.parse(pdf, password=password or None)
             except Exception as exc:
                 raise HTTPException(status_code=422, detail=f"Falha ao ler {pdf.name}: {exc}") from exc
             normalized.extend(
@@ -842,7 +842,10 @@ def create_app(
         return {"status": "imported", "count": len(normalized), "files": [pdf.name for pdf in pdfs]}
 
     @app.post("/api/import/bradesco/files")
-    async def import_bradesco_files(files: list[UploadFile] = File(...)):
+    async def import_bradesco_files(
+        files: list[UploadFile] = File(...),
+        password: str | None = Form(default=None),
+    ):
         if not files:
             raise HTTPException(status_code=400, detail="Envie pelo menos um PDF")
         parser = BradescoPDFParser()
@@ -864,6 +867,7 @@ def create_app(
                         temporary.name,
                         source_name=filename,
                         document_id=document_id,
+                        password=password or None,
                     )
                 except Exception as exc:
                     raise HTTPException(status_code=422, detail=f"Falha ao ler {filename}: {exc}") from exc

@@ -1,10 +1,12 @@
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from financial_interpreter.domain import SplitPart, Transaction, join_transactions, split_transaction
-from financial_interpreter.bradesco import BradescoPDFParser
+from financial_interpreter.bradesco import BradescoPDFError, BradescoPDFParser
 from financial_interpreter.normalization import AUTO_TRANSFER_CATEGORY, normalize_transaction, parse_date, parse_money
 
 
@@ -77,6 +79,26 @@ class DomainTests(unittest.TestCase):
         self.assertTrue(result.excluded)
         self.assertEqual(result.status, "excluded")
         self.assertFalse(result.exportable)
+
+    def test_bradesco_parser_requires_and_uses_password_for_encrypted_pdf(self):
+        from pypdf import PdfWriter
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "fatura-protegida.pdf"
+            writer = PdfWriter()
+            writer.add_blank_page(width=100, height=100)
+            writer.encrypt("senha-da-fatura")
+            with path.open("wb") as output:
+                writer.write(output)
+
+            with self.assertRaisesRegex(BradescoPDFError, "protegido por senha"):
+                BradescoPDFParser().parse(path)
+            with self.assertRaisesRegex(BradescoPDFError, "incorreta"):
+                BradescoPDFParser().parse(path, password="senha-incorreta")
+            self.assertEqual(
+                BradescoPDFParser().parse(path, password="senha-da-fatura"),
+                [],
+            )
 
 
     def test_join_transactions_calculates_net_value_and_hides_children(self):

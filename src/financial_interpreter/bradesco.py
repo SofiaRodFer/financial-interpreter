@@ -32,6 +32,7 @@ class BradescoPDFParser:
         year: int | None = None,
         source_name: str | None = None,
         document_id: str | None = None,
+        password: str | None = None,
     ) -> list[dict[str, Any]]:
         try:
             from pypdf import PdfReader
@@ -45,6 +46,15 @@ class BradescoPDFParser:
         stable_source_name = document_id or document_name
         inferred_year = year or self._year_from_filename(document_name) or date.today().year
         reader = PdfReader(str(source_path))
+        if reader.is_encrypted:
+            if not password:
+                raise BradescoPDFError("Este PDF está protegido por senha. Informe a senha da fatura para processá-lo.")
+            try:
+                decrypted = reader.decrypt(password)
+            except Exception as exc:
+                raise BradescoPDFError("Não foi possível desbloquear este PDF com a senha informada.") from exc
+            if not decrypted:
+                raise BradescoPDFError("A senha informada para este PDF está incorreta.")
         records: list[dict[str, Any]] = []
         for page_number, page in enumerate(reader.pages, start=1):
             text = page.extract_text() or ""

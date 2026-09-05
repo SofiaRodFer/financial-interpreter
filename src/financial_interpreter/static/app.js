@@ -1021,6 +1021,8 @@ async function processPdfs() {
     if (pdfs.length) {
       const pdfData = new FormData();
       pdfs.forEach((file) => pdfData.append("files", file, file.name));
+      const password = $("#pdfPassword").value;
+      if (password) pdfData.append("password", password);
       const pdfResult = await request("/api/import/bradesco/files", { method: "POST", body: pdfData });
       result.count += pdfResult.count || 0;
     }
@@ -1033,6 +1035,7 @@ async function processPdfs() {
     }
     state.selectedFiles = [];
     renderSelectedFiles();
+    $("#pdfPassword").value = "";
     await loadTransactions();
     showMessage(`${result.count || 0} lançamentos processados sem duplicar arquivos anteriores.${result.issues.length ? ` ${result.issues.length} linhas ficaram pendentes.` : ""}`);
   } catch (error) { showMessage(error.message, true); }
@@ -1043,8 +1046,12 @@ async function processLocalPdfs() {
   $("#importLocalBtn").disabled = true;
   showMessage("Lendo PDFs de docs-local...");
   try {
-    const result = await request("/api/import/bradesco", { method: "POST" });
+    const data = new FormData();
+    const password = $("#pdfPassword").value;
+    if (password) data.append("password", password);
+    const result = await request("/api/import/bradesco", { method: "POST", body: data });
     await loadTransactions();
+    $("#pdfPassword").value = "";
     showMessage(result.message || `${result.count || 0} lançamentos processados.`);
   } catch (error) { showMessage(error.message, true); }
   finally { $("#importLocalBtn").disabled = false; }
