@@ -552,17 +552,22 @@ function renderAccounts() {
         <strong>${escapeHtml(account.alias || account.marketing_name || account.api_name || account.institution || "Conta sem nome")}</strong>
         <small>${escapeHtml(account.account_id)} · ${escapeHtml(account.source || "origem desconhecida")}</small>
       </div>
-      <label class="field-label">Nome exibido
-        <input class="account-alias-input" data-account-id="${escapeHtml(account.account_id)}" value="${escapeHtml(account.alias || "")}" placeholder="Ex.: Conta principal" />
-      </label>
+      <div class="account-names">
+        <div class="account-original"><span>Nome original</span><strong>${escapeHtml(account.marketing_name || account.api_name || account.institution || account.account_id)}</strong></div>
+        <label class="field-label">Nome exibido
+          <input class="account-alias-input" data-account-id="${escapeHtml(account.account_id)}" value="${escapeHtml(account.alias || "")}" placeholder="Ex.: Conta principal" />
+        </label>
+      </div>
     </article>`).join("") : `<div class="classification-empty">As contas aparecerão aqui depois da primeira sincronização da Pluggy.</div>`;
   root.querySelectorAll(".account-alias-input").forEach((input) => input.addEventListener("change", async (event) => {
     try {
-      await request(`/api/accounts/${encodeURIComponent(event.target.dataset.accountId)}/alias`, {
+      const updated = await request(`/api/accounts/${encodeURIComponent(event.target.dataset.accountId)}/alias`, {
         method: "PUT",
         body: JSON.stringify({ alias: event.target.value || null }),
       });
-      await loadAccounts();
+      state.accounts = state.accounts.map((account) => account.account_id === updated.account_id ? { ...account, ...updated } : account);
+      renderTable();
+      renderClassification();
       showMessage("Nome da conta atualizado.");
     } catch (error) { showMessage(`Não foi possível salvar o nome da conta: ${error.message}`, true); }
   }));

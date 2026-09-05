@@ -78,6 +78,16 @@ class StorageTests(unittest.TestCase):
             store.set_setting("pluggy_client_secret", "[keychain]", is_secret=True)
             self.assertEqual(store.get_setting("google_sheets_id"), "sheet-id")
             self.assertTrue(store.list_settings()["pluggy_client_secret"]["is_secret"])
+
+    def test_account_alias_does_not_change_account_order(self):
+        with TemporaryDirectory() as directory:
+            store = TransactionStore(Path(directory) / "db.sqlite3")
+            store.save_account({"account_id": "second", "source": "pluggy_api", "api_name": "Zeta"})
+            store.save_account({"account_id": "first", "source": "pluggy_api", "api_name": "Alfa"})
+
+            store.set_account_alias("first", "Minha conta principal")
+
+            self.assertEqual([item["account_id"] for item in store.list_accounts()], ["second", "first"])
     def test_manual_templates_are_persisted_and_deleted(self):
         with TemporaryDirectory() as directory:
             store = TransactionStore(Path(directory) / "db.sqlite3")

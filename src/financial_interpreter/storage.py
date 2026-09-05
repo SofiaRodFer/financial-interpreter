@@ -1036,7 +1036,7 @@ class TransactionStore:
     def list_accounts(self) -> list[dict[str, Any]]:
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT * FROM accounts ORDER BY COALESCE(alias, api_name, institution, account_id), account_id"
+                "SELECT * FROM accounts ORDER BY rowid"
             ).fetchall()
         return [
             {
