@@ -411,7 +411,14 @@ function renderAnalysisTimeline(rows) {
     return;
   }
   const max = Math.max(...rows.flatMap((row) => [Number(row.expenses || 0), Number(row.income || 0)]), 0.01);
-  root.innerHTML = `<div class="timeline-chart">${rows.map((row) => `<div class="timeline-column"><div class="timeline-bars"><span class="timeline-bar expense" style="height:${Math.max(3, Number(row.expenses || 0) / max * 100)}%" title="Gastos: ${amount(row.expenses)}"></span><span class="timeline-bar income" style="height:${Math.max(3, Number(row.income || 0) / max * 100)}%" title="Entradas: ${amount(row.income)}"></span></div><strong>${monthLabel(row.period)}</strong><small>${amount(row.net)}</small></div>`).join("")}</div>`;
+  root.innerHTML = `<div class="timeline-chart">${rows.map((row) => {
+    const label = monthLabel(row.period);
+    const expenses = amount(row.expenses);
+    const income = amount(row.income);
+    const net = amount(row.net);
+    const bar = (kind, rawValue, formattedValue, valueLabel) => `<span class="timeline-bar ${kind}" tabindex="0" role="img" aria-label="${escapeHtml(`${label}: ${valueLabel} de ${formattedValue}. Saldo do mês: ${net}.`)}" style="height:${Math.max(3, Number(rawValue || 0) / max * 100)}%"><span class="timeline-tooltip"><strong>${escapeHtml(label)} · ${escapeHtml(valueLabel)}</strong><span>${escapeHtml(formattedValue)}</span><small>Saldo no mês: ${escapeHtml(net)}</small></span></span>`;
+    return `<div class="timeline-column"><div class="timeline-bars">${bar("expense", row.expenses, expenses, "Gastos")}${bar("income", row.income, income, "Entradas")}</div><strong>${escapeHtml(label)}</strong><small>${escapeHtml(net)}</small></div>`;
+  }).join("")}</div>`;
 }
 
 function renderAnalysis() {
