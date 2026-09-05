@@ -1,4 +1,4 @@
-const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, transactionDetail: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
+const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, transactionDetail: null, reviewScrollY: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
 const $ = (selector) => document.querySelector(selector);
 
 function today() {
@@ -208,8 +208,10 @@ function renderTransactionDetail() {
 }
 
 async function openTransactionDetail(transactionId) {
+  if (!$("#reviewView").hidden) state.reviewScrollY = window.scrollY;
   state.transactionDetail = null;
   setView("detail");
+  window.scrollTo({ top: 0, behavior: "auto" });
   $("#detailDescription").textContent = "Carregando transação…";
   $("#detailFeedback").textContent = "";
   try {
@@ -219,6 +221,14 @@ async function openTransactionDetail(transactionId) {
     $("#detailFeedback").textContent = `Não foi possível abrir a transação: ${error.message}`;
     $("#detailFeedback").classList.add("error");
   }
+}
+
+function returnToReview() {
+  setView("review");
+  const scrollY = state.reviewScrollY;
+  state.reviewScrollY = null;
+  if (scrollY === null) return;
+  requestAnimationFrame(() => window.scrollTo({ top: scrollY, behavior: "auto" }));
 }
 
 async function saveDetailClassification(event) {
@@ -1510,7 +1520,7 @@ $("#ruleExpenseCategory").addEventListener("change", updateRuleSubcategoryOption
 $("#manualTemplate").addEventListener("change", (event) => applyManualTemplate(event.target.value));
 $("#saveManualTemplateBtn").addEventListener("click", saveManualTemplate);
 $("#deleteManualTemplateBtn").addEventListener("click", deleteManualTemplate);
-$("#detailBackBtn").addEventListener("click", () => setView("review"));
+$("#detailBackBtn").addEventListener("click", returnToReview);
 $("#detailExpenseCategory").addEventListener("change", updateDetailTransactionCategories);
 $("#detailTransactionCategory").addEventListener("change", updateDetailSubcategories);
 $("#detailClassificationForm").addEventListener("submit", saveDetailClassification);
