@@ -238,16 +238,18 @@ function renderTransactionDetail() {
   $("#detailRelated").querySelectorAll("[data-related-id]").forEach((button) => button.addEventListener("click", () => openTransactionDetail(button.dataset.relatedId)));
 }
 
-async function openTransactionDetail(transactionId) {
+async function openTransactionDetail(transactionId, { preserveScroll = false } = {}) {
+  const detailScrollY = preserveScroll ? window.scrollY : null;
   if (!$("#reviewView").hidden) state.reviewScrollY = window.scrollY;
   state.transactionDetail = null;
   setView("detail");
-  window.scrollTo({ top: 0, behavior: "auto" });
+  if (!preserveScroll) window.scrollTo({ top: 0, behavior: "auto" });
   $("#detailDescription").textContent = "Carregando transação…";
   $("#detailFeedback").textContent = "";
   try {
     state.transactionDetail = await request(`/api/transactions/${transactionId}`);
     renderTransactionDetail();
+    if (detailScrollY !== null) requestAnimationFrame(() => window.scrollTo({ top: detailScrollY, behavior: "auto" }));
   } catch (error) {
     $("#detailFeedback").textContent = `Não foi possível abrir a transação: ${error.message}`;
     $("#detailFeedback").classList.add("error");
@@ -277,7 +279,7 @@ async function saveDetailClassification(event) {
   try {
     await request(`/api/transactions/${item.id}/classification`, { method: "POST", body: JSON.stringify(payload) });
     await loadTransactions();
-    await openTransactionDetail(item.id);
+    await openTransactionDetail(item.id, { preserveScroll: true });
     showDetailFeedback("Classificação salva. Ela já será usada nas próximas sugestões.");
   } catch (error) { showDetailFeedback(`Não foi possível classificar: ${error.message}`, true); }
   finally { button.disabled = false; }
@@ -290,7 +292,7 @@ async function applyDetailSuggestion(index) {
   try {
     await request(`/api/transactions/${item.id}/classification`, { method: "POST", body: JSON.stringify(suggestion) });
     await loadTransactions();
-    await openTransactionDetail(item.id);
+    await openTransactionDetail(item.id, { preserveScroll: true });
     showDetailFeedback("Sugestão aplicada e incorporada ao seu histórico de classificação.");
   } catch (error) { showDetailFeedback(`Não foi possível aplicar a sugestão: ${error.message}`, true); }
 }
@@ -304,7 +306,7 @@ async function saveDetailTags(event) {
   button.disabled = true;
   try {
     await request(`/api/transactions/${item.id}/tags`, { method: "PUT", body: JSON.stringify({ tags }) });
-    await openTransactionDetail(item.id);
+    await openTransactionDetail(item.id, { preserveScroll: true });
     showDetailFeedback("Tags salvas.");
   } catch (error) { showDetailFeedback(`Não foi possível salvar as tags: ${error.message}`, true); }
   finally { button.disabled = false; }
@@ -1668,7 +1670,7 @@ $("#detailExcludeBtn").addEventListener("click", async () => {
   try {
     await request(`/api/transactions/${item.id}/${item.excluded ? "restore" : "exclude"}`, { method: "POST" });
     await loadTransactions();
-    await openTransactionDetail(item.id);
+    await openTransactionDetail(item.id, { preserveScroll: true });
     showDetailFeedback(item.excluded ? "Transação considerada novamente." : "Transação desconsiderada.");
   } catch (error) { showDetailFeedback(error.message, true); }
 });
