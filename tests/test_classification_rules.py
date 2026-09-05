@@ -4,6 +4,7 @@ import unittest
 
 from financial_interpreter.classification_rules import (
     ClassificationRule,
+    RuleCondition,
     apply_classification_rules,
 )
 from financial_interpreter.domain import Transaction
@@ -46,6 +47,24 @@ class ClassificationRuleTests(unittest.TestCase):
         rule = self.make_rule("starts_with", "Uber")
         self.assertTrue(rule.matches("UBER *TRIP 123"))
         self.assertFalse(rule.matches("Pagamento UBER"))
+
+    def test_rule_matches_any_of_its_conditions(self):
+        rule = ClassificationRule.create(
+            name="Mercados",
+            match_type="contains",
+            pattern="Zaffari",
+            conditions=(
+                RuleCondition("contains", "Zaffari"),
+                RuleCondition("contains", "Angeloni"),
+            ),
+            expense_category="Despesas variáveis",
+            transaction_category="Alimentação",
+            transaction_subcategory="Supermercado",
+        )
+
+        self.assertTrue(rule.matches("Compra no Angeloni"))
+        self.assertTrue(rule.matches("Compra no Zaffari"))
+        self.assertFalse(rule.matches("Compra na farmácia"))
 
     def test_rule_does_not_override_manual_classification(self):
         transaction = self.make_transaction("Zaffari", origin="manual")

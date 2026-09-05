@@ -319,6 +319,28 @@ class WebTests(unittest.TestCase):
                 )
             )
             self.assertFalse(duplicate["created"])
+
+            update_rule = next(
+                route.endpoint
+                for route in app.routes
+                if getattr(route, "path", None) == "/api/classification-rules/{rule_id}"
+                and "PUT" in getattr(route, "methods", set())
+            )
+            updated = update_rule(
+                created["rule"]["id"],
+                SimpleNamespace(
+                    name="Mercados e padarias",
+                    conditions=[
+                        SimpleNamespace(match_type="contains", pattern="Zaffari"),
+                        SimpleNamespace(match_type="contains", pattern="Angeloni"),
+                    ],
+                    expense_category="Despesas variáveis",
+                    transaction_category="Alimentação",
+                    transaction_subcategory="Supermercado",
+                ),
+            )
+            self.assertTrue(updated["updated"])
+            self.assertEqual(len(store.list_rules()[0].conditions), 2)
             self.assertEqual(duplicate["rule"]["id"], created["rule"]["id"])
             self.assertEqual(store.get("tx-rule").classification_origin, "rule")
             self.assertEqual(store.get("tx-rule").source_category, "Groceries")

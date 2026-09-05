@@ -11,6 +11,25 @@ MATCH_TYPES = {"equals", "contains", "starts_with", "ends_with"}
 
 
 @dataclass(frozen=True)
+class RuleCondition:
+    match_type: str
+    pattern: str
+
+    def matches(self, description: str) -> bool:
+        candidate = normalize_description(description)
+        pattern = normalize_description(self.pattern)
+        if not pattern:
+            return False
+        if self.match_type == "equals":
+            return candidate == pattern
+        if self.match_type == "starts_with":
+            return candidate.startswith(pattern)
+        if self.match_type == "ends_with":
+            return candidate.endswith(pattern)
+        return self.match_type == "contains" and pattern in candidate
+
+
+@dataclass(frozen=True)
 class ClassificationRule:
     id: str
     name: str
@@ -20,6 +39,7 @@ class ClassificationRule:
     transaction_category: str
     transaction_subcategory: str
     enabled: bool = True
+    conditions: tuple[RuleCondition, ...] = ()
 
     @classmethod
     def create(
@@ -31,33 +51,26 @@ class ClassificationRule:
         expense_category: str,
         transaction_category: str,
         transaction_subcategory: str,
+        conditions: Iterable[RuleCondition] | None = None,
     ) -> "ClassificationRule":
+        normalized_conditions = tuple(conditions or (RuleCondition(match_type, pattern.strip()),))
+        primary = normalized_conditions[0]
         return cls(
             id=str(uuid4()),
             name=name.strip(),
-            match_type=match_type,
-            pattern=pattern.strip(),
+            match_type=primary.match_type,
+            pattern=primary.pattern.strip(),
             expense_category=expense_category,
             transaction_category=transaction_category,
             transaction_subcategory=transaction_subcategory,
+            conditions=normalized_conditions,
         )
 
     def matches(self, description: str) -> bool:
         if not self.enabled:
             return False
-        candidate = normalize_description(description)
-        pattern = normalize_description(self.pattern)
-        if not pattern:
-            return False
-        if self.match_type == "equals":
-            return candidate == pattern
-        if self.match_type == "starts_with":
-            return candidate.startswith(pattern)
-        if self.match_type == "ends_with":
-            return candidate.endswith(pattern)
-        if self.match_type == "contains":
-            return pattern in candidate
-        return False
+        conditions = self.conditions or (RuleCondition(self.match_type, self.pattern),)
+        return any(condition.matches(description) for condition in conditions)
 
 
 def apply_classification_rules(

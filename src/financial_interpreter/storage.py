@@ -10,7 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from .classification_rules import ClassificationRule
+from .classification_rules import ClassificationRule, RuleCondition
 from .domain import Transaction, normalize_description
 from .manual_templates import ManualTemplate
 from .normalization import AUTO_TRANSFER_CATEGORY, AUTO_TRANSFER_PATH, is_automatic_transfer
@@ -196,11 +196,18 @@ class TransactionStore:
                     expense_category TEXT NOT NULL,
                     transaction_category TEXT NOT NULL,
                     transaction_subcategory TEXT NOT NULL,
+                    conditions_json TEXT,
                     enabled INTEGER NOT NULL DEFAULT 1,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
                 """
             )
+            rule_columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(classification_rules)").fetchall()
+            }
+            if "conditions_json" not in rule_columns:
+                connection.execute("ALTER TABLE classification_rules ADD COLUMN conditions_json TEXT")
 
             connection.execute(
                 """
@@ -878,6 +885,11 @@ class TransactionStore:
                 transaction_category=row["transaction_category"],
                 transaction_subcategory=row["transaction_subcategory"],
                 enabled=bool(row["enabled"]),
+                conditions=tuple(
+                    RuleCondition(item["match_type"], item["pattern"])
+                    for item in json.loads(row["conditions_json"] or "[]")
+                    if item.get("match_type") and item.get("pattern")
+                ),
             )
             for row in rows
         ]
@@ -888,8 +900,8 @@ class TransactionStore:
                 """
                 INSERT INTO classification_rules (
                     id, name, match_type, pattern, expense_category,
-                    transaction_category, transaction_subcategory, enabled
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    transaction_category, transaction_subcategory, conditions_json, enabled
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     name=excluded.name,
                     match_type=excluded.match_type,
@@ -897,6 +909,7 @@ class TransactionStore:
                     expense_category=excluded.expense_category,
                     transaction_category=excluded.transaction_category,
                     transaction_subcategory=excluded.transaction_subcategory,
+                    conditions_json=excluded.conditions_json,
                     enabled=excluded.enabled
                 """,
                 (
@@ -907,6 +920,10 @@ class TransactionStore:
                     rule.expense_category,
                     rule.transaction_category,
                     rule.transaction_subcategory,
+                    json.dumps(
+                        [condition.__dict__ for condition in rule.conditions],
+                        ensure_ascii=False,
+                    ),
                     int(rule.enabled),
                 ),
             )

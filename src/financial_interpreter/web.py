@@ -12,6 +12,7 @@ from .category_catalog import load_category_catalog
 from .classification_rules import (
     MATCH_TYPES,
     ClassificationRule,
+    RuleCondition,
     apply_classification_rules,
 )
 from .config import SECRET_SETTING_KEYS, Settings
@@ -167,10 +168,15 @@ def create_app(
     class ClassificationStageRequest(BaseModel):
         value: str
 
-    class RuleRequest(BaseModel):
-        name: str
+    class RuleConditionRequest(BaseModel):
         match_type: str
         pattern: str
+
+    class RuleRequest(BaseModel):
+        name: str
+        match_type: str | None = None
+        pattern: str | None = None
+        conditions: list[RuleConditionRequest] = []
         expense_category: str
         transaction_category: str
         transaction_subcategory: str
@@ -203,6 +209,24 @@ def create_app(
     ) -> bool:
         subcategories = category_catalog.get(expense_category, {}).get(transaction_category)
         return subcategories is not None and transaction_subcategory in subcategories
+
+    def rule_conditions_from_request(request: RuleRequest) -> tuple[RuleCondition, ...]:
+        raw_conditions = getattr(request, "conditions", None) or [
+            RuleConditionRequest(
+                match_type=getattr(request, "match_type", None) or "",
+                pattern=getattr(request, "pattern", None) or "",
+            )
+        ]
+        conditions = tuple(
+            RuleCondition(item.match_type, item.pattern.strip())
+            for item in raw_conditions
+            if item.pattern.strip()
+        )
+        if not conditions:
+            raise HTTPException(status_code=400, detail="Informe ao menos uma condição da regra")
+        if any(item.match_type not in MATCH_TYPES for item in conditions):
+            raise HTTPException(status_code=400, detail="Tipo de correspondência inválido")
+        return conditions
 
     def expenses_for(transaction_category: str) -> list[str]:
         return [
@@ -653,11 +677,9 @@ def create_app(
     @app.post("/api/classification-rules")
     def create_classification_rule(request: RuleRequest):
         name = request.name.strip()
-        pattern = request.pattern.strip()
-        if not name or not pattern:
-            raise HTTPException(status_code=400, detail="Informe o nome e o texto da regra")
-        if request.match_type not in MATCH_TYPES:
-            raise HTTPException(status_code=400, detail="Tipo de correspondência inválido")
+        if not name:
+            raise HTTPException(status_code=400, detail="Informe o nome da regra")
+        conditions = rule_conditions_from_request(request)
         if not classification_path_is_valid(
             request.expense_category,
             request.transaction_category,
@@ -669,8 +691,7 @@ def create_app(
                 item
                 for item in store.list_rules()
                 if item.enabled
-                and item.match_type == request.match_type
-                and item.pattern.casefold() == pattern.casefold()
+                and item.conditions == conditions
                 and item.expense_category == request.expense_category
                 and item.transaction_category == request.transaction_category
                 and item.transaction_subcategory == request.transaction_subcategory
@@ -682,15 +703,46 @@ def create_app(
             return {"rule": existing_rule.__dict__, "affected": affected, "created": False}
         rule = ClassificationRule.create(
             name=name,
-            match_type=request.match_type,
-            pattern=pattern,
+            match_type=conditions[0].match_type,
+            pattern=conditions[0].pattern,
             expense_category=request.expense_category,
             transaction_category=request.transaction_category,
             transaction_subcategory=request.transaction_subcategory,
+            conditions=conditions,
         )
         store.save_rule(rule)
         affected = reapply_rules_to_existing()
         return {"rule": rule.__dict__, "affected": affected, "created": True}
+
+    @app.put("/api/classification-rules/{rule_id}")
+    def update_classification_rule(rule_id: str, request: RuleRequest):
+        previous = next((item for item in store.list_rules() if item.id == rule_id), None)
+        if previous is None:
+            raise HTTPException(status_code=404, detail="Regra não encontrada")
+        name = request.name.strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="Informe o nome da regra")
+        conditions = rule_conditions_from_request(request)
+        if not classification_path_is_valid(
+            request.expense_category,
+            request.transaction_category,
+            request.transaction_subcategory,
+        ):
+            raise HTTPException(status_code=400, detail="Classificação fora do catálogo")
+        rule = ClassificationRule(
+            id=previous.id,
+            name=name,
+            match_type=conditions[0].match_type,
+            pattern=conditions[0].pattern,
+            expense_category=request.expense_category,
+            transaction_category=request.transaction_category,
+            transaction_subcategory=request.transaction_subcategory,
+            enabled=previous.enabled,
+            conditions=conditions,
+        )
+        store.save_rule(rule)
+        affected = reapply_rules_to_existing()
+        return {"rule": rule.__dict__, "affected": affected, "updated": True}
 
     @app.delete("/api/classification-rules/{rule_id}")
     def delete_classification_rule(rule_id: str):
