@@ -1,4 +1,4 @@
-const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, transactionDetail: null, reviewScrollY: null, reviewSearch: "", rulesSearch: "", editingRuleId: null, toastTimeout: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
+const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, transactionDetail: null, reviewScrollY: null, reviewSearch: "", reviewUnclassifiedOnly: false, rulesSearch: "", editingRuleId: null, toastTimeout: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
 const $ = (selector) => document.querySelector(selector);
 const REVIEW_PERIOD_STORAGE_KEY = "financial-interpreter-review-period";
 
@@ -85,7 +85,14 @@ function normalizedSearch(value) {
 
 function visibleTransactions() {
   const query = normalizedSearch(state.reviewSearch);
-  return sortedTransactions().filter((item) => !query || normalizedSearch(item.description).includes(query));
+  return sortedTransactions().filter((item) => {
+    const matchesSearch = !query || normalizedSearch(item.description).includes(query);
+    const isFullyClassified = Boolean(
+      item.expense_category && item.transaction_category && item.transaction_subcategory
+    );
+    const matchesClassificationFilter = !state.reviewUnclassifiedOnly || (!item.excluded && !isFullyClassified);
+    return matchesSearch && matchesClassificationFilter;
+  });
 }
 
 function transactionLabel(item) {
@@ -108,6 +115,10 @@ function accountLabel(item) {
 function classificationPath(item) {
   const values = [item.expense_category, item.transaction_category, item.transaction_subcategory].filter(Boolean);
   return values.length ? values.join(" › ") : "Ainda não classificada";
+}
+
+function isUnclassifiedExcluded(item) {
+  return item.excluded && !(item.expense_category && item.transaction_category && item.transaction_subcategory);
 }
 
 function shouldShowPluggySuggestion(item) {
@@ -134,13 +145,16 @@ function renderTable() {
   body.innerHTML = transactions.map((item) => {
     const smart = item.smart_suggestions?.[0];
     const smartPath = smart ? [smart.expense_category, smart.transaction_category, smart.transaction_subcategory].join(" › ") : "";
+    const categoryContent = isUnclassifiedExcluded(item)
+      ? '<span class="excluded-category-warning">Desconsiderada sem classificação</span>'
+      : `<span class="readonly-category">${escapeHtml(classificationPath(item))}</span>${smart ? `<small class="smart-suggestion">Sugestão local: ${escapeHtml(smartPath)}</small>` : ""}${shouldShowPluggySuggestion(item) ? `<small>Sugestão Pluggy: ${escapeHtml(item.source_category)}</small>` : ""}`;
     return `
     <tr>
       <td><input class="row-check" type="checkbox" data-id="${escapeHtml(item.id)}" ${state.selected.has(item.id) ? "checked" : ""} /></td>
       <td>${escapeHtml(displayDate(item.date))}</td>
       <td><button class="transaction-link" type="button" data-open-transaction="${escapeHtml(item.id)}">${escapeHtml(item.description)}</button><div class="muted">${escapeHtml(item.source)}</div></td>
       <td>${escapeHtml(accountLabel(item))}</td>
-      <td><div class="category-cell"><span class="readonly-category">${escapeHtml(classificationPath(item))}</span>${smart ? `<small class="smart-suggestion">Sugestão local: ${escapeHtml(smartPath)}</small>` : ""}${shouldShowPluggySuggestion(item) ? `<small>Sugestão Pluggy: ${escapeHtml(item.source_category)}</small>` : ""}</div></td>
+      <td><div class="category-cell">${categoryContent}</div></td>
       <td class="amount ${Number(item.amount) >= 0 ? "credit" : ""}">${amount(item.amount)}</td>
       <td><span class="badge ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span></td>
       <td><button class="row-action" data-toggle-excluded-id="${escapeHtml(item.id)}" data-excluded="${item.excluded}">${item.excluded ? "Reconsiderar" : "Desconsiderar"}</button></td>
@@ -1702,6 +1716,7 @@ $("#testConnectionsBtn").addEventListener("click", testConnections);
 $("#reauthorizeGoogleBtn").addEventListener("click", reauthorizeGoogle);
 $("#resetSettingsBtn").addEventListener("click", resetSettings);
 $("#reviewSearch").addEventListener("input", (event) => { state.reviewSearch = event.target.value; renderTable(); });
+$("#reviewUnclassifiedOnly").addEventListener("change", (event) => { state.reviewUnclassifiedOnly = event.target.checked; state.selected.clear(); renderTable(); renderSummary(); });
 $("#rulesSearch").addEventListener("input", (event) => { state.rulesSearch = event.target.value; renderRules(); });
 $("#ruleTransactionCategory").addEventListener("change", () => updateRuleExpenseOptions());
 $("#ruleExpenseCategory").addEventListener("change", () => updateRuleSubcategoryOptions());
