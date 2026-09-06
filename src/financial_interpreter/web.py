@@ -595,6 +595,8 @@ def create_app(
         history = store.list()
         items = []
         for item in store.list(start, end):
+            if item.status in {"consolidated", "split"}:
+                continue
             serialized = _serialize(item)
             if item.classification_origin not in {"manual", "rule", "system"}:
                 serialized["smart_suggestions"] = suggest_categories(

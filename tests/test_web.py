@@ -268,6 +268,66 @@ class WebTests(unittest.TestCase):
             )
             self.assertIsNone(detail["related"]["parent"])
 
+    def test_transaction_list_hides_originals_replaced_by_join_or_split(self):
+        with TemporaryDirectory() as directory:
+            settings = self.settings(directory)
+            store = TransactionStore(settings.database_path)
+            items = [
+                Transaction(
+                    id="joined-result",
+                    source="derived",
+                    account_id="multiple",
+                    occurred_on=date(2026, 8, 30),
+                    description="Resultado da junção",
+                    amount=Decimal("-60"),
+                    kind="consolidated",
+                ),
+                Transaction(
+                    id="joined-original",
+                    source="pluggy_api",
+                    account_id="card",
+                    occurred_on=date(2026, 8, 30),
+                    description="Original juntada",
+                    amount=Decimal("-100"),
+                    status="consolidated",
+                    excluded=True,
+                ),
+                Transaction(
+                    id="split-original",
+                    source="pluggy_api",
+                    account_id="cash",
+                    occurred_on=date(2026, 8, 30),
+                    description="Original separada",
+                    amount=Decimal("-120"),
+                    status="split",
+                    excluded=True,
+                ),
+                Transaction(
+                    id="split-part",
+                    source="derived",
+                    account_id="cash",
+                    occurred_on=date(2026, 8, 30),
+                    description="Parte derivada",
+                    amount=Decimal("-120"),
+                    kind="split_part",
+                ),
+            ]
+            store.upsert_many(items)
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = create_app(store=store, pluggy_connector=object())
+            endpoint = next(
+                route.endpoint
+                for route in app.routes
+                if getattr(route, "path", None) == "/api/transactions"
+            )
+
+            result = endpoint(start=None, end=None)
+
+            self.assertEqual(
+                [item["id"] for item in result["items"]],
+                ["joined-result", "split-part"],
+            )
+
     def test_settings_override_env_and_store_secrets_in_keychain(self):
         with TemporaryDirectory() as directory:
             base = Settings(database_path=Path(directory) / "db.sqlite3", google_sheets_id="from-env")
