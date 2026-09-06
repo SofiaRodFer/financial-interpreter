@@ -1,5 +1,6 @@
 const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, transactionDetail: null, reviewScrollY: null, reviewSearch: "", rulesSearch: "", editingRuleId: null, toastTimeout: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
 const $ = (selector) => document.querySelector(selector);
+const REVIEW_PERIOD_STORAGE_KEY = "financial-interpreter-review-period";
 
 function today() {
   const value = new Date();
@@ -10,6 +11,24 @@ function monthStart() {
   const value = new Date();
   value.setDate(value.getDate() - 90);
   return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+}
+
+function saveReviewPeriod() {
+  const start = $("#startDate").value;
+  const end = $("#endDate").value;
+  if (!start || !end || start > end) return;
+  try { window.localStorage.setItem(REVIEW_PERIOD_STORAGE_KEY, JSON.stringify({ start, end })); }
+  catch (_error) { /* O período continua válido durante esta sessão. */ }
+}
+
+function restoreReviewPeriod() {
+  try {
+    const period = JSON.parse(window.localStorage.getItem(REVIEW_PERIOD_STORAGE_KEY) || "{}");
+    if (typeof period.start === "string" && typeof period.end === "string" && period.start <= period.end) {
+      $("#startDate").value = period.start;
+      $("#endDate").value = period.end;
+    }
+  } catch (_error) { /* Mantém o período padrão quando o valor salvo for inválido. */ }
 }
 
 function escapeHtml(value) {
@@ -548,6 +567,7 @@ async function loadAnalysis() {
 async function loadTransactions() {
   const start = $("#startDate").value;
   const end = $("#endDate").value;
+  saveReviewPeriod();
   const query = new URLSearchParams();
   if (start) query.set("start", start);
   if (end) query.set("end", end);
@@ -1601,6 +1621,7 @@ async function resetSettings() {
 
 $("#startDate").value = monthStart();
 $("#endDate").value = today();
+restoreReviewPeriod();
 $("#reconciliationYear").value = String(new Date().getFullYear());
 syncAnalysisPeriodInputs();
 $("#sortOrder").addEventListener("change", (event) => { state.sortOrder = event.target.value; renderTable(); renderClassification(); });
@@ -1608,6 +1629,8 @@ $("#syncBtn").addEventListener("click", sync);
 $("#bradescoBtn").addEventListener("click", importBradesco);
 $("#settingsBtn").addEventListener("click", () => setView("settings"));
 $("#generateBtn").addEventListener("click", () => loadTransactions().catch((error) => showMessage(error.message, true)));
+$("#startDate").addEventListener("change", saveReviewPeriod);
+$("#endDate").addEventListener("change", saveReviewPeriod);
 $("#joinBtn").addEventListener("click", joinSelected);
 $("#splitBtn").addEventListener("click", splitSelected);
 $("#joinForm").addEventListener("submit", submitJoin);
