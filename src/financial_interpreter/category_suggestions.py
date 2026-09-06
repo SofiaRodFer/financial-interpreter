@@ -95,6 +95,13 @@ def _is_valid(path: CategoryPath, catalog: dict[str, dict[str, list[str]]]) -> b
     return subcategory in catalog.get(expense, {}).get(category, [])
 
 
+def _matches_cash_flow(path: CategoryPath, transaction: Transaction) -> bool:
+    """Evita sugerir gastos para entradas, e receitas para saídas."""
+    is_income = transaction.amount > 0
+    is_revenue_path = path[0] == "Receitas"
+    return is_revenue_path if is_income else not is_revenue_path
+
+
 def _similarity(target: Transaction, example: Transaction) -> tuple[float, list[str]]:
     score = 0.0
     reasons: list[str] = []
@@ -140,7 +147,12 @@ def suggest_categories(
 
     for example in history:
         path = _path(example)
-        if example.id == transaction.id or path is None or not _is_valid(path, catalog):
+        if (
+            example.id == transaction.id
+            or path is None
+            or not _is_valid(path, catalog)
+            or not _matches_cash_flow(path, transaction)
+        ):
             continue
         score, matches = _similarity(transaction, example)
         if score < 1.5:
@@ -151,7 +163,7 @@ def suggest_categories(
 
     searchable = f" {_text(transaction)} "
     for seed in _SEEDS:
-        if not _is_valid(seed.path, catalog):
+        if not _is_valid(seed.path, catalog) or not _matches_cash_flow(seed.path, transaction):
             continue
         if any(term in searchable for term in seed.terms):
             scores[seed.path] += 5.5
