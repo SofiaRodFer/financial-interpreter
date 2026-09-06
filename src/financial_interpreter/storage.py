@@ -395,7 +395,8 @@ class TransactionStore:
             existing = connection.execute(
                 """
                 SELECT id, source_category, category, expense_category, transaction_category,
-                       transaction_subcategory, classification_origin
+                       transaction_subcategory, classification_origin, status, excluded,
+                       parent_id, superseded_by
                 FROM transactions WHERE source_key = ?
                 """,
                 (transaction.source_key,),
@@ -404,16 +405,48 @@ class TransactionStore:
                 existing["classification_origin"] in {"manual", "system"}
                 or (existing["category"] is not None and existing["classification_origin"] is None)
             )
-            if preserve_local and existing_is_local:
+            existing_has_local_lifecycle = existing and (
+                bool(existing["excluded"])
+                or existing["status"] in {"consolidated", "split", "replaced"}
+                or existing["parent_id"] is not None
+                or existing["superseded_by"] is not None
+            )
+            if preserve_local and existing:
                 transaction = replace(
                     transaction,
                     id=existing["id"],
-                    source_category=transaction.source_category or existing["source_category"],
-                    category=existing["category"],
-                    expense_category=existing["expense_category"],
-                    transaction_category=existing["transaction_category"],
-                    transaction_subcategory=existing["transaction_subcategory"],
-                    classification_origin=existing["classification_origin"] or "manual",
+                    source_category=(
+                        transaction.source_category or existing["source_category"]
+                        if existing_is_local
+                        else transaction.source_category
+                    ),
+                    category=existing["category"] if existing_is_local else transaction.category,
+                    expense_category=(
+                        existing["expense_category"] if existing_is_local else transaction.expense_category
+                    ),
+                    transaction_category=(
+                        existing["transaction_category"] if existing_is_local else transaction.transaction_category
+                    ),
+                    transaction_subcategory=(
+                        existing["transaction_subcategory"]
+                        if existing_is_local
+                        else transaction.transaction_subcategory
+                    ),
+                    classification_origin=(
+                        existing["classification_origin"] or "manual"
+                        if existing_is_local
+                        else transaction.classification_origin
+                    ),
+                    status=existing["status"] if existing_has_local_lifecycle else transaction.status,
+                    excluded=bool(existing["excluded"])
+                    if existing_has_local_lifecycle
+                    else transaction.excluded,
+                    parent_id=existing["parent_id"] if existing_has_local_lifecycle else transaction.parent_id,
+                    superseded_by=(
+                        existing["superseded_by"]
+                        if existing_has_local_lifecycle
+                        else transaction.superseded_by
+                    ),
                 )
             elif existing:
                 transaction = replace(transaction, id=existing["id"])

@@ -212,6 +212,39 @@ class StorageTests(unittest.TestCase):
 
             self.assertEqual(store.list()[0].category, "Moradia")
 
+    def test_upsert_preserves_manual_exclusion_during_resync(self):
+        with TemporaryDirectory() as directory:
+            store = TransactionStore(Path(directory) / "db.sqlite3")
+            excluded = Transaction(
+                id="tx-1",
+                source="pluggy_api",
+                account_id="account-1",
+                occurred_on=date(2026, 8, 29),
+                description="Compra original",
+                amount=Decimal("-42.50"),
+                external_id="source-1",
+                excluded=True,
+                status="excluded",
+            )
+            refreshed = Transaction(
+                id="tx-from-resync",
+                source="pluggy_api",
+                account_id="account-1",
+                occurred_on=date(2026, 8, 29),
+                description="Compra atualizada pela API",
+                amount=Decimal("-42.50"),
+                external_id="source-1",
+                status="posted",
+            )
+
+            store.upsert(excluded, preserve_local=False)
+            store.upsert(refreshed)
+
+            result = store.get("tx-1")
+            self.assertEqual(result.description, "Compra atualizada pela API")
+            self.assertTrue(result.excluded)
+            self.assertEqual(result.status, "excluded")
+
     def test_existing_self_transfer_is_excluded_during_initialization(self):
         with TemporaryDirectory() as directory:
             database = Path(directory) / "db.sqlite3"

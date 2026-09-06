@@ -1172,7 +1172,7 @@ def create_app(
         if item is None:
             raise HTTPException(status_code=404, detail="Transação não encontrada")
         updated = replace(item, excluded=True, status="excluded")
-        store.upsert(updated)
+        store.upsert(updated, preserve_local=False)
         return _serialize(updated)
 
     @app.post("/api/transactions/{transaction_id}/restore")
@@ -1191,7 +1191,7 @@ def create_app(
                 else item.classification_origin
             ),
         )
-        store.upsert(updated)
+        store.upsert(updated, preserve_local=False)
         return _serialize(updated)
 
     @app.post("/api/transactions/join")
