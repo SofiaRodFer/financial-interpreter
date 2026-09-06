@@ -233,8 +233,25 @@ function renderTransactionDetail() {
   $("#detailFields").innerHTML = fields.map(([key, value]) => `<div class="detail-field"><dt>${escapeHtml(detailFieldLabels[key] || key.replaceAll("_", " "))}</dt><dd>${escapeHtml(typeof value === "boolean" ? (value ? "Sim" : "Não") : value)}</dd></div>`).join("");
   $("#detailRaw").textContent = JSON.stringify({ transaction: item.raw || {}, account: data.account?.raw || {} }, null, 2);
 
-  const related = [data.related?.parent, ...(data.related?.children || [])].filter(Boolean);
-  $("#detailRelated").innerHTML = related.length ? related.map((relatedItem) => `<button class="related-item" type="button" data-related-id="${escapeHtml(relatedItem.id)}"><strong>${escapeHtml(relatedItem.description)}</strong><small>${displayDate(relatedItem.date)} · ${amount(relatedItem.amount)} · ${escapeHtml(relatedItem.status)}</small></button>`).join("") : `<span class="muted">Esta transação não foi juntada, separada ou substituída.</span>`;
+  const parent = data.related?.parent;
+  const children = data.related?.children || [];
+  const related = [parent, ...children].filter(Boolean);
+  const relatedTitle = $("#detailRelatedTitle");
+  const relatedContext = $("#detailRelatedContext");
+  if (children.length) {
+    const isJoin = item.kind === "consolidated";
+    relatedTitle.textContent = isJoin ? "Transações originais da junção" : "Partes geradas pela separação";
+    const relatedTotal = children.reduce((total, child) => total + Number(child.amount || 0), 0);
+    relatedContext.textContent = `${children.length} lançamento${children.length === 1 ? "" : "s"} · ${amount(relatedTotal)}`;
+  } else if (parent) {
+    const isJoinChild = parent.kind === "consolidated";
+    relatedTitle.textContent = isJoinChild ? "Junção que inclui esta transação" : "Transação original da separação";
+    relatedContext.textContent = "Abrir lançamento";
+  } else {
+    relatedTitle.textContent = "Transações relacionadas";
+    relatedContext.textContent = "";
+  }
+  $("#detailRelated").innerHTML = related.length ? related.map((relatedItem) => `<button class="related-item" type="button" data-related-id="${escapeHtml(relatedItem.id)}"><strong>${escapeHtml(relatedItem.description)}</strong><small>${displayDate(relatedItem.date)} · ${amount(relatedItem.amount)} · ${escapeHtml(relatedItem.status)}</small></button>`).join("") : `<span class="muted">Esta transação não foi juntada ou separada.</span>`;
   $("#detailRelated").querySelectorAll("[data-related-id]").forEach((button) => button.addEventListener("click", () => openTransactionDetail(button.dataset.relatedId)));
 }
 

@@ -214,6 +214,60 @@ class WebTests(unittest.TestCase):
                 detail["suggestions"][0]["transaction_subcategory"], "Supermercado"
             )
 
+    def test_transaction_detail_exposes_original_transactions_of_a_join(self):
+        with TemporaryDirectory() as directory:
+            settings = self.settings(directory)
+            store = TransactionStore(settings.database_path)
+            joined = Transaction(
+                id="pizza-join",
+                source="derived",
+                account_id="multiple",
+                occurred_on=date(2026, 8, 30),
+                description="Pizza com reembolsos",
+                amount=Decimal("-60"),
+                kind="consolidated",
+            )
+            originals = [
+                Transaction(
+                    id="pizza-original",
+                    source="pluggy_api",
+                    account_id="card",
+                    occurred_on=date(2026, 8, 30),
+                    description="Pizzaria",
+                    amount=Decimal("-120"),
+                    parent_id=joined.id,
+                    excluded=True,
+                    status="consolidated",
+                ),
+                Transaction(
+                    id="pizza-refund",
+                    source="pluggy_api",
+                    account_id="cash",
+                    occurred_on=date(2026, 8, 30),
+                    description="Reembolso pizza",
+                    amount=Decimal("60"),
+                    parent_id=joined.id,
+                    excluded=True,
+                    status="consolidated",
+                ),
+            ]
+            store.upsert_many([joined, *originals])
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = create_app(store=store, pluggy_connector=object())
+            endpoint = next(
+                route.endpoint
+                for route in app.routes
+                if getattr(route, "path", None) == "/api/transactions/{transaction_id}"
+            )
+
+            detail = endpoint(joined.id)
+
+            self.assertEqual(
+                [item["id"] for item in detail["related"]["children"]],
+                ["pizza-original", "pizza-refund"],
+            )
+            self.assertIsNone(detail["related"]["parent"])
+
     def test_settings_override_env_and_store_secrets_in_keychain(self):
         with TemporaryDirectory() as directory:
             base = Settings(database_path=Path(directory) / "db.sqlite3", google_sheets_id="from-env")
