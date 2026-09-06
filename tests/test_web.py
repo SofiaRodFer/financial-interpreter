@@ -328,6 +328,51 @@ class WebTests(unittest.TestCase):
                 ["joined-result", "split-part"],
             )
 
+    def test_app_repairs_legacy_manual_template_categories(self):
+        with TemporaryDirectory() as directory:
+            settings = self.settings(directory)
+            store = TransactionStore(settings.database_path)
+            store.upsert_many(
+                [
+                    Transaction(
+                        id="legacy-benefit",
+                        source="manual",
+                        account_id="benefit-card",
+                        occurred_on=date(2026, 9, 4),
+                        description="Compra com benefício",
+                        amount=Decimal("-12.27"),
+                        category="Benefícios",
+                        classification_origin="manual",
+                        kind="manual",
+                    ),
+                    Transaction(
+                        id="legacy-market",
+                        source="manual",
+                        account_id="benefit-card",
+                        occurred_on=date(2026, 9, 4),
+                        description="Compra no mercado",
+                        amount=Decimal("-42.50"),
+                        category="Supermercado",
+                        classification_origin="manual",
+                        kind="manual",
+                    ),
+                ]
+            )
+
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                create_app(store=store, pluggy_connector=object())
+
+            benefit = store.get("legacy-benefit")
+            market = store.get("legacy-market")
+            self.assertEqual(
+                (benefit.expense_category, benefit.transaction_category, benefit.transaction_subcategory),
+                ("Receitas", "Receitas", "Benefícios"),
+            )
+            self.assertEqual(
+                (market.expense_category, market.transaction_category, market.transaction_subcategory),
+                ("Despesas variáveis", "Alimentação", "Supermercado"),
+            )
+
     def test_settings_override_env_and_store_secrets_in_keychain(self):
         with TemporaryDirectory() as directory:
             base = Settings(database_path=Path(directory) / "db.sqlite3", google_sheets_id="from-env")
@@ -494,10 +539,10 @@ class WebTests(unittest.TestCase):
                     description="Compra no benefício",
                     direction="debit",
                     account_id="picpay-beneficio",
-                    category="Alimentação",
+                    category='["Despesas variáveis", "Alimentação", "Supermercado"]',
                 )
             )
-            self.assertEqual(template["category"], "Alimentação")
+            self.assertEqual(template["category"], '["Despesas variáveis", "Alimentação", "Supermercado"]')
             self.assertEqual(endpoints[("/api/manual-templates", "GET")]()["items"][0]["name"], "PicPay benefício")
 
             created = endpoints[("/api/transactions/manual", "POST")](
@@ -507,11 +552,20 @@ class WebTests(unittest.TestCase):
                     amount="42,50",
                     direction="debit",
                     account_id="picpay-beneficio",
-                    category="Alimentação",
+                    category='["Despesas variáveis", "Alimentação", "Supermercado"]',
                 )
             )
-            self.assertEqual(created["category"], "Alimentação")
-            self.assertEqual(store.get(created["id"]).classification_origin, "manual")
+            self.assertEqual(created["category"], "Supermercado")
+            created_transaction = store.get(created["id"])
+            self.assertEqual(created_transaction.classification_origin, "manual")
+            self.assertEqual(
+                (
+                    created_transaction.expense_category,
+                    created_transaction.transaction_category,
+                    created_transaction.transaction_subcategory,
+                ),
+                ("Despesas variáveis", "Alimentação", "Supermercado"),
+            )
 
             endpoints[("/api/manual-templates/{template_id}", "DELETE")](template["id"])
             self.assertEqual(endpoints[("/api/manual-templates", "GET")]()["items"], [])

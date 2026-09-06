@@ -866,12 +866,9 @@ async function loadCategories() {
 }
 
 function manualCategories() {
-  const options = [{ value: "Autotransferência", label: "Autotransferência" }];
-  const seen = new Set(options.map((option) => option.value));
+  const options = [];
   Object.entries(state.categoryCatalog).forEach(([expense, groups]) => Object.entries(groups).forEach(([transaction, subcategories]) => subcategories.forEach((subcategory) => {
-    if (seen.has(subcategory)) return;
-    seen.add(subcategory);
-    options.push({ value: subcategory, label: `${expense} › ${transaction} › ${subcategory}` });
+    options.push({ value: JSON.stringify([expense, transaction, subcategory]), legacyValue: subcategory, label: `${expense} › ${transaction} › ${subcategory}` });
   })));
   return options;
 }
@@ -880,7 +877,12 @@ function initializeManualCategorySelector(selectedValue = null) {
   const select = $("#manualCategory");
   const options = manualCategories();
   select.innerHTML = `<option value="">Sem categoria</option>${options.map((option) => `<option value="${escapeHtml(option.value)}">${escapeHtml(option.label)}</option>`).join("")}`;
-  if (selectedValue) select.value = selectedValue;
+  if (selectedValue) {
+    const matchingValue = options.some((option) => option.value === selectedValue)
+      ? selectedValue
+      : options.find((option) => option.legacyValue === selectedValue)?.value;
+    if (matchingValue) select.value = matchingValue;
+  }
 }
 
 function renderManualTemplates(selectedId = $("#manualTemplate").value) {
@@ -908,7 +910,7 @@ function applyManualTemplate(templateId) {
   $("#manualDirection").value = template.direction;
   $("#manualAccount").value = template.account_id;
   $("#manualDescription").value = template.description;
-  $("#manualCategory").value = template.category || "";
+  initializeManualCategorySelector(template.category || null);
   $("#manualAmount").value = "";
   $("#manualTemplateName").value = template.name;
   $("#deleteManualTemplateBtn").disabled = false;

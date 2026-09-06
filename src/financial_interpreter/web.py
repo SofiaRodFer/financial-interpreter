@@ -1,4 +1,5 @@
 import hashlib
+import json
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -209,6 +210,59 @@ def create_app(
     ) -> bool:
         subcategories = category_catalog.get(expense_category, {}).get(transaction_category)
         return subcategories is not None and transaction_subcategory in subcategories
+
+    def manual_category_path(value: str | None) -> tuple[str, str, str] | None:
+        """Lê o caminho completo atual e os valores legados de templates."""
+        if not value or not value.strip():
+            return None
+        raw_value = value.strip()
+        try:
+            decoded = json.loads(raw_value)
+        except json.JSONDecodeError:
+            decoded = None
+        if (
+            isinstance(decoded, list)
+            and len(decoded) == 3
+            and all(isinstance(part, str) for part in decoded)
+            and classification_path_is_valid(*decoded)
+        ):
+            return tuple(decoded)
+        normalized_value = normalize_description(raw_value)
+        for expense, groups in category_catalog.items():
+            for transaction_category, subcategories in groups.items():
+                for subcategory in subcategories:
+                    if normalize_description(subcategory) == normalized_value:
+                        return expense, transaction_category, subcategory
+        return None
+
+    def repair_legacy_manual_classifications() -> int:
+        """Completa lançamentos criados quando templates salvavam só a folha."""
+        changed = 0
+        for item in store.list(include_replaced=True):
+            if (
+                item.source != "manual"
+                or not item.category
+                or (item.expense_category and item.transaction_category and item.transaction_subcategory)
+            ):
+                continue
+            path = manual_category_path(item.category)
+            if path is None:
+                continue
+            store.upsert(
+                replace(
+                    item,
+                    category=path[2],
+                    expense_category=path[0],
+                    transaction_category=path[1],
+                    transaction_subcategory=path[2],
+                    classification_origin="manual",
+                ),
+                preserve_local=False,
+            )
+            changed += 1
+        return changed
+
+    repair_legacy_manual_classifications()
 
     def rule_conditions_from_request(request: RuleRequest) -> tuple[RuleCondition, ...]:
         raw_conditions = getattr(request, "conditions", None) or [
@@ -795,6 +849,9 @@ def create_app(
             raise HTTPException(status_code=400, detail="Informe uma descrição")
         if direction not in {"debit", "credit"}:
             raise HTTPException(status_code=400, detail="Tipo de lançamento inválido")
+        path = manual_category_path(request.category)
+        if request.category and request.category.strip() and path is None:
+            raise HTTPException(status_code=400, detail="Categoria manual inválida")
         try:
             transaction = normalize_transaction(
                 {
@@ -811,11 +868,14 @@ def create_app(
             )
         except (TypeError, ValueError, ArithmeticError) as exc:
             raise HTTPException(status_code=400, detail=f"Valor inválido: {exc}") from exc
-        if request.category and request.category.strip():
+        if path:
             transaction = replace(
                 transaction,
                 source_category=None,
-                category=request.category.strip(),
+                category=path[2],
+                expense_category=path[0],
+                transaction_category=path[1],
+                transaction_subcategory=path[2],
                 classification_origin="manual",
             )
         transaction = apply_rules([transaction])[0]
