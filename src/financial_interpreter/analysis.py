@@ -152,7 +152,7 @@ def _timeline(transactions: Iterable[Transaction]) -> list[dict[str, str]]:
 
 
 def _portfolio_at(snapshots: Iterable[dict[str, Any]], end: date) -> dict[str, Any]:
-    """Soma a última posição conhecida de cada ativo até a data de referência."""
+    """Soma somente posições ativas da última fotografia de cada ativo."""
     latest: dict[str, dict[str, Any]] = {}
     for snapshot in snapshots:
         captured_raw = str(snapshot.get("captured_on") or "")
@@ -174,11 +174,16 @@ def _portfolio_at(snapshots: Iterable[dict[str, Any]], end: date) -> dict[str, A
     allocations: dict[str, tuple[Decimal, int]] = defaultdict(lambda: (Decimal("0"), 0))
     positions: list[dict[str, Any]] = []
     maturities: list[dict[str, Any]] = []
+    active_snapshots: list[dict[str, Any]] = []
     for snapshot in latest.values():
         try:
             position_balance = Decimal(str(snapshot.get("balance") or "0"))
         except (ArithmeticError, ValueError):
             continue
+        status = str(snapshot.get("investment_status") or "").upper()
+        if position_balance <= 0 or status in {"TOTAL_WITHDRAWAL", "WITHDRAWN", "REDEEMED", "CLOSED"}:
+            continue
+        active_snapshots.append(snapshot)
         balance += position_balance
         for source, target in (("amount_profit", "profit"), ("amount_withdrawal", "withdrawal")):
             try:
@@ -188,7 +193,10 @@ def _portfolio_at(snapshots: Iterable[dict[str, Any]], end: date) -> dict[str, A
             if target == "profit":
                 profit += value
             else:
-                withdrawal += value
+                # Algumas instituições retornam um valor de resgate ligeiramente
+                # maior que o saldo da posição. Não deixamos esse campo superar
+                # o patrimônio efetivamente apresentado no mesmo snapshot.
+                withdrawal += max(Decimal("0"), min(value, position_balance))
         investment_type = str(snapshot.get("type") or "OTHER")
         allocation_amount, allocation_count = allocations[investment_type]
         allocations[investment_type] = (allocation_amount + position_balance, allocation_count + 1)
@@ -209,16 +217,22 @@ def _portfolio_at(snapshots: Iterable[dict[str, Any]], end: date) -> dict[str, A
             "status": snapshot.get("investment_status"),
         }
         positions.append(position)
-        if investment_type == "FIXED_INCOME" and position["due_date"]:
+        due_date = None
+        if position["due_date"]:
+            try:
+                due_date = date.fromisoformat(str(position["due_date"])[:10])
+            except ValueError:
+                pass
+        if investment_type == "FIXED_INCOME" and due_date and due_date >= end:
             maturities.append(position)
-    snapshot_date = max((str(item.get("captured_on")) for item in latest.values()), default=None)
+    snapshot_date = max((str(item.get("captured_on")) for item in active_snapshots), default=None)
     return {
         "balance": _money(balance),
         "profit": _money(profit),
         "withdrawal_available": _money(withdrawal),
-        "asset_count": len(latest),
+        "asset_count": len(active_snapshots),
         "snapshot_date": snapshot_date,
-        "available": bool(latest),
+        "available": bool(active_snapshots),
         "allocation": [
             {"name": name, "amount": _money(amount), "count": count, "share": _share(amount, balance)}
             for name, (amount, count) in sorted(allocations.items(), key=lambda item: (-item[1][0], item[0]))

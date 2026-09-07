@@ -114,6 +114,31 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(portfolio["maturities"][0]["name"], "LCI")
         self.assertEqual(result["current"]["investments"]["portfolio_change"], "750.00")
 
+    def test_portfolio_ignores_withdrawn_positions_and_caps_withdrawal_at_balance(self):
+        result = analyze_periods(
+            [],
+            start=date(2026, 9, 1),
+            end=date(2026, 9, 7),
+            investment_snapshots=[
+                {
+                    "investment_id": "active-cdb", "captured_on": "2026-09-07", "balance": "100",
+                    "amount_withdrawal": "105", "type": "FIXED_INCOME", "name": "CDB ativo",
+                    "due_date": "2026-10-07T00:00:00-03:00", "investment_status": "ACTIVE",
+                },
+                {
+                    "investment_id": "withdrawn-cdb", "captured_on": "2026-09-07", "balance": "0",
+                    "amount_withdrawal": "0", "type": "FIXED_INCOME", "name": "CDB resgatado",
+                    "due_date": "2025-04-13T00:00:00-03:00", "investment_status": "TOTAL_WITHDRAWAL",
+                },
+            ],
+        )
+
+        portfolio = result["current"]["investments"]["portfolio"]
+        self.assertEqual(portfolio["balance"], "100.00")
+        self.assertEqual(portfolio["withdrawal_available"], "100.00")
+        self.assertEqual(portfolio["asset_count"], 1)
+        self.assertEqual([item["name"] for item in portfolio["maturities"]], ["CDB ativo"])
+
 
 if __name__ == "__main__":
     unittest.main()
