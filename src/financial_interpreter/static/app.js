@@ -176,7 +176,7 @@ function renderTable() {
     const target = event.currentTarget;
     const id = target.dataset.toggleExcludedId;
     const excluded = target.dataset.excluded === "true";
-    try { await request(`/api/transactions/${id}/${excluded ? "restore" : "exclude"}`, { method: "POST" }); state.selected.delete(id); await loadTransactions(); showMessage(excluded ? "Transação considerada novamente." : "Transação desconsiderada da exportação."); }
+    try { await request(`/api/transactions/${id}/${excluded ? "restore" : "exclude"}`, { method: "POST" }); state.selected.delete(id); await loadTransactions({ includeSuggestions: false }); showMessage(excluded ? "Transação considerada novamente." : "Transação desconsiderada da exportação."); }
     catch (error) { showMessage(error.message, true); }
   }));
   body.querySelectorAll("[data-open-transaction]").forEach((button) => button.addEventListener("click", () => openTransactionDetail(button.dataset.openTransaction)));
@@ -335,7 +335,7 @@ async function saveDetailClassification(event) {
   button.disabled = true;
   try {
     await request(`/api/transactions/${item.id}/classification`, { method: "POST", body: JSON.stringify(payload) });
-    await loadTransactions();
+    await loadTransactions({ includeSuggestions: false });
     await openTransactionDetail(item.id, { preserveScroll: true });
     showDetailFeedback("Classificação salva. Ela já será usada nas próximas sugestões.");
   } catch (error) { showDetailFeedback(`Não foi possível classificar: ${error.message}`, true); }
@@ -348,7 +348,7 @@ async function applyDetailSuggestion(index) {
   if (!suggestion || !item) return;
   try {
     await request(`/api/transactions/${item.id}/classification`, { method: "POST", body: JSON.stringify(suggestion) });
-    await loadTransactions();
+    await loadTransactions({ includeSuggestions: false });
     await openTransactionDetail(item.id, { preserveScroll: true });
     showDetailFeedback("Sugestão aplicada e incorporada ao seu histórico de classificação.");
   } catch (error) { showDetailFeedback(`Não foi possível aplicar a sugestão: ${error.message}`, true); }
@@ -585,13 +585,14 @@ async function loadAnalysis() {
   finally { $("#analysisRefreshBtn").disabled = false; }
 }
 
-async function loadTransactions() {
+async function loadTransactions({ includeSuggestions = true } = {}) {
   const start = $("#startDate").value;
   const end = $("#endDate").value;
   saveReviewPeriod();
   const query = new URLSearchParams();
   if (start) query.set("start", start);
   if (end) query.set("end", end);
+  if (!includeSuggestions) query.set("include_suggestions", "false");
   const data = await request(`/api/transactions?${query}`);
   state.transactions = data.items;
   state.selected = new Set([...state.selected].filter((id) => state.transactions.some((item) => item.id === id)));
@@ -892,7 +893,7 @@ async function applyTreeClassification(transactionId, leaf) {
       }),
     });
     state.classificationSelectedId = null;
-    await loadTransactions();
+    await loadTransactions({ includeSuggestions: false });
     showMessage(`Classificação salva em ${leaf.dataset.treeSubcategory}.`);
   } catch (error) { showMessage(`Não foi possível classificar: ${error.message}`, true); }
 }
@@ -1030,7 +1031,7 @@ async function applyClassificationStage(transactionId, value) {
       body: JSON.stringify({ value }),
     });
     state.classificationSelectedId = null;
-    await loadTransactions();
+    await loadTransactions({ includeSuggestions: false });
     showMessage(`Etapa salva em ${value}.`);
   } catch (error) { showMessage(`Não foi possível classificar: ${error.message}`, true); }
 }
@@ -1371,7 +1372,7 @@ async function applyReconciliationClassification(button) {
         transaction_subcategory: item.transaction_subcategory,
       }),
     });
-    await loadTransactions();
+    await loadTransactions({ includeSuggestions: false });
     await runReconciliation();
     const message = `${result.count} ${result.count === 1 ? "transação classificada" : "transações classificadas"} como ${item.category_path}.`;
     $("#reconciliationFeedback").textContent = message;
@@ -1527,7 +1528,7 @@ async function submitJoin(event) {
   try {
     await request("/api/transactions/join", { method: "POST", body: JSON.stringify({ transaction_ids: selectedItems.map((item) => item.id), description, category: null }) });
     state.selected.clear();
-    await loadTransactions();
+    await loadTransactions({ includeSuggestions: false });
     closeActionDialog("joinDialog");
     showMessage("Transações juntadas com sucesso. As originais continuam rastreáveis.");
   } catch (error) {
@@ -1562,7 +1563,7 @@ async function submitSplit(event) {
   try {
     await request(`/api/transactions/${id}/split`, { method: "POST", body: JSON.stringify({ parts }) });
     state.selected.clear();
-    await loadTransactions();
+    await loadTransactions({ includeSuggestions: false });
     closeActionDialog("splitDialog");
     showMessage("Transação separada com sucesso. As novas partes estão prontas para categorização.");
   } catch (error) {
@@ -1744,7 +1745,7 @@ $("#detailExcludeBtn").addEventListener("click", async () => {
   if (!item) return;
   try {
     await request(`/api/transactions/${item.id}/${item.excluded ? "restore" : "exclude"}`, { method: "POST" });
-    await loadTransactions();
+    await loadTransactions({ includeSuggestions: false });
     await openTransactionDetail(item.id, { preserveScroll: true });
     showDetailFeedback(item.excluded ? "Transação considerada novamente." : "Transação desconsiderada.");
   } catch (error) { showDetailFeedback(error.message, true); }
@@ -1773,7 +1774,7 @@ $("#manualForm").addEventListener("submit", async (event) => {
     if (templateSelected) resetManualAmount();
     else resetManualForm();
     setView(templateSelected ? "manual" : "review");
-    await loadTransactions();
+    await loadTransactions({ includeSuggestions: false });
     showMessage(templateSelected ? "Lançamento adicionado. O template continua preenchido para o próximo valor." : "Lançamento manual adicionado.");
   } catch (error) { showMessage(`Não foi possível adicionar: ${error.message}`, true); }
 });

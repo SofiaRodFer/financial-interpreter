@@ -328,6 +328,36 @@ class WebTests(unittest.TestCase):
                 ["joined-result", "split-part"],
             )
 
+    def test_transaction_list_can_skip_expensive_suggestions(self):
+        with TemporaryDirectory() as directory:
+            settings = self.settings(directory)
+            store = TransactionStore(settings.database_path)
+            store.upsert_many(
+                [
+                    Transaction(
+                        id="unclassified",
+                        source="pluggy_api",
+                        account_id="card",
+                        occurred_on=date(2026, 8, 30),
+                        description="Compra sem categoria",
+                        amount=Decimal("-42"),
+                    )
+                ]
+            )
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = create_app(store=store, pluggy_connector=object())
+            endpoint = next(
+                route.endpoint
+                for route in app.routes
+                if getattr(route, "path", None) == "/api/transactions"
+            )
+
+            with patch("financial_interpreter.web.suggest_categories") as suggest:
+                result = endpoint(start=None, end=None, include_suggestions=False)
+
+            suggest.assert_not_called()
+            self.assertEqual(result["items"][0]["smart_suggestions"], [])
+
     def test_app_repairs_legacy_manual_template_categories(self):
         with TemporaryDirectory() as directory:
             settings = self.settings(directory)

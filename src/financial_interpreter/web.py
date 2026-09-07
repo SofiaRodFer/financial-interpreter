@@ -646,14 +646,17 @@ def create_app(
     def transactions(
         start: date | None = Query(default=None),
         end: date | None = Query(default=None),
+        include_suggestions: bool = Query(default=True),
     ):
-        history = store.list()
+        # Suggestion calculation compares each displayed item with the complete
+        # history. Local actions can refresh their status without recalculating it.
+        history = store.list() if include_suggestions else []
         items = []
         for item in store.list(start, end):
             if item.status in {"consolidated", "split"}:
                 continue
             serialized = _serialize(item)
-            if item.classification_origin not in {"manual", "rule", "system"}:
+            if include_suggestions and item.classification_origin not in {"manual", "rule", "system"}:
                 serialized["smart_suggestions"] = suggest_categories(
                     item, history, category_catalog, limit=1
                 )
