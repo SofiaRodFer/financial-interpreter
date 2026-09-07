@@ -93,6 +93,25 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(result["investments"]["net_contributions"], "300.00")
         self.assertEqual(result["timeline"][0]["investment_contributions"], "300.00")
 
+    def test_portfolio_uses_the_latest_snapshot_of_each_asset_before_period_end(self):
+        result = analyze_periods(
+            [],
+            start=date(2026, 9, 1),
+            end=date(2026, 9, 7),
+            compare_start=date(2026, 8, 1),
+            compare_end=date(2026, 8, 31),
+            investment_snapshots=[
+                {"investment_id": "cdb", "captured_on": "2026-08-31", "balance": "1000"},
+                {"investment_id": "cdb", "captured_on": "2026-09-07", "balance": "1050"},
+                {"investment_id": "fii", "captured_on": "2026-09-07", "balance": "500"},
+            ],
+        )
+
+        portfolio = result["current"]["investments"]["portfolio"]
+        self.assertEqual(portfolio["balance"], "1550.00")
+        self.assertEqual(portfolio["asset_count"], 2)
+        self.assertEqual(result["current"]["investments"]["portfolio_change"], "550.00")
+
 
 if __name__ == "__main__":
     unittest.main()

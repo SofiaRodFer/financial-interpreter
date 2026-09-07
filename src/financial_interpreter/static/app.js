@@ -536,6 +536,11 @@ function renderAnalysis() {
   $("#analysisInvestmentWithdrawals").textContent = amount(investments.withdrawals);
   $("#analysisInvestmentNet").textContent = amount(investments.net_contributions);
   $("#analysisInvestmentCount").textContent = `${investments.count || 0} movimentações classificadas`;
+  const portfolio = investments.portfolio || {};
+  $("#analysisInvestmentPortfolio").textContent = portfolio.available ? amount(portfolio.balance) : "Sem posição";
+  $("#analysisInvestmentPortfolioNote").textContent = portfolio.available
+    ? `${portfolio.asset_count} ativos · snapshot de ${displayDate(portfolio.snapshot_date)}${investments.portfolio_change !== null && investments.portfolio_change !== undefined ? ` · variação ${amount(investments.portfolio_change)}` : ""}`
+    : "Sincronize com a Pluggy para registrar o primeiro snapshot.";
   renderRankingChart("#analysisInvestmentChart", investments.rankings?.subcategory, comparison?.investments?.rankings?.subcategory, state.analysisChartMode, "Nenhum aporte classificado neste período.");
   renderAnalysisTimeline(current.timeline);
 

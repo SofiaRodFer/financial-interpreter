@@ -74,3 +74,28 @@ class PluggyApiTests(unittest.TestCase):
                 "BANK",
             )
         )
+
+    def test_maps_investment_position_for_a_snapshot(self):
+        record = PluggyApiConnector._investment_record(
+            {
+                "id": "investment-1",
+                "name": "CDB PicPay",
+                "balance": "10786.48",
+                "currencyCode": "BRL",
+                "type": "FIXED_INCOME",
+                "subtype": "CDB",
+                "amountOriginal": "10000",
+                "amountProfit": "786.48",
+                "lastMonthRate": 0.9,
+                "updatedAt": "2026-09-07T12:00:00.000Z",
+                "institution": {"name": "PicPay"},
+            },
+            "item-1",
+        )
+
+        self.assertIsNotNone(record)
+        assert record is not None
+        self.assertEqual(record["investment_id"], "investment-1")
+        self.assertEqual(record["balance"], "10786.48")
+        self.assertEqual(record["type"], "FIXED_INCOME")
+        self.assertEqual(record["institution"], "PicPay")

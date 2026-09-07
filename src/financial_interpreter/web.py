@@ -736,6 +736,7 @@ def create_app(
                 end=end,
                 compare_start=compare_start,
                 compare_end=compare_end,
+                investment_snapshots=store.list_investment_snapshots(),
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -994,6 +995,7 @@ def create_app(
             for account in getattr(result, "accounts", []):
                 store.save_account(account)
             if active_mode == "api":
+                store.save_investment_snapshots(getattr(result, "investments", []))
                 # A API oficial é a única fonte canônica quando responde com
                 # sucesso. Não misture registros antigos do Playwright, pois
                 # eles podem ser cópias com data/descrição diferentes.

@@ -32,6 +32,7 @@ class PluggyApiSyncResult:
     records: list[dict[str, Any]]
     message: str = ""
     accounts: list[dict[str, Any]] = field(default_factory=list)
+    investments: list[dict[str, Any]] = field(default_factory=list)
 
 
 class PluggyApiConnector:
@@ -41,25 +42,32 @@ class PluggyApiConnector:
         self.config = config
 
     async def sync(self) -> PluggyApiSyncResult:
-        records, accounts = await asyncio.to_thread(self._collect)
+        records, accounts, investments = await asyncio.to_thread(self._collect)
         if not records:
             raise PluggyApiError("A API do Pluggy não retornou transações")
-        return PluggyApiSyncResult(status="synchronized", records=records, accounts=accounts)
+        return PluggyApiSyncResult(status="synchronized", records=records, accounts=accounts, investments=investments)
 
     async def test_connection(self) -> dict[str, str]:
         await asyncio.to_thread(self._authenticate)
         return {"status": "ok", "message": "Credenciais aceitas pela API do Pluggy"}
 
-    def _collect(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    def _collect(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
         api_key = self._authenticate()
         records: list[dict[str, Any]] = []
         accounts: list[dict[str, Any]] = []
+        investments: list[dict[str, Any]] = []
         for item_id in self.config.item_ids:
             item_accounts = self._list_accounts(api_key, item_id)
             for account in item_accounts:
                 accounts.append(self._account_record(item_id, account))
                 records.extend(self._list_transactions(api_key, item_id, account))
-        return records, accounts
+            # Alguns conectores não oferecem investimentos. Isso não pode
+            # impedir a sincronização bancária de uma conexão válida.
+            try:
+                investments.extend(self._list_investments(api_key, item_id))
+            except PluggyApiError:
+                pass
+        return records, accounts, investments
 
     def _authenticate(self) -> str:
         payload = self._request(
@@ -119,6 +127,58 @@ class PluggyApiConnector:
             seen_cursors.add(next_cursor)
             params = self._next_params(next_cursor, account_id)
         return records
+
+    def _list_investments(self, api_key: str, item_id: str) -> list[dict[str, Any]]:
+        page = 1
+        records: list[dict[str, Any]] = []
+        while True:
+            payload = self._request(
+                "GET",
+                "/investments",
+                params={"itemId": item_id, "page": page, "pageSize": self.config.page_size},
+                api_key=api_key,
+            )
+            items = self._results(payload)
+            records.extend(
+                record
+                for investment in items
+                if (record := self._investment_record(investment, item_id)) is not None
+            )
+            total_pages = payload.get("totalPages")
+            if not items or (isinstance(total_pages, int) and page >= total_pages):
+                break
+            page += 1
+        return records
+
+    @staticmethod
+    def _investment_record(investment: dict[str, Any], item_id: str) -> dict[str, Any] | None:
+        investment_id = investment.get("id")
+        balance = investment.get("balance")
+        if not investment_id or balance is None:
+            return None
+        try:
+            numeric_balance = Decimal(str(balance))
+        except (InvalidOperation, TypeError, ValueError):
+            return None
+        institution = investment.get("institution")
+        institution = institution if isinstance(institution, dict) else {}
+        return {
+            "investment_id": str(investment_id),
+            "item_id": item_id,
+            "name": str(investment.get("name") or "Investimento sem nome"),
+            "type": str(investment.get("type") or "OTHER"),
+            "subtype": investment.get("subtype"),
+            "institution": institution.get("name"),
+            "balance": str(numeric_balance),
+            "currency": str(investment.get("currencyCode") or "BRL"),
+            "amount_original": investment.get("amountOriginal"),
+            "amount_profit": investment.get("amountProfit"),
+            "annual_rate": investment.get("annualRate"),
+            "last_month_rate": investment.get("lastMonthRate"),
+            "last_twelve_months_rate": investment.get("lastTwelveMonthsRate"),
+            "updated_at": PluggyApiConnector._timestamp_value(investment.get("updatedAt") or investment.get("date")),
+            "raw": investment,
+        }
 
     @staticmethod
     def _transaction_record(

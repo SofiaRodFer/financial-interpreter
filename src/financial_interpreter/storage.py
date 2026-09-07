@@ -89,6 +89,33 @@ class TransactionStore:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(occurred_on)"
             )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS investment_snapshots (
+                    investment_id TEXT NOT NULL,
+                    captured_on TEXT NOT NULL,
+                    item_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    type TEXT NOT NULL,
+                    subtype TEXT,
+                    institution TEXT,
+                    balance TEXT NOT NULL,
+                    currency TEXT NOT NULL,
+                    amount_original TEXT,
+                    amount_profit TEXT,
+                    annual_rate TEXT,
+                    last_month_rate TEXT,
+                    last_twelve_months_rate TEXT,
+                    updated_at TEXT,
+                    raw_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (investment_id, captured_on)
+                )
+                """
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_investment_snapshots_date ON investment_snapshots(captured_on)"
+            )
             columns = {
                 row["name"]
                 for row in connection.execute("PRAGMA table_info(transactions)").fetchall()
@@ -1098,6 +1125,52 @@ class TransactionStore:
         with self._connect() as connection:
             cursor = connection.execute("DELETE FROM exclusion_rules WHERE id = ?", (rule_id,))
         return cursor.rowcount > 0
+
+    def save_investment_snapshots(
+        self,
+        investments: Iterable[dict[str, Any]],
+        *,
+        captured_on: date | None = None,
+    ) -> None:
+        snapshot_date = (captured_on or date.today()).isoformat()
+        rows = list(investments)
+        if not rows:
+            return
+        with self._connect() as connection:
+            connection.executemany(
+                """
+                INSERT INTO investment_snapshots (
+                    investment_id, captured_on, item_id, name, type, subtype, institution,
+                    balance, currency, amount_original, amount_profit, annual_rate,
+                    last_month_rate, last_twelve_months_rate, updated_at, raw_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(investment_id, captured_on) DO UPDATE SET
+                    item_id=excluded.item_id, name=excluded.name, type=excluded.type,
+                    subtype=excluded.subtype, institution=excluded.institution,
+                    balance=excluded.balance, currency=excluded.currency,
+                    amount_original=excluded.amount_original, amount_profit=excluded.amount_profit,
+                    annual_rate=excluded.annual_rate, last_month_rate=excluded.last_month_rate,
+                    last_twelve_months_rate=excluded.last_twelve_months_rate,
+                    updated_at=excluded.updated_at, raw_json=excluded.raw_json
+                """,
+                [
+                    (
+                        item["investment_id"], snapshot_date, item["item_id"], item["name"], item["type"],
+                        item.get("subtype"), item.get("institution"), item["balance"], item["currency"],
+                        item.get("amount_original"), item.get("amount_profit"), item.get("annual_rate"),
+                        item.get("last_month_rate"), item.get("last_twelve_months_rate"), item.get("updated_at"),
+                        json.dumps(item.get("raw", {}), ensure_ascii=False),
+                    )
+                    for item in rows
+                ],
+            )
+
+    def list_investment_snapshots(self) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM investment_snapshots ORDER BY captured_on, investment_id"
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def list_manual_templates(self) -> list[ManualTemplate]:
         with self._connect() as connection:

@@ -151,6 +151,38 @@ def _timeline(transactions: Iterable[Transaction]) -> list[dict[str, str]]:
     ]
 
 
+def _portfolio_at(snapshots: Iterable[dict[str, Any]], end: date) -> dict[str, Any]:
+    """Soma a última posição conhecida de cada ativo até a data de referência."""
+    latest: dict[str, dict[str, Any]] = {}
+    for snapshot in snapshots:
+        captured_raw = str(snapshot.get("captured_on") or "")
+        try:
+            captured_on = date.fromisoformat(captured_raw)
+        except ValueError:
+            continue
+        if captured_on > end:
+            continue
+        investment_id = str(snapshot.get("investment_id") or "")
+        if not investment_id:
+            continue
+        previous = latest.get(investment_id)
+        if previous is None or str(previous.get("captured_on")) < captured_raw:
+            latest[investment_id] = snapshot
+    balance = Decimal("0")
+    for snapshot in latest.values():
+        try:
+            balance += Decimal(str(snapshot.get("balance") or "0"))
+        except (ArithmeticError, ValueError):
+            continue
+    snapshot_date = max((str(item.get("captured_on")) for item in latest.values()), default=None)
+    return {
+        "balance": _money(balance),
+        "asset_count": len(latest),
+        "snapshot_date": snapshot_date,
+        "available": bool(latest),
+    }
+
+
 def _snapshot(transactions: Iterable[Transaction], start: date, end: date) -> dict[str, Any]:
     items = [transaction for transaction in transactions if _eligible(transaction)]
     expenses = sum(
@@ -275,6 +307,7 @@ def analyze_periods(
     end: date,
     compare_start: date | None = None,
     compare_end: date | None = None,
+    investment_snapshots: Iterable[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Calcula a visão atual e, opcionalmente, um período de comparação."""
     if start > end:
@@ -282,6 +315,7 @@ def analyze_periods(
     if (compare_start is None) != (compare_end is None):
         raise ValueError("Informe início e fim do período de comparação")
     items = list(transactions)
+    snapshots = list(investment_snapshots or [])
     current = _snapshot(
         (item for item in items if start <= item.occurred_on <= end), start, end
     )
@@ -298,4 +332,17 @@ def analyze_periods(
             compare_start,
             compare_end,
         )
+    current_portfolio = _portfolio_at(snapshots, end)
+    current["investments"]["portfolio"] = current_portfolio
+    if comparison is not None and compare_end is not None:
+        comparison_portfolio = _portfolio_at(snapshots, compare_end)
+        comparison["investments"]["portfolio"] = comparison_portfolio
+        if current_portfolio["available"] and comparison_portfolio["available"]:
+            current["investments"]["portfolio_change"] = _money(
+                Decimal(current_portfolio["balance"]) - Decimal(comparison_portfolio["balance"])
+            )
+        else:
+            current["investments"]["portfolio_change"] = None
+    else:
+        current["investments"]["portfolio_change"] = None
     return {"current": current, "comparison": comparison}
