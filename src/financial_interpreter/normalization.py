@@ -19,6 +19,7 @@ _BILL_PAYMENT_RE = re.compile(
     r"|\bFATURA\b.*(?:\bPAGAMENTO\b|\bPAGTO\b|\bPGTO\b|\bPAG\b)"
 )
 _CREDIT_CARD_PAYMENT_CATEGORY = "CREDIT CARD PAYMENT"
+_SAME_PERSON_TRANSFER_CATEGORY = "SAME PERSON TRANSFER"
 
 
 def parse_money(value: Any) -> Decimal:
@@ -99,7 +100,11 @@ def normalize_transaction(
     transaction_category = None
     transaction_subcategory = None
     classification_origin = None
-    excluded = is_automatic_transfer(description) or is_credit_card_bill_payment(source_category)
+    excluded = (
+        is_automatic_transfer(description)
+        or is_credit_card_bill_payment(source_category)
+        or is_same_person_transfer(source_category)
+    )
     if excluded:
         category = AUTO_TRANSFER_CATEGORY
         expense_category, transaction_category, transaction_subcategory = AUTO_TRANSFER_PATH
@@ -154,6 +159,11 @@ def is_automatic_transfer(description: str) -> bool:
 def is_credit_card_bill_payment(source_category: str | None) -> bool:
     """Identifica a baixa de fatura sinalizada pela própria instituição."""
     return normalize_description(source_category or "") == _CREDIT_CARD_PAYMENT_CATEGORY
+
+
+def is_same_person_transfer(source_category: str | None) -> bool:
+    """Usa o sinal explícito da Pluggy para transferências entre contas próprias."""
+    return normalize_description(source_category or "") == _SAME_PERSON_TRANSFER_CATEGORY
 
 
 def classify(transaction: Transaction, rules: Mapping[str, str]) -> Transaction:

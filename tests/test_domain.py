@@ -111,6 +111,28 @@ class DomainTests(unittest.TestCase):
         self.assertEqual(result.status, "excluded")
         self.assertFalse(result.exportable)
 
+    def test_normalization_marks_pluggy_same_person_transfer_as_autotransfer(self):
+        result = normalize_transaction(
+            {
+                "date": "10/06/2026",
+                "description": "PIX recebido",
+                "amount": "100,00",
+                "direction": "credit",
+                "category": "Same person transfer",
+            },
+            source="pluggy_api",
+            account_id="picpay",
+        )
+
+        self.assertEqual(result.category, AUTO_TRANSFER_CATEGORY)
+        self.assertEqual(
+            (result.expense_category, result.transaction_category, result.transaction_subcategory),
+            AUTO_TRANSFER_PATH,
+        )
+        self.assertEqual(result.classification_origin, "system")
+        self.assertTrue(result.excluded)
+        self.assertEqual(result.status, "excluded")
+
     def test_bradesco_parser_requires_and_uses_password_for_encrypted_pdf(self):
         from pypdf import PdfWriter
 

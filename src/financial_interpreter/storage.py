@@ -18,6 +18,7 @@ from .normalization import (
     AUTO_TRANSFER_PATH,
     is_automatic_transfer,
     is_credit_card_bill_payment,
+    is_same_person_transfer,
 )
 from .sheet_history import HistoricalEntry
 
@@ -370,20 +371,24 @@ class TransactionStore:
                 """
                 SELECT id, description, category, source_category
                 FROM transactions
-                WHERE classification_origin = 'system'
+                WHERE COALESCE(classification_origin, '') != 'manual'
                   AND (
                     excluded = 0
+                    OR category IS NULL
+                    OR category != ?
                     OR expense_category IS NULL
                     OR transaction_category IS NULL
                     OR transaction_subcategory IS NULL
                   )
-                """
+                """,
+                (AUTO_TRANSFER_CATEGORY,),
             ).fetchall()
             for row in rows:
                 is_autotransfer = (
                     normalize_description(row["category"] or row["source_category"] or "")
                     == "AUTOTRANSFERENCIA"
                     or is_automatic_transfer(row["description"])
+                    or is_same_person_transfer(row["source_category"])
                 )
                 if not is_autotransfer:
                     continue
