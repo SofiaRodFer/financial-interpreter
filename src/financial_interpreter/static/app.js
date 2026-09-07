@@ -1,4 +1,4 @@
-const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, transactionDetail: null, reviewScrollY: null, reviewSearch: "", reviewUnclassifiedOnly: false, rulesSearch: "", editingRuleId: null, exclusionRules: [], systemExclusionRules: [], editingExclusionRuleId: null, rulesMode: "classification", toastTimeout: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisMode: "expenses", analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, revenue: true, investments: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
+const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, transactionDetail: null, reviewScrollY: null, reviewSearch: "", reviewUnclassifiedOnly: false, reviewExpenseFilter: "", reviewTransactionFilter: "", reviewSubcategoryFilter: "", reviewAccountFilter: "", reviewSourceFilter: "", reviewStatusFilter: "", sheetsMode: "sync", rulesSearch: "", editingRuleId: null, exclusionRules: [], systemExclusionRules: [], editingExclusionRuleId: null, rulesMode: "classification", toastTimeout: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisMode: "expenses", analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, revenue: true, investments: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
 const $ = (selector) => document.querySelector(selector);
 const REVIEW_PERIOD_STORAGE_KEY = "financial-interpreter-review-period";
 
@@ -91,8 +91,37 @@ function visibleTransactions() {
       item.expense_category && item.transaction_category && item.transaction_subcategory
     );
     const matchesClassificationFilter = !state.reviewUnclassifiedOnly || (!item.excluded && !isFullyClassified);
-    return matchesSearch && matchesClassificationFilter;
+    const matchesExpense = !state.reviewExpenseFilter || item.expense_category === state.reviewExpenseFilter;
+    const matchesTransaction = !state.reviewTransactionFilter || item.transaction_category === state.reviewTransactionFilter;
+    const matchesSubcategory = !state.reviewSubcategoryFilter || item.transaction_subcategory === state.reviewSubcategoryFilter;
+    const matchesAccount = !state.reviewAccountFilter || item.account_id === state.reviewAccountFilter;
+    const matchesSource = !state.reviewSourceFilter || item.source === state.reviewSourceFilter;
+    const matchesStatus = !state.reviewStatusFilter || item.status === state.reviewStatusFilter;
+    return matchesSearch && matchesClassificationFilter && matchesExpense && matchesTransaction
+      && matchesSubcategory && matchesAccount && matchesSource && matchesStatus;
   });
+}
+
+function reviewFilterOptions(values, selected, allLabel) {
+  const sorted = [...new Set(values.filter(Boolean))].sort((left, right) => left.localeCompare(right, "pt-BR"));
+  return `<option value="">${escapeHtml(allLabel)}</option>${sorted.map((value) => `<option value="${escapeHtml(value)}" ${value === selected ? "selected" : ""}>${escapeHtml(value)}</option>`).join("")}`;
+}
+
+function renderReviewFilters() {
+  const catalog = state.categoryCatalog;
+  const expenses = Object.keys(catalog);
+  const transactions = Object.values(catalog).flatMap((groups) => Object.keys(groups));
+  const subcategories = Object.values(catalog).flatMap((groups) => Object.values(groups).flat());
+  const knownAccounts = state.accounts.map((account) => account.account_id);
+  const accountOptions = [...new Set([...knownAccounts, ...state.transactions.map((item) => item.account_id).filter(Boolean)])]
+    .sort((left, right) => accountLabel({ account_id: left }).localeCompare(accountLabel({ account_id: right }), "pt-BR"));
+  const accountSelect = $("#reviewAccountFilter");
+  $("#reviewExpenseFilter").innerHTML = reviewFilterOptions(expenses, state.reviewExpenseFilter, "Todos os grupos");
+  $("#reviewTransactionFilter").innerHTML = reviewFilterOptions(transactions, state.reviewTransactionFilter, "Todas as categorias");
+  $("#reviewSubcategoryFilter").innerHTML = reviewFilterOptions(subcategories, state.reviewSubcategoryFilter, "Todas as subcategorias");
+  accountSelect.innerHTML = `<option value="">Todas as contas</option>${accountOptions.map((id) => `<option value="${escapeHtml(id)}" ${id === state.reviewAccountFilter ? "selected" : ""}>${escapeHtml(accountLabel({ account_id: id }))}</option>`).join("")}`;
+  $("#reviewSourceFilter").innerHTML = reviewFilterOptions(state.transactions.map((item) => item.source), state.reviewSourceFilter, "Todas as fontes");
+  $("#reviewStatusFilter").innerHTML = reviewFilterOptions(state.transactions.map((item) => item.status), state.reviewStatusFilter, "Todos os status");
 }
 
 function transactionLabel(item) {
@@ -643,6 +672,7 @@ async function loadTransactions({ includeSuggestions = true } = {}) {
   const data = await request(`/api/transactions?${query}`);
   state.transactions = data.items;
   state.selected = new Set([...state.selected].filter((id) => state.transactions.some((item) => item.id === id)));
+  renderReviewFilters();
   renderSummary();
   renderTable();
   renderClassification();
@@ -652,6 +682,7 @@ async function loadTransactions({ includeSuggestions = true } = {}) {
 async function loadAccounts() {
   const data = await request("/api/accounts");
   state.accounts = data.items || [];
+  renderReviewFilters();
   renderTable();
   renderClassification();
   renderAccounts();
@@ -948,6 +979,7 @@ async function applyTreeClassification(transactionId, leaf) {
 async function loadCategories() {
   const data = await request("/api/categories");
   state.categoryCatalog = data.categories || {};
+  renderReviewFilters();
   initializeManualCategorySelector();
   initializeRuleSelectors();
   renderClassification();
@@ -1784,11 +1816,17 @@ $("#clearBtn").addEventListener("click", () => { state.selected.clear(); renderS
 $("#selectAll").addEventListener("change", (event) => { visibleTransactions().forEach((item) => event.target.checked ? state.selected.add(item.id) : state.selected.delete(item.id)); renderSummary(); renderTable(); });
 
 function setView(view) {
-  const views = { review: "#reviewView", detail: "#transactionDetailView", analysis: "#analysisView", import: "#importView", reconciliation: "#reconciliationView", classification: "#classificationView", rules: "#rulesView", manual: "#manualView", settings: "#settingsView" };
+  const views = { review: "#reviewView", detail: "#transactionDetailView", analysis: "#analysisView", import: "#importView", sheets: "#sheetsView", classification: "#classificationView", rules: "#rulesView", manual: "#manualView", settings: "#settingsView" };
   Object.entries(views).forEach(([name, selector]) => { $(selector).hidden = name !== view; });
   document.querySelectorAll("[data-view-tab]").forEach((tab) => tab.classList.toggle("active", tab.dataset.viewTab === view));
   if (view === "classification") renderClassification();
   if (view === "analysis") { syncAnalysisPeriodInputs(); loadAnalysis(); }
+}
+
+function setSheetsMode(mode) {
+  state.sheetsMode = mode;
+  document.querySelectorAll("[data-sheets-mode]").forEach((button) => button.classList.toggle("active", button.dataset.sheetsMode === mode));
+  document.querySelectorAll("[data-sheets-pane]").forEach((pane) => { pane.hidden = pane.dataset.sheetsPane !== mode; });
 }
 
 function resetManualForm() {
@@ -1841,6 +1879,28 @@ $("#reauthorizeGoogleBtn").addEventListener("click", reauthorizeGoogle);
 $("#resetSettingsBtn").addEventListener("click", resetSettings);
 $("#reviewSearch").addEventListener("input", (event) => { state.reviewSearch = event.target.value; renderTable(); });
 $("#reviewUnclassifiedOnly").addEventListener("change", (event) => { state.reviewUnclassifiedOnly = event.target.checked; state.selected.clear(); renderTable(); renderSummary(); });
+[
+  ["#reviewExpenseFilter", "reviewExpenseFilter"],
+  ["#reviewTransactionFilter", "reviewTransactionFilter"],
+  ["#reviewSubcategoryFilter", "reviewSubcategoryFilter"],
+  ["#reviewAccountFilter", "reviewAccountFilter"],
+  ["#reviewSourceFilter", "reviewSourceFilter"],
+  ["#reviewStatusFilter", "reviewStatusFilter"],
+].forEach(([selector, key]) => $(selector).addEventListener("change", (event) => {
+  state[key] = event.target.value;
+  state.selected.clear();
+  renderSummary();
+  renderTable();
+}));
+$("#clearReviewFiltersBtn").addEventListener("click", () => {
+  ["reviewExpenseFilter", "reviewTransactionFilter", "reviewSubcategoryFilter", "reviewAccountFilter", "reviewSourceFilter", "reviewStatusFilter"].forEach((key) => { state[key] = ""; });
+  state.selected.clear();
+  renderReviewFilters();
+  renderSummary();
+  renderTable();
+});
+document.querySelectorAll("[data-sheets-mode]").forEach((button) => button.addEventListener("click", () => setSheetsMode(button.dataset.sheetsMode)));
+$("#openSheetsSettingsBtn").addEventListener("click", () => setView("settings"));
 $("#rulesSearch").addEventListener("input", (event) => { state.rulesSearch = event.target.value; renderRules(); renderExclusionRules(); });
 document.querySelectorAll("[data-rules-mode]").forEach((button) => button.addEventListener("click", () => setRulesMode(button.dataset.rulesMode)));
 $("#ruleTransactionCategory").addEventListener("change", () => updateRuleExpenseOptions());

@@ -44,7 +44,7 @@
         <button class="tab-button active" data-view-tab="review" type="button">Revisar transações</button>
         <button class="tab-button" data-view-tab="analysis" type="button">Análise</button>
         <button class="tab-button" data-view-tab="import" type="button">Importar dados</button>
-        <button class="tab-button" data-view-tab="reconciliation" type="button">Conferir planilha</button>
+        <button class="tab-button" data-view-tab="sheets" type="button">Planilha</button>
         <button class="tab-button" data-view-tab="classification" type="button">Categorizar</button>
           <button class="tab-button" data-view-tab="rules" type="button">Regras</button>
           <button class="tab-button" data-view-tab="manual" type="button">Lançamento manual</button>
@@ -72,15 +72,22 @@
           </div>
         </div>
 
+        <div class="review-filter-bar" aria-label="Filtros avançados">
+          <label>Grupo financeiro <select id="reviewExpenseFilter"></select></label>
+          <label>Categoria <select id="reviewTransactionFilter"></select></label>
+          <label>Subcategoria <select id="reviewSubcategoryFilter"></select></label>
+          <label>Conta <select id="reviewAccountFilter"></select></label>
+          <label>Fonte <select id="reviewSourceFilter"></select></label>
+          <label>Status <select id="reviewStatusFilter"></select></label>
+          <button id="clearReviewFiltersBtn" class="button ghost" type="button">Limpar filtros</button>
+        </div>
+
         <div class="review-toolbar">
           <div class="selection-copy"><span id="selectionCount">0</span> selecionadas</div>
           <div class="review-actions">
             <button id="joinBtn" class="button secondary" title="Selecione duas ou mais transações">Juntar</button>
             <button id="splitBtn" class="button secondary" title="Selecione exatamente uma transação">Separar</button>
             <button id="clearBtn" class="button ghost">Limpar seleção</button>
-            <span id="sheetsStatus" class="status-pill neutral">Google Sheets pendente</span>
-            <button id="previewExportBtn" class="button ghost">Prévia</button>
-            <button id="exportBtn" class="button primary">Atualizar Google Sheets</button>
           </div>
         </div>
 
@@ -341,6 +348,41 @@
               <button id="processPdfsBtn" class="button primary" type="button" disabled>Processar arquivos</button>
             </div>
           </div>
+        </div>
+      </section>
+
+      <section id="sheetsView" class="panel" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">GOOGLE SHEETS</p>
+            <h2>Planilha financeira</h2>
+            <p class="panel-description">Centralize a sincronização, a leitura do histórico agregado e a conferência das categorias da sua planilha.</p>
+          </div>
+          <span id="sheetsStatus" class="status-pill neutral">Google Sheets pendente</span>
+        </div>
+
+        <nav class="sheets-subtabs" aria-label="Fluxos da planilha">
+          <button class="sheets-subtab active" data-sheets-mode="sync" type="button">Sincronizar</button>
+          <button class="sheets-subtab" data-sheets-mode="history" type="button">Histórico</button>
+          <button class="sheets-subtab" data-sheets-mode="reconciliation" type="button">Conferir planilha</button>
+        </nav>
+
+        <div class="sheets-pane" data-sheets-pane="sync">
+          <div class="sheets-sync-card">
+            <div>
+              <span class="step-kicker">DESTINO</span>
+              <h3>Sincronizar transações tratadas</h3>
+              <p class="panel-description">Envia transações prontas para a aba <strong>Transacoes</strong> sem criar duplicidades. A prévia mostra o que mudará antes do envio.</p>
+            </div>
+            <div class="sheets-sync-actions">
+              <button id="previewExportBtn" class="button ghost" type="button">Gerar prévia</button>
+              <button id="exportBtn" class="button primary" type="button">Atualizar Google Sheets</button>
+              <button id="openSheetsSettingsBtn" class="button secondary" type="button">Configurar conexão</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="sheets-pane" data-sheets-pane="history" hidden>
           <div class="sheet-history-card">
             <div>
               <span class="step-kicker">HISTÓRICO AGREGADO</span>
@@ -355,17 +397,14 @@
             <div id="sheetHistoryResult" class="import-result" aria-live="polite"></div>
           </div>
         </div>
-      </section>
 
-      <section id="reconciliationView" class="panel" hidden>
-        <div class="panel-heading">
-          <div>
-            <p class="eyebrow">CONCILIAÇÃO DO HISTÓRICO</p>
-            <h2>O que já está na sua planilha?</h2>
+        <div class="sheets-pane" data-sheets-pane="reconciliation" hidden>
+          <div class="reconciliation-pane-heading">
+            <span class="step-kicker">CONCILIAÇÃO DO HISTÓRICO</span>
+            <h3>O que já está na sua planilha?</h3>
             <p class="panel-description">Envie sua planilha de controle. A aplicação compara os valores mensais de cada categoria com as transações da fonte Pluggy e permite aplicar as correspondências que você confirmar.</p>
           </div>
-        </div>
-        <div class="reconciliation-workspace">
+          <div class="reconciliation-workspace">
           <section class="reconciliation-upload-card">
             <label id="reconciliationDropzone" class="dropzone reconciliation-dropzone">
               <input id="reconciliationFile" type="file" accept="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.xlsx" hidden />
@@ -406,6 +445,7 @@
             </div>
             <div id="reconciliationItems" class="reconciliation-items"></div>
           </section>
+          </div>
         </div>
       </section>
 
