@@ -283,6 +283,7 @@ select { appearance: none; padding-right: 36px; background-image: linear-gradien
 .analysis-section-heading h3 { margin: 4px 0 0; font-size: 19px; letter-spacing: -.03em; }
 .analysis-section-note { color: var(--muted); font-size: 11px; }
 .planning-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.planning-grid-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .planning-card { min-height: 119px; padding: 17px; border: 1px solid var(--line); border-radius: 14px; background: #fbfdfb; }
 .planning-card.accent { border-color: #b8dfcc; background: linear-gradient(135deg, #e8f7ef, #fff); }
 .planning-card span, .planning-card small { display: block; color: var(--muted); }
