@@ -1,4 +1,4 @@
-const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, transactionDetail: null, reviewScrollY: null, reviewSearch: "", reviewUnclassifiedOnly: false, rulesSearch: "", editingRuleId: null, toastTimeout: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, revenue: true, investments: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
+const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, transactionDetail: null, reviewScrollY: null, reviewSearch: "", reviewUnclassifiedOnly: false, rulesSearch: "", editingRuleId: null, exclusionRules: [], systemExclusionRules: [], editingExclusionRuleId: null, rulesMode: "classification", toastTimeout: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, revenue: true, investments: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
 const $ = (selector) => document.querySelector(selector);
 const REVIEW_PERIOD_STORAGE_KEY = "financial-interpreter-review-period";
 
@@ -1203,6 +1203,74 @@ function renderRules() {
   }));
 }
 
+function setRulesMode(mode) {
+  state.rulesMode = mode;
+  $("#classificationRulesPane").hidden = mode !== "classification";
+  $("#exclusionRulesPane").hidden = mode !== "exclusion";
+  document.querySelectorAll("[data-rules-mode]").forEach((button) => button.classList.toggle("active", button.dataset.rulesMode === mode));
+}
+
+function resetExclusionRuleEditor() {
+  state.editingExclusionRuleId = null;
+  $("#exclusionRuleForm").reset();
+  $("#exclusionRuleFormTitle").textContent = "Nova regra de desclassificação";
+  $("#exclusionRuleSubmitBtn").textContent = "Criar e aplicar regra";
+  $("#cancelExclusionRuleEditBtn").hidden = true;
+  renderRuleConditions("exclusionRuleConditions");
+}
+
+function editExclusionRule(ruleId) {
+  const rule = state.exclusionRules.find((item) => item.id === ruleId);
+  if (!rule) return;
+  state.editingExclusionRuleId = ruleId;
+  $("#exclusionRuleName").value = rule.name;
+  $("#exclusionRuleFormTitle").textContent = "Editar regra de desclassificação";
+  $("#exclusionRuleSubmitBtn").textContent = "Salvar alterações";
+  $("#cancelExclusionRuleEditBtn").hidden = false;
+  renderRuleConditions("exclusionRuleConditions", ruleConditions(rule));
+  $("#exclusionRuleForm").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function renderExclusionRules() {
+  const query = normalizedSearch(state.rulesSearch);
+  const visible = state.exclusionRules.filter((rule) => !query || normalizedSearch([rule.name, ...ruleConditions(rule).map((condition) => `${condition.match_type} ${condition.pattern}`)].join(" ")).includes(query));
+  $("#exclusionRulesCount").textContent = `${visible.length}${visible.length !== state.exclusionRules.length ? ` de ${state.exclusionRules.length}` : ""} ${state.exclusionRules.length === 1 ? "regra" : "regras"}`;
+  $("#systemExclusionRulesList").innerHTML = state.systemExclusionRules.map((rule) => `<article class="rule-card"><div class="rule-card-copy"><strong>${escapeHtml(rule.name)}</strong><small>${escapeHtml(rule.description)}</small></div><span class="badge exported">sistema</span></article>`).join("") || `<div class="classification-empty">Nenhuma proteção interna informada.</div>`;
+  $("#exclusionRulesList").innerHTML = visible.length ? visible.map((rule) => `<article class="rule-card"><div class="rule-card-copy"><strong>${escapeHtml(rule.name)}</strong>${ruleConditions(rule).map((condition) => `<span>Nome ${ruleOperatorLabels[condition.match_type] || escapeHtml(condition.match_type)} “${escapeHtml(condition.pattern)}”</span>`).join("")}<small>Será desconsiderada automaticamente.</small></div><div class="rule-card-actions"><button class="row-action" type="button" data-edit-exclusion-rule="${escapeHtml(rule.id)}">Editar</button><button class="row-action danger" type="button" data-delete-exclusion-rule="${escapeHtml(rule.id)}">Excluir</button></div></article>`).join("") : `<div class="classification-empty">Nenhuma regra criada. Use-a para aplicações, PIX Saque Troco e outras movimentações que não devem virar despesa.</div>`;
+  $("#exclusionRulesList").querySelectorAll("[data-edit-exclusion-rule]").forEach((button) => button.addEventListener("click", () => editExclusionRule(button.dataset.editExclusionRule)));
+  $("#exclusionRulesList").querySelectorAll("[data-delete-exclusion-rule]").forEach((button) => button.addEventListener("click", async () => {
+    try {
+      const result = await request(`/api/exclusion-rules/${button.dataset.deleteExclusionRule}`, { method: "DELETE" });
+      await Promise.all([loadExclusionRules(), loadTransactions({ includeSuggestions: false })]);
+      showMessage(`Regra excluída. ${result.affected || 0} transações foram reavaliadas.`);
+    } catch (error) { showMessage(error.message, true); }
+  }));
+}
+
+async function loadExclusionRules() {
+  const data = await request("/api/exclusion-rules");
+  state.exclusionRules = data.items || [];
+  state.systemExclusionRules = data.system_items || [];
+  renderExclusionRules();
+}
+
+async function submitExclusionRuleForm(event) {
+  event.preventDefault();
+  const conditions = collectRuleConditions("exclusionRuleConditions");
+  if (!conditions.length) { showMessage("Adicione pelo menos uma condição com texto.", true); return; }
+  const payload = { name: $("#exclusionRuleName").value.trim(), conditions };
+  const ruleId = state.editingExclusionRuleId;
+  const button = $("#exclusionRuleSubmitBtn");
+  button.disabled = true;
+  try {
+    const result = await request(ruleId ? `/api/exclusion-rules/${ruleId}` : "/api/exclusion-rules", { method: ruleId ? "PUT" : "POST", body: JSON.stringify(payload) });
+    await Promise.all([loadExclusionRules(), loadTransactions({ includeSuggestions: false })]);
+    resetExclusionRuleEditor();
+    showMessage(ruleId ? `Regra atualizada e aplicada a ${result.affected || 0} transações.` : `Regra criada e aplicada a ${result.affected || 0} transações.`);
+  } catch (error) { showMessage(`Não foi possível salvar a regra: ${error.message}`, true); }
+  finally { button.disabled = false; }
+}
+
 async function loadHealth() {
   try {
     const data = await request("/api/health");
@@ -1748,14 +1816,17 @@ $("#reauthorizeGoogleBtn").addEventListener("click", reauthorizeGoogle);
 $("#resetSettingsBtn").addEventListener("click", resetSettings);
 $("#reviewSearch").addEventListener("input", (event) => { state.reviewSearch = event.target.value; renderTable(); });
 $("#reviewUnclassifiedOnly").addEventListener("change", (event) => { state.reviewUnclassifiedOnly = event.target.checked; state.selected.clear(); renderTable(); renderSummary(); });
-$("#rulesSearch").addEventListener("input", (event) => { state.rulesSearch = event.target.value; renderRules(); });
+$("#rulesSearch").addEventListener("input", (event) => { state.rulesSearch = event.target.value; renderRules(); renderExclusionRules(); });
+document.querySelectorAll("[data-rules-mode]").forEach((button) => button.addEventListener("click", () => setRulesMode(button.dataset.rulesMode)));
 $("#ruleTransactionCategory").addEventListener("change", () => updateRuleExpenseOptions());
 $("#ruleExpenseCategory").addEventListener("change", () => updateRuleSubcategoryOptions());
 $("#detailRuleTransactionCategory").addEventListener("change", () => updateRuleExpenseOptions("detailRule"));
 $("#detailRuleExpenseCategory").addEventListener("change", () => updateRuleSubcategoryOptions("detailRule"));
 $("#addRuleConditionBtn").addEventListener("click", () => addRuleCondition("ruleConditions"));
+$("#addExclusionRuleConditionBtn").addEventListener("click", () => addRuleCondition("exclusionRuleConditions"));
 $("#addDetailRuleConditionBtn").addEventListener("click", () => addRuleCondition("detailRuleConditions"));
 $("#cancelRuleEditBtn").addEventListener("click", resetRuleEditor);
+$("#cancelExclusionRuleEditBtn").addEventListener("click", resetExclusionRuleEditor);
 $("#manualTemplate").addEventListener("change", (event) => applyManualTemplate(event.target.value));
 $("#saveManualTemplateBtn").addEventListener("click", saveManualTemplate);
 $("#deleteManualTemplateBtn").addEventListener("click", deleteManualTemplate);
@@ -1803,13 +1874,15 @@ $("#manualForm").addEventListener("submit", async (event) => {
   } catch (error) { showMessage(`Não foi possível adicionar: ${error.message}`, true); }
 });
 $("#ruleForm").addEventListener("submit", (event) => submitRuleForm(event, "rule", "ruleConditions", state.editingRuleId));
+$("#exclusionRuleForm").addEventListener("submit", submitExclusionRuleForm);
 $("#detailRuleForm").addEventListener("submit", (event) => submitRuleForm(event, "detailRule", "detailRuleConditions"));
 resetRuleEditor();
+resetExclusionRuleEditor();
 resetManualForm();
 loadAnalysisPreferences();
 
 async function initialize() {
-  await Promise.all([loadHealth(), loadTransactions(), loadCategories(), loadRules(), loadManualTemplates(), loadAccounts(), loadSettings()]);
+  await Promise.all([loadHealth(), loadTransactions(), loadCategories(), loadRules(), loadExclusionRules(), loadManualTemplates(), loadAccounts(), loadSettings()]);
   if (state.pluggyConfigured) await sync();
 }
 

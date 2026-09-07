@@ -13,8 +13,10 @@ from .category_catalog import load_category_catalog
 from .classification_rules import (
     MATCH_TYPES,
     ClassificationRule,
+    ExclusionRule,
     RuleCondition,
     apply_classification_rules,
+    apply_exclusion_rules,
 )
 from .config import SECRET_SETTING_KEYS, Settings
 from .connectors.google_sheets import GoogleSheetsClient, GoogleSheetsConfig
@@ -169,6 +171,10 @@ def create_app(
     class ClassificationStageRequest(BaseModel):
         value: str
 
+    class ExclusionRuleRequest(BaseModel):
+        name: str
+        conditions: list[dict[str, str]] = []
+
     class RuleConditionRequest(BaseModel):
         match_type: str
         pattern: str
@@ -291,8 +297,17 @@ def create_app(
         ]
 
     def apply_rules(transactions: list[Transaction]) -> list[Transaction]:
-        rules = store.list_rules()
-        return [apply_classification_rules(transaction, rules) for transaction in transactions]
+        classification_rules = store.list_rules()
+        exclusion_rules = store.list_exclusion_rules()
+        applied: list[Transaction] = []
+        for transaction in transactions:
+            excluded = apply_exclusion_rules(transaction, exclusion_rules)
+            applied.append(
+                excluded
+                if excluded.classification_origin == "exclusion_rule"
+                else apply_classification_rules(excluded, classification_rules)
+            )
+        return applied
 
     def persist_transaction_accounts(transactions: list[Transaction]) -> None:
         known = {item["account_id"] for item in store.list_accounts()}
@@ -310,12 +325,11 @@ def create_app(
             known.add(transaction.account_id)
 
     def reapply_rules_to_existing() -> int:
-        rules = store.list_rules()
         changed = 0
         for transaction in store.list():
             if transaction.classification_origin in {"manual", "system"}:
                 continue
-            updated = apply_classification_rules(transaction, rules)
+            updated = apply_rules([transaction])[0]
             if updated != transaction:
                 store.upsert(updated)
                 changed += 1
@@ -810,6 +824,66 @@ def create_app(
             raise HTTPException(status_code=404, detail="Regra não encontrada")
         affected = reapply_rules_to_existing()
         return {"status": "deleted", "affected": affected}
+
+    @app.get("/api/exclusion-rules")
+    def exclusion_rules():
+        return {
+            "items": [rule.__dict__ for rule in store.list_exclusion_rules()],
+            "system_items": [
+                {
+                    "id": "system-self-transfer",
+                    "name": "Autotransferências e pagamentos de fatura",
+                    "description": "Transferências entre suas contas e quitações de fatura são ignoradas automaticamente.",
+                }
+            ],
+        }
+
+    def create_exclusion_rule_from_request(request: ExclusionRuleRequest) -> ExclusionRule:
+        name = request.name.strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="Informe o nome da regra")
+        conditions = tuple(
+            RuleCondition(str(item.get("match_type", "")), str(item.get("pattern", "")).strip())
+            for item in request.conditions
+            if str(item.get("match_type", "")) in MATCH_TYPES and str(item.get("pattern", "")).strip()
+        )
+        if not conditions:
+            raise HTTPException(status_code=400, detail="Adicione ao menos uma condição válida")
+        return ExclusionRule.create(
+            name=name,
+            match_type=conditions[0].match_type,
+            pattern=conditions[0].pattern,
+            conditions=conditions,
+        )
+
+    @app.post("/api/exclusion-rules")
+    def create_exclusion_rule(request: ExclusionRuleRequest):
+        rule = create_exclusion_rule_from_request(request)
+        store.save_exclusion_rule(rule)
+        return {"rule": rule.__dict__, "affected": reapply_rules_to_existing()}
+
+    @app.put("/api/exclusion-rules/{rule_id}")
+    def update_exclusion_rule(rule_id: str, request: ExclusionRuleRequest):
+        previous = next((item for item in store.list_exclusion_rules() if item.id == rule_id), None)
+        if previous is None:
+            raise HTTPException(status_code=404, detail="Regra não encontrada")
+        created = create_exclusion_rule_from_request(request)
+        rule = ExclusionRule(
+            id=previous.id,
+            name=created.name,
+            match_type=created.match_type,
+            pattern=created.pattern,
+            enabled=previous.enabled,
+            conditions=created.conditions,
+        )
+        store.save_exclusion_rule(rule)
+        return {"rule": rule.__dict__, "affected": reapply_rules_to_existing()}
+
+    @app.delete("/api/exclusion-rules/{rule_id}")
+    def delete_exclusion_rule(rule_id: str):
+        if not store.delete_exclusion_rule(rule_id):
+            raise HTTPException(status_code=404, detail="Regra não encontrada")
+        return {"status": "deleted", "affected": reapply_rules_to_existing()}
 
     @app.get("/api/manual-templates")
     def manual_templates():

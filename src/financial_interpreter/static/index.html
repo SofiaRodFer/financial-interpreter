@@ -495,12 +495,13 @@
         <div class="panel-heading">
           <div>
             <p class="eyebrow">AUTOMAÇÃO PESSOAL</p>
-            <h2>Regras de classificação</h2>
-            <p class="panel-description">Crie regras com base no nome da transação. Quando uma regra sua corresponder, a transação não entra nas filas manuais.</p>
+            <h2>Regras</h2>
+            <p class="panel-description">Automatize classificações e retire do cálculo movimentações que não representam uma despesa.</p>
           </div>
           <label class="search-field">Buscar regra <input id="rulesSearch" type="search" placeholder="Nome ou condição" autocomplete="off" /></label>
         </div>
-        <div class="rules-layout">
+        <div class="rules-subtabs" role="tablist" aria-label="Tipo de regra"><button class="rules-subtab active" type="button" data-rules-mode="classification">Classificação</button><button class="rules-subtab" type="button" data-rules-mode="exclusion">Desclassificação</button></div>
+        <div id="classificationRulesPane" class="rules-layout">
           <form id="ruleForm" class="rule-form">
             <div class="form-section-heading"><span id="ruleFormTitle">Nova regra</span><small id="ruleFormHint">Basta uma condição corresponder.</small></div>
             <label class="field-label">Nome da regra <input id="ruleName" name="name" type="text" placeholder="Ex.: Compras no supermercado" required /></label>
@@ -517,6 +518,22 @@
           <section class="rules-list-panel">
             <div class="form-section-heading"><span>Regras ativas</span><small id="rulesCount">0 regras</small></div>
             <div id="rulesList" class="rules-list"></div>
+          </section>
+        </div>
+        <div id="exclusionRulesPane" class="rules-layout" hidden>
+          <form id="exclusionRuleForm" class="rule-form">
+            <div class="form-section-heading"><span id="exclusionRuleFormTitle">Nova regra de desclassificação</span><small>Se qualquer condição corresponder, a transação será ignorada nos cálculos.</small></div>
+            <label class="field-label">Nome da regra <input id="exclusionRuleName" type="text" placeholder="Ex.: Aplicações e saques" required /></label>
+            <div id="exclusionRuleConditions" class="rule-conditions"></div>
+            <button id="addExclusionRuleConditionBtn" class="button ghost small-button" type="button">+ Adicionar condição</button>
+            <div class="rule-target-box exclusion-target-box"><span class="step-kicker">EFEITO</span><strong>Desconsiderar transação</strong><small>A transação continua visível e rastreável, mas não entra em gastos, receitas, exportações ou filas de classificação.</small></div>
+            <div class="rule-form-actions"><button id="exclusionRuleSubmitBtn" class="button primary rule-submit" type="submit">Criar e aplicar regra</button><button id="cancelExclusionRuleEditBtn" class="button ghost" type="button" hidden>Cancelar edição</button></div>
+          </form>
+          <section class="rules-list-panel">
+            <div class="form-section-heading"><span>Proteções internas</span><small>sempre ativas</small></div>
+            <div id="systemExclusionRulesList" class="rules-list"></div>
+            <div class="form-section-heading exclusion-list-heading"><span>Suas regras ativas</span><small id="exclusionRulesCount">0 regras</small></div>
+            <div id="exclusionRulesList" class="rules-list"></div>
           </section>
         </div>
       </section>

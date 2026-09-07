@@ -10,7 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from .classification_rules import ClassificationRule, RuleCondition
+from .classification_rules import ClassificationRule, ExclusionRule, RuleCondition
 from .domain import Transaction, normalize_description
 from .manual_templates import ManualTemplate
 from .normalization import (
@@ -213,6 +213,20 @@ class TransactionStore:
             }
             if "conditions_json" not in rule_columns:
                 connection.execute("ALTER TABLE classification_rules ADD COLUMN conditions_json TEXT")
+
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS exclusion_rules (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    match_type TEXT NOT NULL,
+                    pattern TEXT NOT NULL,
+                    conditions_json TEXT,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
 
             connection.execute(
                 """
@@ -1034,6 +1048,55 @@ class TransactionStore:
             cursor = connection.execute(
                 "DELETE FROM classification_rules WHERE id = ?", (rule_id,)
             )
+        return cursor.rowcount > 0
+
+    def list_exclusion_rules(self) -> list[ExclusionRule]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM exclusion_rules ORDER BY created_at, rowid"
+            ).fetchall()
+        return [
+            ExclusionRule(
+                id=row["id"],
+                name=row["name"],
+                match_type=row["match_type"],
+                pattern=row["pattern"],
+                enabled=bool(row["enabled"]),
+                conditions=tuple(
+                    RuleCondition(item["match_type"], item["pattern"])
+                    for item in json.loads(row["conditions_json"] or "[]")
+                    if item.get("match_type") and item.get("pattern")
+                ),
+            )
+            for row in rows
+        ]
+
+    def save_exclusion_rule(self, rule: ExclusionRule) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO exclusion_rules (id, name, match_type, pattern, conditions_json, enabled)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name=excluded.name,
+                    match_type=excluded.match_type,
+                    pattern=excluded.pattern,
+                    conditions_json=excluded.conditions_json,
+                    enabled=excluded.enabled
+                """,
+                (
+                    rule.id,
+                    rule.name,
+                    rule.match_type,
+                    rule.pattern,
+                    json.dumps([condition.__dict__ for condition in rule.conditions], ensure_ascii=False),
+                    int(rule.enabled),
+                ),
+            )
+
+    def delete_exclusion_rule(self, rule_id: str) -> bool:
+        with self._connect() as connection:
+            cursor = connection.execute("DELETE FROM exclusion_rules WHERE id = ?", (rule_id,))
         return cursor.rowcount > 0
 
     def list_manual_templates(self) -> list[ManualTemplate]:

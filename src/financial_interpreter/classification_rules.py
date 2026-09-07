@@ -73,6 +73,41 @@ class ClassificationRule:
         return any(condition.matches(description) for condition in conditions)
 
 
+@dataclass(frozen=True)
+class ExclusionRule:
+    id: str
+    name: str
+    match_type: str
+    pattern: str
+    enabled: bool = True
+    conditions: tuple[RuleCondition, ...] = ()
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        name: str,
+        match_type: str,
+        pattern: str,
+        conditions: Iterable[RuleCondition] | None = None,
+    ) -> "ExclusionRule":
+        normalized_conditions = tuple(conditions or (RuleCondition(match_type, pattern.strip()),))
+        primary = normalized_conditions[0]
+        return cls(
+            id=str(uuid4()),
+            name=name.strip(),
+            match_type=primary.match_type,
+            pattern=primary.pattern.strip(),
+            conditions=normalized_conditions,
+        )
+
+    def matches(self, description: str) -> bool:
+        if not self.enabled:
+            return False
+        conditions = self.conditions or (RuleCondition(self.match_type, self.pattern),)
+        return any(condition.matches(description) for condition in conditions)
+
+
 def apply_classification_rules(
     transaction: Transaction,
     rules: Iterable[ClassificationRule],
@@ -97,5 +132,37 @@ def apply_classification_rules(
             transaction_category=None,
             transaction_subcategory=None,
             classification_origin=None,
+        )
+    return transaction
+
+
+def apply_exclusion_rules(
+    transaction: Transaction,
+    rules: Iterable[ExclusionRule],
+) -> Transaction:
+    """Exclui automaticamente somente itens que ainda não receberam decisão manual/sistêmica."""
+    if transaction.classification_origin in {"manual", "system"}:
+        return transaction
+    if any(rule.matches(transaction.description) for rule in rules):
+        return replace(
+            transaction,
+            category=None,
+            expense_category=None,
+            transaction_category=None,
+            transaction_subcategory=None,
+            classification_origin="exclusion_rule",
+            excluded=True,
+            status="excluded",
+        )
+    if transaction.classification_origin == "exclusion_rule":
+        return replace(
+            transaction,
+            category=None,
+            expense_category=None,
+            transaction_category=None,
+            transaction_subcategory=None,
+            classification_origin=None,
+            excluded=False,
+            status="pending",
         )
     return transaction

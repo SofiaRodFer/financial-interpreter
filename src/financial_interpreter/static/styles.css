@@ -250,6 +250,13 @@ select { appearance: none; padding-right: 36px; background-image: linear-gradien
 .currency-input input:focus { box-shadow: none; }
 .redesigned-form .form-actions { margin: 0; padding: 20px 25px; background: #fbfdfb; }
 .analysis-heading { align-items: flex-start; }
+.rules-subtabs { display: flex; gap: 6px; padding: 14px 25px 0; border-top: 1px solid var(--line); background: #fbfdfb; }
+.rules-subtab { padding: 9px 13px; border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--muted); font-weight: 800; }
+.rules-subtab.active { border-bottom-color: var(--mint-strong); color: var(--mint-strong); }
+.exclusion-target-box strong, .exclusion-target-box small { display: block; }
+.exclusion-target-box strong { margin: 7px 0 5px; }
+.exclusion-target-box small { color: var(--muted); font-size: 11px; line-height: 1.45; }
+.exclusion-list-heading { margin-top: 20px; }
 .analysis-heading-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .analysis-period-controls { display: grid; grid-template-columns: repeat(2, minmax(135px, 1fr)); gap: 8px; }
 .analysis-period-controls input { min-width: 135px; }
