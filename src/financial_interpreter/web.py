@@ -186,6 +186,7 @@ def create_app(
     category_catalog = load_category_catalog()
     store = store or TransactionStore(base_settings.database_path)
     store.exclude_system_autotransfers()
+    store.exclude_system_card_bill_payments()
     keychain = MacOSKeychain()
     stored_settings = store.list_settings()
     non_secret_overrides = {
@@ -923,6 +924,7 @@ def create_app(
                 store.upsert_many(normalized)
             else:
                 store.upsert_many_fallback(normalized, primary_sources=("pluggy_api",))
+            store.exclude_system_card_bill_payments()
             return {
                 "status": result.status,
                 "count": len(normalized),

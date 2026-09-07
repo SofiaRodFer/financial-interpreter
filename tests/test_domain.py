@@ -74,6 +74,23 @@ class DomainTests(unittest.TestCase):
         self.assertEqual(result.status, "excluded")
         self.assertFalse(result.exportable)
 
+    def test_normalization_marks_pluggy_credit_card_payment_as_transfer(self):
+        result = normalize_transaction(
+            {
+                "date": "05/08/2026",
+                "description": "Pagamento recebido",
+                "amount": "5.232,28",
+                "direction": "credit",
+                "category": "Credit card payment",
+            },
+            source="pluggy_api",
+            account_id="credit-card",
+        )
+
+        self.assertEqual(result.category, AUTO_TRANSFER_CATEGORY)
+        self.assertTrue(result.excluded)
+        self.assertEqual(result.status, "excluded")
+
     def test_normalization_marks_transactions_to_self_as_non_exportable_transfers(self):
         result = normalize_transaction(
             {

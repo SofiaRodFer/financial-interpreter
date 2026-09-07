@@ -18,6 +18,7 @@ _BILL_PAYMENT_RE = re.compile(
     r"(?:\bPAGAMENTO\b|\bPAGTO\b|\bPGTO\b|\bPAG\b).*\bFATURA\b"
     r"|\bFATURA\b.*(?:\bPAGAMENTO\b|\bPAGTO\b|\bPGTO\b|\bPAG\b)"
 )
+_CREDIT_CARD_PAYMENT_CATEGORY = "CREDIT CARD PAYMENT"
 
 
 def parse_money(value: Any) -> Decimal:
@@ -98,7 +99,7 @@ def normalize_transaction(
     transaction_category = None
     transaction_subcategory = None
     classification_origin = None
-    excluded = is_automatic_transfer(description)
+    excluded = is_automatic_transfer(description) or is_credit_card_bill_payment(source_category)
     if excluded:
         category = AUTO_TRANSFER_CATEGORY
         expense_category, transaction_category, transaction_subcategory = AUTO_TRANSFER_PATH
@@ -148,6 +149,11 @@ def normalize_transaction(
 def is_automatic_transfer(description: str) -> bool:
     normalized = normalize_description(description)
     return _SELF_NAME in normalized or bool(_BILL_PAYMENT_RE.search(normalized))
+
+
+def is_credit_card_bill_payment(source_category: str | None) -> bool:
+    """Identifica a baixa de fatura sinalizada pela própria instituição."""
+    return normalize_description(source_category or "") == _CREDIT_CARD_PAYMENT_CATEGORY
 
 
 def classify(transaction: Transaction, rules: Mapping[str, str]) -> Transaction:

@@ -13,7 +13,12 @@ from typing import Any
 from .classification_rules import ClassificationRule, RuleCondition
 from .domain import Transaction, normalize_description
 from .manual_templates import ManualTemplate
-from .normalization import AUTO_TRANSFER_CATEGORY, AUTO_TRANSFER_PATH, is_automatic_transfer
+from .normalization import (
+    AUTO_TRANSFER_CATEGORY,
+    AUTO_TRANSFER_PATH,
+    is_automatic_transfer,
+    is_credit_card_bill_payment,
+)
 from .sheet_history import HistoricalEntry
 
 
@@ -328,6 +333,69 @@ class TransactionStore:
                     UPDATE transactions
                     SET category = ?, expense_category = ?, transaction_category = ?,
                         transaction_subcategory = ?, excluded = 1, status = 'excluded'
+                    WHERE id = ?
+                    """,
+                    (AUTO_TRANSFER_CATEGORY, *AUTO_TRANSFER_PATH, row["id"]),
+                )
+                changed += 1
+        return changed
+
+    def exclude_system_card_bill_payments(self) -> int:
+        """Ignora baixas de fatura e a saída correspondente entre contas próprias.
+
+        A API identifica a entrada no cartão como ``Credit card payment``, mas a
+        saída (normalmente um PIX) pode vir sem essa categoria. Um valor oposto,
+        na mesma data ou em até um dia, em outra conta, é tratado como a outra
+        ponta da mesma quitação de fatura.
+        """
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, account_id, occurred_on, amount, source_category, excluded,
+                       category, expense_category, transaction_category,
+                       transaction_subcategory, classification_origin, status
+                FROM transactions
+                WHERE source != 'derived'
+                """
+            ).fetchall()
+            bill_payments = [
+                row for row in rows
+                if Decimal(row["amount"]) > 0 and is_credit_card_bill_payment(row["source_category"])
+            ]
+            matched_ids = {row["id"] for row in bill_payments}
+            for payment in bill_payments:
+                payment_date = date.fromisoformat(payment["occurred_on"])
+                payment_amount = Decimal(payment["amount"])
+                for candidate in rows:
+                    if candidate["account_id"] == payment["account_id"]:
+                        continue
+                    if Decimal(candidate["amount"]) != -payment_amount:
+                        continue
+                    candidate_date = date.fromisoformat(candidate["occurred_on"])
+                    if abs((candidate_date - payment_date).days) <= 1:
+                        matched_ids.add(candidate["id"])
+
+            changed = 0
+            for row in rows:
+                if row["id"] not in matched_ids:
+                    continue
+                already_classified = (
+                    row["category"] == AUTO_TRANSFER_CATEGORY
+                    and row["expense_category"] == AUTO_TRANSFER_PATH[0]
+                    and row["transaction_category"] == AUTO_TRANSFER_PATH[1]
+                    and row["transaction_subcategory"] == AUTO_TRANSFER_PATH[2]
+                    and row["classification_origin"] == "system"
+                    and bool(row["excluded"])
+                    and row["status"] == "excluded"
+                )
+                if already_classified:
+                    continue
+                connection.execute(
+                    """
+                    UPDATE transactions
+                    SET category = ?, expense_category = ?, transaction_category = ?,
+                        transaction_subcategory = ?, classification_origin = 'system',
+                        excluded = 1, status = 'excluded'
                     WHERE id = ?
                     """,
                     (AUTO_TRANSFER_CATEGORY, *AUTO_TRANSFER_PATH, row["id"]),

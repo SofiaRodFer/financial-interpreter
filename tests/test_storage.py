@@ -245,6 +245,35 @@ class StorageTests(unittest.TestCase):
             self.assertTrue(result.excluded)
             self.assertEqual(result.status, "excluded")
 
+    def test_card_bill_payment_and_matching_outflow_are_system_excluded(self):
+        with TemporaryDirectory() as directory:
+            store = TransactionStore(Path(directory) / "db.sqlite3")
+            payment = Transaction(
+                id="card-payment",
+                source="pluggy_api",
+                account_id="nubank-credit",
+                occurred_on=date(2026, 8, 5),
+                description="Pagamento recebido",
+                amount=Decimal("5232.28"),
+                source_category="Credit card payment",
+            )
+            pix = Transaction(
+                id="picpay-pix",
+                source="pluggy_api",
+                account_id="picpay",
+                occurred_on=date(2026, 8, 5),
+                description="PIX ENVIADO NU PAGAMENTOS S/A COM SALDO",
+                amount=Decimal("-5232.28"),
+            )
+            store.upsert_many([payment, pix])
+
+            self.assertEqual(store.exclude_system_card_bill_payments(), 2)
+            for transaction_id in (payment.id, pix.id):
+                item = store.get(transaction_id)
+                self.assertTrue(item.excluded)
+                self.assertEqual(item.status, "excluded")
+                self.assertEqual(item.category, "Autotransferência")
+
     def test_existing_self_transfer_is_excluded_during_initialization(self):
         with TemporaryDirectory() as directory:
             database = Path(directory) / "db.sqlite3"
