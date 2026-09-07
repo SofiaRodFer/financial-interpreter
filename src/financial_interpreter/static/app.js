@@ -1,4 +1,4 @@
-const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, transactionDetail: null, reviewScrollY: null, reviewSearch: "", reviewUnclassifiedOnly: false, reviewExpenseFilter: "", reviewTransactionFilter: "", reviewSubcategoryFilter: "", reviewAccountFilter: "", reviewSourceFilter: "", reviewStatusFilter: "", sheetsMode: "sync", rulesSearch: "", editingRuleId: null, exclusionRules: [], systemExclusionRules: [], editingExclusionRuleId: null, rulesMode: "classification", toastTimeout: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisMode: "expenses", analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, revenue: true, investments: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
+const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, transactionDetail: null, reviewScrollY: null, reviewSearch: "", reviewUnclassifiedOnly: false, reviewExpenseFilter: "", reviewTransactionFilter: "", reviewSubcategoryFilter: "", reviewAccountFilter: "", reviewSourceFilter: "", reviewStatusFilter: "", sheetsMode: "sync", exportPreview: null, rulesSearch: "", editingRuleId: null, exclusionRules: [], systemExclusionRules: [], editingExclusionRuleId: null, rulesMode: "classification", toastTimeout: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisMode: "expenses", analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, revenue: true, investments: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
 const $ = (selector) => document.querySelector(selector);
 const REVIEW_PERIOD_STORAGE_KEY = "financial-interpreter-review-period";
 
@@ -1733,10 +1733,43 @@ async function exportToSheets() {
   showMessage("Atualizando Google Sheets...");
   try {
     const result = await request("/api/export", { method: "POST", body: JSON.stringify({ transaction_ids: ids }) });
+    state.exportPreview = null;
+    renderExportPreview();
     await loadTransactions();
     showMessage(`${result.inserted || 0} incluídas e ${result.updated || 0} atualizadas no Google Sheets.`);
   } catch (error) { showMessage(`Não foi possível atualizar o Google Sheets: ${error.message}`, true); }
   finally { $("#exportBtn").disabled = false; }
+}
+
+function renderExportPreview() {
+  const node = $("#exportPreviewResult");
+  const preview = state.exportPreview;
+  if (!preview) {
+    node.hidden = true;
+    node.innerHTML = "";
+    return;
+  }
+  const labels = {
+    inserted: { title: "Novas", description: "Serão incluídas na aba Transacoes.", empty: "Nenhuma linha nova." },
+    updated: { title: "Atualizadas", description: "Já existem e terão dados alterados.", empty: "Nenhuma linha a atualizar." },
+    unchanged: { title: "Sem alteração", description: "Já estão idênticas na planilha.", empty: "Nenhuma linha inalterada." },
+  };
+  const transactionsById = new Map(state.transactions.map((item) => [item.id, item]));
+  const changes = preview.changes || {};
+  const list = (key) => (changes[key] || []).map((id) => transactionsById.get(id)).filter(Boolean)
+    .map((item) => `<li><strong>${escapeHtml(displayDate(item.date))} · ${escapeHtml(item.description)}</strong><span>${escapeHtml(accountLabel(item))} · ${amount(item.amount)}</span></li>`).join("") || `<li class="muted">${labels[key].empty}</li>`;
+  node.hidden = false;
+  node.innerHTML = `
+    <div class="export-preview-heading">
+      <div><span class="step-kicker">PRÉVIA DE SINCRONIZAÇÃO</span><h3>Nenhum dado foi enviado ainda</h3><p>Revise o que será alterado antes de atualizar o Google Sheets.</p></div>
+      ${preview.would_initialize ? `<span class="badge pending">Aba Transacoes será criada</span>` : ""}
+    </div>
+    <div class="export-preview-summary">
+      ${Object.entries(labels).map(([key, label]) => `<article><span>${label.title}</span><strong>${preview[key] || 0}</strong><small>${label.description}</small></article>`).join("")}
+    </div>
+    <div class="export-preview-lists">
+      ${Object.entries(labels).map(([key, label]) => `<details ${key !== "unchanged" || (preview[key] || 0) < 10 ? "open" : ""}><summary>${label.title} <span>${preview[key] || 0}</span></summary><ul>${list(key)}</ul></details>`).join("")}
+    </div>`;
 }
 
 async function previewExport() {
@@ -1748,6 +1781,8 @@ async function previewExport() {
   $("#previewExportBtn").disabled = true;
   try {
     const result = await request("/api/export/preview", { method: "POST", body: JSON.stringify({ transaction_ids: ids }) });
+    state.exportPreview = result;
+    renderExportPreview();
     showMessage(`Prévia: ${result.inserted || 0} novas, ${result.updated || 0} atualizadas, ${result.unchanged || 0} inalteradas.`);
   } catch (error) { showMessage(`Não foi possível gerar a prévia: ${error.message}`, true); }
   finally { $("#previewExportBtn").disabled = false; }

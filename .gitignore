@@ -5,6 +5,7 @@
 /data
 /backups
 /config/google-credentials.json
+/config/client_secret_*.json
 /data/playwright
 .venv/
 graphify-out/

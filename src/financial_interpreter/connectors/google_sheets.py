@@ -260,7 +260,14 @@ class GoogleSheetsClient:
         self,
         rows: list[list[Any]],
         transactions: tuple[Transaction, ...],
-    ) -> tuple[list[str], list[list[Any]], list[tuple[int, list[Any]]], int, bool]:
+    ) -> tuple[
+        list[str],
+        list[list[Any]],
+        list[tuple[int, list[Any]]],
+        int,
+        bool,
+        dict[str, list[str]],
+    ]:
         if "id" not in self.config.headers:
             raise GoogleSheetsError("A configuração da aba database precisa conter a coluna id")
         was_empty = not rows
@@ -293,6 +300,7 @@ class GoogleSheetsClient:
         new_rows: list[list[Any]] = []
         updates: list[tuple[int, list[Any]]] = []
         unchanged = 0
+        changes = {"inserted": [], "updated": [], "unchanged": []}
         for transaction in transactions:
             row = self._to_row(transaction, headers)
             row_number = existing_by_id.get(transaction.id)
@@ -302,11 +310,21 @@ class GoogleSheetsClient:
                 existing_row = rows[row_number - 1] if row_number - 1 < len(rows) else []
                 if existing_row + [""] * (len(headers) - len(existing_row)) == row:
                     unchanged += 1
+                    changes["unchanged"].append(transaction.id)
                 else:
                     updates.append((row_number, row))
+                    changes["updated"].append(transaction.id)
             else:
                 new_rows.append(row)
-        return headers, new_rows, updates, unchanged, was_empty or headers != list(rows[0])
+                changes["inserted"].append(transaction.id)
+        return (
+            headers,
+            new_rows,
+            updates,
+            unchanged,
+            was_empty or headers != list(rows[0]),
+            changes,
+        )
 
     def sync_transactions(
         self,
@@ -324,14 +342,24 @@ class GoogleSheetsClient:
                     "failed": 0,
                     "errors": [],
                     "would_initialize": bool(transaction_list),
+                    "changes": {
+                        "inserted": [transaction.id for transaction in transaction_list],
+                        "updated": [],
+                        "unchanged": [],
+                    },
                 }
             worksheet = self.config.worksheet
         else:
             worksheet = self.ensure_database_sheet()
         rows = self._read_values(worksheet)
-        headers, new_rows, updates, unchanged, header_changed = self._plan_transactions(
-            rows, transaction_list
-        )
+        (
+            headers,
+            new_rows,
+            updates,
+            unchanged,
+            header_changed,
+            changes,
+        ) = self._plan_transactions(rows, transaction_list)
         result: dict[str, Any] = {
             "inserted": len(new_rows),
             "updated": len(updates),
@@ -339,6 +367,7 @@ class GoogleSheetsClient:
             "failed": 0,
             "errors": [],
             "would_initialize": not rows,
+            "changes": changes,
         }
         if dry_run:
             return result

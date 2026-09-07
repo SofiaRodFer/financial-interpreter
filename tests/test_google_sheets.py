@@ -139,6 +139,11 @@ class GoogleSheetsTests(unittest.TestCase):
                     "failed": 0,
                     "errors": [],
                     "would_initialize": False,
+                    "changes": {
+                        "inserted": [],
+                        "updated": [],
+                        "unchanged": ["tx-1"],
+                    },
                 },
             )
 
@@ -163,6 +168,7 @@ class GoogleSheetsTests(unittest.TestCase):
             result = client.preview_transactions([self.transaction()])
             self.assertEqual(result["inserted"], 1)
             self.assertTrue(result["would_initialize"])
+            self.assertEqual(result["changes"]["inserted"], ["tx-1"])
             self.assertEqual(rows, [])
 
     def test_retries_transient_google_request(self):
@@ -189,6 +195,7 @@ class GoogleSheetsTests(unittest.TestCase):
             )
             self.assertEqual(result["inserted"], 0)
             self.assertEqual(result["updated"], 1)
+            self.assertEqual(result["changes"]["updated"], ["tx-1"])
 
 
 if __name__ == "__main__":
