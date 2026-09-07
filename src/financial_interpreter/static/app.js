@@ -7,10 +7,9 @@ function today() {
   return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
 }
 
-function monthStart() {
+function yearStart() {
   const value = new Date();
-  value.setDate(value.getDate() - 90);
-  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+  return `${value.getFullYear()}-01-01`;
 }
 
 function saveReviewPeriod() {
@@ -24,7 +23,7 @@ function saveReviewPeriod() {
 function restoreReviewPeriod() {
   try {
     const period = JSON.parse(window.localStorage.getItem(REVIEW_PERIOD_STORAGE_KEY) || "{}");
-    if (typeof period.start === "string" && typeof period.end === "string" && period.start <= period.end) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(period.start) && /^\d{4}-\d{2}-\d{2}$/.test(period.end) && period.start <= period.end) {
       $("#startDate").value = period.start;
       $("#endDate").value = period.end;
     }
@@ -1664,7 +1663,7 @@ async function resetSettings() {
   } catch (error) { showMessage(`Não foi possível restaurar o .env: ${error.message}`, true); }
 }
 
-$("#startDate").value = monthStart();
+$("#startDate").value = yearStart();
 $("#endDate").value = today();
 restoreReviewPeriod();
 $("#reconciliationYear").value = String(new Date().getFullYear());
@@ -1676,6 +1675,7 @@ $("#settingsBtn").addEventListener("click", () => setView("settings"));
 $("#generateBtn").addEventListener("click", () => loadTransactions().catch((error) => showMessage(error.message, true)));
 $("#startDate").addEventListener("change", saveReviewPeriod);
 $("#endDate").addEventListener("change", saveReviewPeriod);
+window.addEventListener("pagehide", saveReviewPeriod);
 $("#joinBtn").addEventListener("click", joinSelected);
 $("#splitBtn").addEventListener("click", splitSelected);
 $("#joinForm").addEventListener("submit", submitJoin);
