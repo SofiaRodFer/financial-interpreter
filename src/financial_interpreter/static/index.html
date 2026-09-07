@@ -221,6 +221,8 @@
           </div>
           <label><input type="checkbox" data-analysis-toggle="summary" checked /> Resumo</label>
           <label><input type="checkbox" data-analysis-toggle="planning" checked /> Planejamento</label>
+          <label><input type="checkbox" data-analysis-toggle="revenue" checked /> Receitas</label>
+          <label><input type="checkbox" data-analysis-toggle="investments" checked /> Investimentos</label>
           <label><input type="checkbox" data-analysis-toggle="categories" checked /> Categorias</label>
           <label><input type="checkbox" data-analysis-toggle="subcategories" checked /> Subcategorias</label>
           <label><input type="checkbox" data-analysis-toggle="timeline" checked /> Evolução</label>
@@ -255,6 +257,26 @@
               <article class="planning-card"><span>Após despesas fixas</span><strong id="analysisAvailableAfterFixed">—</strong><small>espaço estimado para variáveis</small></article>
             </div>
             <p id="analysisPlanningNote" class="analysis-note"></p>
+          </section>
+
+          <section class="analysis-section" data-analysis-panel="revenue">
+            <div class="analysis-section-heading"><div><span class="step-kicker">RECEITAS</span><h3>De onde o dinheiro está vindo</h3></div><span id="analysisRevenueCount" class="analysis-section-note"></span></div>
+            <div class="planning-grid">
+              <article class="planning-card"><span>Receitas classificadas</span><strong id="analysisRevenueTotal">—</strong><small>entradas dentro da sua taxonomia</small></article>
+              <article class="planning-card"><span>Entradas sem categoria</span><strong id="analysisUnclassifiedIncome">—</strong><small>o que ainda precisa ser entendido</small></article>
+            </div>
+            <article class="analysis-chart-card"><div class="chart-card-heading"><h4>Principais fontes de receita</h4></div><div id="analysisRevenueChart" class="analysis-chart"></div></article>
+          </section>
+
+          <section class="analysis-section" data-analysis-panel="investments">
+            <div class="analysis-section-heading"><div><span class="step-kicker">INVESTIMENTOS</span><h3>Aportes e capital direcionado</h3></div><span id="analysisInvestmentCount" class="analysis-section-note"></span></div>
+            <div class="planning-grid">
+              <article class="planning-card accent"><span>Aportes</span><strong id="analysisInvestmentContributions">—</strong><small>saídas classificadas como investimento</small></article>
+              <article class="planning-card"><span>Resgates</span><strong id="analysisInvestmentWithdrawals">—</strong><small>entradas classificadas como investimento</small></article>
+              <article class="planning-card"><span>Aporte líquido</span><strong id="analysisInvestmentNet">—</strong><small>aportes menos resgates</small></article>
+              <article class="planning-card"><span>Crescimento patrimonial</span><strong>Em preparo</strong><small>requer snapshots de saldo/posição</small></article>
+            </div>
+            <article class="analysis-chart-card"><div class="chart-card-heading"><h4>Destino dos aportes</h4></div><div id="analysisInvestmentChart" class="analysis-chart"></div></article>
           </section>
 
           <section class="analysis-section" data-analysis-panel="categories">

@@ -1,4 +1,4 @@
-const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, transactionDetail: null, reviewScrollY: null, reviewSearch: "", reviewUnclassifiedOnly: false, rulesSearch: "", editingRuleId: null, toastTimeout: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
+const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, transactionDetail: null, reviewScrollY: null, reviewSearch: "", reviewUnclassifiedOnly: false, rulesSearch: "", editingRuleId: null, toastTimeout: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, revenue: true, investments: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
 const $ = (selector) => document.querySelector(selector);
 const REVIEW_PERIOD_STORAGE_KEY = "financial-interpreter-review-period";
 
@@ -429,11 +429,11 @@ function comparisonRowsByName(rows) {
   return new Map((rows || []).map((row) => [row.name, row]));
 }
 
-function renderRankingChart(selector, rows, comparisonRows, mode) {
+function renderRankingChart(selector, rows, comparisonRows, mode, emptyLabel = "Nenhum gasto categorizado neste período.") {
   const root = $(selector);
   const visibleRows = (rows || []).slice(0, 8);
   if (!visibleRows.length) {
-    root.innerHTML = `<div class="analysis-empty">Nenhum gasto categorizado neste período.</div>`;
+    root.innerHTML = `<div class="analysis-empty">${escapeHtml(emptyLabel)}</div>`;
     return;
   }
   const total = visibleRows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
@@ -514,6 +514,18 @@ function renderAnalysis() {
   renderRankingChart("#analysisExpenseCategoryChart", ranking.expense_category, comparisonRanking.expense_category, state.analysisChartMode);
   renderRankingChart("#analysisTransactionCategoryChart", ranking.transaction_category, comparisonRanking.transaction_category, state.analysisChartMode);
   renderRankingChart("#analysisSubcategoryChart", ranking.subcategory, comparisonRanking.subcategory, state.analysisChartMode);
+  const revenue = current.revenue || {};
+  const comparisonRevenue = comparison?.revenue || {};
+  $("#analysisRevenueTotal").textContent = amount(revenue.total);
+  $("#analysisUnclassifiedIncome").textContent = amount(revenue.unclassified_income);
+  $("#analysisRevenueCount").textContent = `${revenue.count || 0} entradas classificadas`;
+  renderRankingChart("#analysisRevenueChart", revenue.rankings?.subcategory, comparisonRevenue.rankings?.subcategory, state.analysisChartMode, "Nenhuma receita classificada neste período.");
+  const investments = current.investments || {};
+  $("#analysisInvestmentContributions").textContent = amount(investments.contributions);
+  $("#analysisInvestmentWithdrawals").textContent = amount(investments.withdrawals);
+  $("#analysisInvestmentNet").textContent = amount(investments.net_contributions);
+  $("#analysisInvestmentCount").textContent = `${investments.count || 0} movimentações classificadas`;
+  renderRankingChart("#analysisInvestmentChart", investments.rankings?.subcategory, comparison?.investments?.rankings?.subcategory, state.analysisChartMode, "Nenhum aporte classificado neste período.");
   renderAnalysisTimeline(current.timeline);
 
   const offenders = current.offending_transactions || [];

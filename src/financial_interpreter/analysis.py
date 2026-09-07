@@ -12,6 +12,8 @@ from .domain import Transaction, money, normalize_description
 
 AUTO_TRANSFER = "AUTOTRANSFERENCIA"
 NO_CATEGORY = "Sem categoria"
+REVENUE_CATEGORY = "Receitas"
+INVESTMENT_CATEGORY = "Investimentos"
 
 
 def _money(value: Decimal) -> str:
@@ -62,6 +64,42 @@ def _rank(
     ]
 
 
+def _rank_by_amount(
+    transactions: Iterable[Transaction],
+    level: str,
+    *,
+    predicate: Any,
+    absolute: bool = False,
+) -> list[dict[str, Any]]:
+    grouped: dict[str, tuple[Decimal, int]] = defaultdict(lambda: (Decimal("0"), 0))
+    for transaction in transactions:
+        if not predicate(transaction):
+            continue
+        name = _category_value(transaction, level)
+        amount, count = grouped[name]
+        grouped[name] = (amount + (abs(transaction.amount) if absolute else transaction.amount), count + 1)
+    total = sum((amount for amount, _count in grouped.values()), Decimal("0"))
+    return [
+        {
+            "name": name,
+            "amount": _money(amount),
+            "count": count,
+            "share": _share(amount, total),
+        }
+        for name, (amount, count) in sorted(
+            grouped.items(), key=lambda item: (-item[1][0], item[0].casefold())
+        )
+    ]
+
+
+def _is_investment(transaction: Transaction) -> bool:
+    return transaction.expense_category == INVESTMENT_CATEGORY
+
+
+def _is_revenue(transaction: Transaction) -> bool:
+    return transaction.amount > 0 and transaction.expense_category == REVENUE_CATEGORY
+
+
 def _path(transaction: Transaction) -> str:
     values = [
         transaction.expense_category,
@@ -82,20 +120,32 @@ def _eligible(transaction: Transaction) -> bool:
 
 def _timeline(transactions: Iterable[Transaction]) -> list[dict[str, str]]:
     grouped: dict[str, dict[str, Decimal]] = defaultdict(
-        lambda: {"expenses": Decimal("0"), "income": Decimal("0")}
+        lambda: {
+            "expenses": Decimal("0"),
+            "income": Decimal("0"),
+            "revenue": Decimal("0"),
+            "investment_contributions": Decimal("0"),
+        }
     )
     for transaction in transactions:
         bucket = grouped[transaction.occurred_on.strftime("%Y-%m")]
         if transaction.amount < 0:
-            bucket["expenses"] += abs(transaction.amount)
+            if _is_investment(transaction):
+                bucket["investment_contributions"] += abs(transaction.amount)
+            else:
+                bucket["expenses"] += abs(transaction.amount)
         elif transaction.amount > 0:
             bucket["income"] += transaction.amount
+            if _is_revenue(transaction):
+                bucket["revenue"] += transaction.amount
     return [
         {
             "period": period,
             "expenses": _money(values["expenses"]),
             "income": _money(values["income"]),
-            "net": _money(values["income"] - values["expenses"]),
+            "revenue": _money(values["revenue"]),
+            "investment_contributions": _money(values["investment_contributions"]),
+            "net": _money(values["income"] - values["expenses"] - values["investment_contributions"]),
         }
         for period, values in sorted(grouped.items())
     ]
@@ -106,7 +156,20 @@ def _snapshot(transactions: Iterable[Transaction], start: date, end: date) -> di
     expenses = sum(
         (abs(item.amount) for item in items if item.amount < 0), Decimal("0")
     )
+    consumption_expenses = sum(
+        (abs(item.amount) for item in items if item.amount < 0 and not _is_investment(item)),
+        Decimal("0"),
+    )
     income = sum((item.amount for item in items if item.amount > 0), Decimal("0"))
+    revenue = sum((item.amount for item in items if _is_revenue(item)), Decimal("0"))
+    investment_contributions = sum(
+        (abs(item.amount) for item in items if item.amount < 0 and _is_investment(item)),
+        Decimal("0"),
+    )
+    investment_withdrawals = sum(
+        (item.amount for item in items if item.amount > 0 and _is_investment(item)),
+        Decimal("0"),
+    )
     days = max(1, (end - start).days + 1)
     months = Decimal(days) / Decimal("30")
     fixed = sum(
@@ -117,7 +180,7 @@ def _snapshot(transactions: Iterable[Transaction], start: date, end: date) -> di
         ),
         Decimal("0"),
     )
-    monthly_expenses = expenses / months
+    monthly_expenses = consumption_expenses / months
     monthly_income = income / months
     offenders = sorted(
         (item for item in items if item.amount < 0),
@@ -134,6 +197,7 @@ def _snapshot(transactions: Iterable[Transaction], start: date, end: date) -> di
             "expense_count": sum(item.amount < 0 for item in items),
             "income_count": sum(item.amount > 0 for item in items),
             "expense_total": _money(expenses),
+            "consumption_expense_total": _money(consumption_expenses),
             "income_total": _money(income),
             "net_total": _money(income - expenses),
             "average_expense": _money(expenses / max(1, sum(item.amount < 0 for item in items))),
@@ -160,6 +224,28 @@ def _snapshot(transactions: Iterable[Transaction], start: date, end: date) -> di
             "forecast_balance": _money(monthly_income - monthly_expenses),
             "available_after_fixed": _money(monthly_income - fixed / months),
             "income_available": bool(income),
+        },
+        "revenue": {
+            "total": _money(revenue),
+            "unclassified_income": _money(income - revenue - investment_withdrawals),
+            "count": sum(_is_revenue(item) for item in items),
+            "rankings": {
+                "subcategory": _rank_by_amount(items, "transaction_subcategory", predicate=_is_revenue),
+            },
+        },
+        "investments": {
+            "contributions": _money(investment_contributions),
+            "withdrawals": _money(investment_withdrawals),
+            "net_contributions": _money(investment_contributions - investment_withdrawals),
+            "count": sum(_is_investment(item) for item in items),
+            "rankings": {
+                "subcategory": _rank_by_amount(
+                    items,
+                    "transaction_subcategory",
+                    predicate=lambda item: item.amount < 0 and _is_investment(item),
+                    absolute=True,
+                ),
+            },
         },
         "rankings": {
             "expense_category": _rank(items, "expense_category", expenses),

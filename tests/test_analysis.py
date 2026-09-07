@@ -73,6 +73,26 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(result["comparison"]["summary"]["expense_total"], "80.00")
         self.assertEqual(result["comparison"]["period"]["start"], "2026-07-01")
 
+    def test_revenue_and_investment_flows_are_reported_separately_from_consumption(self):
+        result = analyze_periods(
+            [
+                transaction("salary", date(2026, 8, 2), "1000", "Salário", expense="Receitas", category="Receitas", subcategory="Salário"),
+                transaction("cashback", date(2026, 8, 3), "20", "Cashback", expense="Receitas", category="Receitas", subcategory="Cashback"),
+                transaction("investment", date(2026, 8, 4), "-300", "Aplicação", expense="Investimentos", category="Investimentos", subcategory="Renda fixa"),
+                transaction("food", date(2026, 8, 5), "-100", "Mercado", expense="Despesas variáveis", category="Alimentação", subcategory="Supermercado"),
+            ],
+            start=date(2026, 8, 1),
+            end=date(2026, 8, 31),
+        )["current"]
+
+        self.assertEqual(result["summary"]["expense_total"], "400.00")
+        self.assertEqual(result["summary"]["consumption_expense_total"], "100.00")
+        self.assertEqual(result["revenue"]["total"], "1020.00")
+        self.assertEqual(result["revenue"]["rankings"]["subcategory"][0]["name"], "Salário")
+        self.assertEqual(result["investments"]["contributions"], "300.00")
+        self.assertEqual(result["investments"]["net_contributions"], "300.00")
+        self.assertEqual(result["timeline"][0]["investment_contributions"], "300.00")
+
 
 if __name__ == "__main__":
     unittest.main()
