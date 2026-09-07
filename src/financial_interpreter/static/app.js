@@ -1,4 +1,4 @@
-const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, transactionDetail: null, reviewScrollY: null, reviewSearch: "", reviewUnclassifiedOnly: false, rulesSearch: "", editingRuleId: null, exclusionRules: [], systemExclusionRules: [], editingExclusionRuleId: null, rulesMode: "classification", toastTimeout: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, revenue: true, investments: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
+const state = { transactions: [], selected: new Set(), selectedFiles: [], reconciliationFile: null, reconciliation: null, transactionDetail: null, reviewScrollY: null, reviewSearch: "", reviewUnclassifiedOnly: false, rulesSearch: "", editingRuleId: null, exclusionRules: [], systemExclusionRules: [], editingExclusionRuleId: null, rulesMode: "classification", toastTimeout: null, categoryCatalog: {}, rules: [], manualTemplates: [], accounts: [], settings: [], analysis: null, analysisMode: "expenses", analysisCompare: false, analysisChartMode: "bars", analysisSections: { summary: true, planning: true, revenue: true, investments: true, categories: true, subcategories: true, timeline: true, offenders: true }, classificationSelectedId: null, classificationStep: "transaction", classificationView: "standard", activeSubcategoryExpense: null, sortOrder: "desc", sheetsConfigured: false, pluggyConfigured: false };
 const $ = (selector) => document.querySelector(selector);
 const REVIEW_PERIOD_STORAGE_KEY = "financial-interpreter-review-period";
 
@@ -472,6 +472,16 @@ function monthLabel(period) {
   return value.toLocaleDateString("pt-BR", { month: "short" }).replace(".", "");
 }
 
+function investmentTypeLabel(value) {
+  return { FIXED_INCOME: "Renda fixa", EQUITY: "Ações", ETF: "ETFs", MUTUAL_FUND: "Fundos", SECURITY: "Previdência", COE: "COE", OTHER: "Outros" }[value] || value || "Outros";
+}
+
+function renderInvestmentList(selector, rows, emptyLabel, details) {
+  const root = $(selector);
+  if (!rows?.length) { root.innerHTML = `<div class="analysis-empty">${escapeHtml(emptyLabel)}</div>`; return; }
+  root.innerHTML = rows.slice(0, 10).map((item) => `<article class="investment-list-item"><div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(details(item))}</small></div><span>${amount(item.balance)}</span></article>`).join("");
+}
+
 function renderAnalysisTimeline(rows) {
   const root = $("#analysisTimelineChart");
   if (!rows?.length) {
@@ -532,16 +542,19 @@ function renderAnalysis() {
   $("#analysisRevenueCount").textContent = `${revenue.count || 0} entradas classificadas`;
   renderRankingChart("#analysisRevenueChart", revenue.rankings?.subcategory, comparisonRevenue.rankings?.subcategory, state.analysisChartMode, "Nenhuma receita classificada neste período.");
   const investments = current.investments || {};
-  $("#analysisInvestmentContributions").textContent = amount(investments.contributions);
-  $("#analysisInvestmentWithdrawals").textContent = amount(investments.withdrawals);
-  $("#analysisInvestmentNet").textContent = amount(investments.net_contributions);
-  $("#analysisInvestmentCount").textContent = `${investments.count || 0} movimentações classificadas`;
   const portfolio = investments.portfolio || {};
   $("#analysisInvestmentPortfolio").textContent = portfolio.available ? amount(portfolio.balance) : "Sem posição";
   $("#analysisInvestmentPortfolioNote").textContent = portfolio.available
     ? `${portfolio.asset_count} ativos · snapshot de ${displayDate(portfolio.snapshot_date)}${investments.portfolio_change !== null && investments.portfolio_change !== undefined ? ` · variação ${amount(investments.portfolio_change)}` : ""}`
     : "Sincronize com a Pluggy para registrar o primeiro snapshot.";
-  renderRankingChart("#analysisInvestmentChart", investments.rankings?.subcategory, comparison?.investments?.rankings?.subcategory, state.analysisChartMode, "Nenhum aporte classificado neste período.");
+  $("#analysisInvestmentProfit").textContent = portfolio.available ? amount(portfolio.profit) : "—";
+  $("#analysisInvestmentWithdrawal").textContent = portfolio.available ? amount(portfolio.withdrawal_available) : "—";
+  $("#analysisInvestmentAssets").textContent = portfolio.available ? String(portfolio.asset_count) : "—";
+  $("#analysisInvestmentAssetsNote").textContent = portfolio.available ? "posições ativas no último snapshot" : "Sincronize para buscar as posições.";
+  $("#analysisInvestmentCount").textContent = portfolio.available ? `${portfolio.asset_count} ativos na posição` : "sem snapshot disponível";
+  renderRankingChart("#analysisInvestmentChart", portfolio.allocation, [], state.analysisChartMode, "Nenhuma posição de investimento no snapshot.");
+  renderInvestmentList("#analysisInvestmentMaturities", portfolio.maturities, "A Pluggy não informou vencimentos de renda fixa neste snapshot.", (item) => `${investmentTypeLabel(item.type)} · vence em ${displayDate(item.due_date)}${item.issuer ? ` · ${item.issuer}` : ""}`);
+  renderInvestmentList("#analysisInvestmentPositions", portfolio.positions, "Nenhuma posição disponível no snapshot.", (item) => `${investmentTypeLabel(item.type)}${item.subtype ? ` · ${item.subtype}` : ""}${item.institution ? ` · ${item.institution}` : ""}`);
   renderAnalysisTimeline(current.timeline);
 
   const offenders = current.offending_transactions || [];
@@ -555,8 +568,14 @@ function applyAnalysisVisibility() {
     const key = input.dataset.analysisToggle;
     input.checked = state.analysisSections[key] !== false;
     const panel = document.querySelector(`[data-analysis-panel="${key}"]`);
-    if (panel) panel.hidden = !input.checked;
+    if (panel) panel.hidden = !input.checked || panel.dataset.analysisModePanel !== state.analysisMode;
   });
+}
+
+function setAnalysisMode(mode) {
+  state.analysisMode = mode;
+  document.querySelectorAll("[data-analysis-mode]").forEach((button) => button.classList.toggle("active", button.dataset.analysisMode === mode));
+  applyAnalysisVisibility();
 }
 
 function loadAnalysisPreferences() {
@@ -1806,6 +1825,7 @@ $("#reconciliationDropzone").addEventListener("drop", (event) => {
 $("#refreshClassificationBtn").addEventListener("click", () => loadTransactions().catch((error) => showMessage(error.message, true)));
 $("#classificationViewMode").addEventListener("change", (event) => { state.classificationView = event.target.value; state.classificationSelectedId = null; renderClassification(); });
 $("#analysisCompareToggle").addEventListener("change", (event) => { state.analysisCompare = event.target.checked; if (state.analysisCompare) setPreviousAnalysisPeriod(); renderAnalysis(); loadAnalysis(); });
+document.querySelectorAll("[data-analysis-mode]").forEach((button) => button.addEventListener("click", () => setAnalysisMode(button.dataset.analysisMode)));
 $("#analysisRefreshBtn").addEventListener("click", () => loadAnalysis());
 $("#analysisPreviousPeriodBtn").addEventListener("click", () => { setPreviousAnalysisPeriod(); loadAnalysis(); });
 $("#analysisCompareStart").addEventListener("change", () => { if (state.analysisCompare) loadAnalysis(); });

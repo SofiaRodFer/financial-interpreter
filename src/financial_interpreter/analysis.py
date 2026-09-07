@@ -169,17 +169,62 @@ def _portfolio_at(snapshots: Iterable[dict[str, Any]], end: date) -> dict[str, A
         if previous is None or str(previous.get("captured_on")) < captured_raw:
             latest[investment_id] = snapshot
     balance = Decimal("0")
+    profit = Decimal("0")
+    withdrawal = Decimal("0")
+    allocations: dict[str, tuple[Decimal, int]] = defaultdict(lambda: (Decimal("0"), 0))
+    positions: list[dict[str, Any]] = []
+    maturities: list[dict[str, Any]] = []
     for snapshot in latest.values():
         try:
-            balance += Decimal(str(snapshot.get("balance") or "0"))
+            position_balance = Decimal(str(snapshot.get("balance") or "0"))
         except (ArithmeticError, ValueError):
             continue
+        balance += position_balance
+        for source, target in (("amount_profit", "profit"), ("amount_withdrawal", "withdrawal")):
+            try:
+                value = Decimal(str(snapshot.get(source) or "0"))
+            except (ArithmeticError, ValueError):
+                value = Decimal("0")
+            if target == "profit":
+                profit += value
+            else:
+                withdrawal += value
+        investment_type = str(snapshot.get("type") or "OTHER")
+        allocation_amount, allocation_count = allocations[investment_type]
+        allocations[investment_type] = (allocation_amount + position_balance, allocation_count + 1)
+        position = {
+            "id": str(snapshot.get("investment_id")),
+            "name": str(snapshot.get("name") or "Investimento sem nome"),
+            "type": investment_type,
+            "subtype": snapshot.get("subtype"),
+            "institution": snapshot.get("institution"),
+            "balance": _money(position_balance),
+            "profit": str(snapshot.get("amount_profit") or ""),
+            "due_date": snapshot.get("due_date"),
+            "grace_period_date": snapshot.get("grace_period_date"),
+            "issuer": snapshot.get("issuer"),
+            "rate": snapshot.get("rate"),
+            "rate_type": snapshot.get("rate_type"),
+            "fixed_annual_rate": snapshot.get("fixed_annual_rate"),
+            "status": snapshot.get("investment_status"),
+        }
+        positions.append(position)
+        if investment_type == "FIXED_INCOME" and position["due_date"]:
+            maturities.append(position)
     snapshot_date = max((str(item.get("captured_on")) for item in latest.values()), default=None)
     return {
         "balance": _money(balance),
+        "profit": _money(profit),
+        "withdrawal_available": _money(withdrawal),
         "asset_count": len(latest),
         "snapshot_date": snapshot_date,
         "available": bool(latest),
+        "allocation": [
+            {"name": name, "amount": _money(amount), "count": count, "share": _share(amount, balance)}
+            for name, (amount, count) in sorted(allocations.items(), key=lambda item: (-item[1][0], item[0]))
+        ],
+        "positions": sorted(positions, key=lambda item: Decimal(item["balance"]), reverse=True),
+        "maturities": sorted(maturities, key=lambda item: str(item["due_date"])),
     }
 
 

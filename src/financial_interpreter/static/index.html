@@ -214,6 +214,12 @@
           <button id="analysisPreviousPeriodBtn" class="button ghost" type="button">Período anterior</button>
         </div>
 
+        <div class="analysis-subtabs" role="tablist" aria-label="Recorte da análise">
+          <button class="analysis-subtab active" type="button" data-analysis-mode="expenses">Despesas</button>
+          <button class="analysis-subtab" type="button" data-analysis-mode="revenue">Receitas</button>
+          <button class="analysis-subtab" type="button" data-analysis-mode="investments">Investimentos</button>
+        </div>
+
         <div class="analysis-customize">
           <div>
             <span class="step-kicker">PERSONALIZAR VISÃO</span>
@@ -236,7 +242,7 @@
         </div>
 
         <div id="analysisDashboard" class="analysis-dashboard">
-          <section class="analysis-section" data-analysis-panel="summary">
+          <section class="analysis-section" data-analysis-panel="summary" data-analysis-mode-panel="expenses">
             <div class="analysis-kpi-grid">
               <article class="analysis-kpi analysis-kpi-expense"><span>Gastos no período</span><strong id="analysisExpenseTotal">—</strong><small id="analysisExpenseDelta"></small></article>
               <article class="analysis-kpi analysis-kpi-income"><span>Entradas</span><strong id="analysisIncomeTotal">—</strong><small id="analysisIncomeDelta"></small></article>
@@ -245,7 +251,7 @@
             </div>
           </section>
 
-          <section class="analysis-section" data-analysis-panel="planning">
+          <section class="analysis-section" data-analysis-panel="planning" data-analysis-mode-panel="expenses">
             <div class="analysis-section-heading">
               <div><span class="step-kicker">PRÓXIMO MÊS</span><h3>Um limite para se planejar</h3></div>
               <span id="analysisPlanningBasis" class="analysis-section-note"></span>
@@ -259,7 +265,7 @@
             <p id="analysisPlanningNote" class="analysis-note"></p>
           </section>
 
-          <section class="analysis-section" data-analysis-panel="revenue">
+          <section class="analysis-section" data-analysis-panel="revenue" data-analysis-mode-panel="revenue">
             <div class="analysis-section-heading"><div><span class="step-kicker">RECEITAS</span><h3>De onde o dinheiro está vindo</h3></div><span id="analysisRevenueCount" class="analysis-section-note"></span></div>
             <div class="planning-grid planning-grid-two">
               <article class="planning-card"><span>Receitas classificadas</span><strong id="analysisRevenueTotal">—</strong><small>entradas dentro da sua taxonomia</small></article>
@@ -268,18 +274,22 @@
             <article class="analysis-chart-card"><div class="chart-card-heading"><h4>Principais fontes de receita</h4></div><div id="analysisRevenueChart" class="analysis-chart"></div></article>
           </section>
 
-          <section class="analysis-section" data-analysis-panel="investments">
-            <div class="analysis-section-heading"><div><span class="step-kicker">INVESTIMENTOS</span><h3>Aportes e capital direcionado</h3></div><span id="analysisInvestmentCount" class="analysis-section-note"></span></div>
+          <section class="analysis-section" data-analysis-panel="investments" data-analysis-mode-panel="investments">
+            <div class="analysis-section-heading"><div><span class="step-kicker">INVESTIMENTOS</span><h3>Carteira e vencimentos</h3></div><span id="analysisInvestmentCount" class="analysis-section-note"></span></div>
             <div class="planning-grid">
-              <article class="planning-card accent"><span>Aportes</span><strong id="analysisInvestmentContributions">—</strong><small>saídas classificadas como investimento</small></article>
-              <article class="planning-card"><span>Resgates</span><strong id="analysisInvestmentWithdrawals">—</strong><small>entradas classificadas como investimento</small></article>
-              <article class="planning-card"><span>Aporte líquido</span><strong id="analysisInvestmentNet">—</strong><small>aportes menos resgates</small></article>
-              <article class="planning-card"><span>Patrimônio investido</span><strong id="analysisInvestmentPortfolio">—</strong><small id="analysisInvestmentPortfolioNote">aguardando primeiro snapshot da Pluggy</small></article>
+              <article class="planning-card accent"><span>Patrimônio investido</span><strong id="analysisInvestmentPortfolio">—</strong><small id="analysisInvestmentPortfolioNote">aguardando primeiro snapshot da Pluggy</small></article>
+              <article class="planning-card"><span>Lucro acumulado</span><strong id="analysisInvestmentProfit">—</strong><small>valor informado pelas posições</small></article>
+              <article class="planning-card"><span>Disponível para resgate</span><strong id="analysisInvestmentWithdrawal">—</strong><small>quando informado pela instituição</small></article>
+              <article class="planning-card"><span>Ativos na carteira</span><strong id="analysisInvestmentAssets">—</strong><small id="analysisInvestmentAssetsNote">último snapshot disponível</small></article>
             </div>
-            <article class="analysis-chart-card"><div class="chart-card-heading"><h4>Destino dos aportes</h4></div><div id="analysisInvestmentChart" class="analysis-chart"></div></article>
+            <article class="analysis-chart-card"><div class="chart-card-heading"><h4>Composição da carteira</h4></div><div id="analysisInvestmentChart" class="analysis-chart"></div></article>
+            <div class="analysis-chart-grid">
+              <article class="analysis-chart-card"><div class="chart-card-heading"><h4>Próximos vencimentos de renda fixa</h4></div><div id="analysisInvestmentMaturities" class="investment-list"></div></article>
+              <article class="analysis-chart-card"><div class="chart-card-heading"><h4>Maiores posições</h4></div><div id="analysisInvestmentPositions" class="investment-list"></div></article>
+            </div>
           </section>
 
-          <section class="analysis-section" data-analysis-panel="categories">
+          <section class="analysis-section" data-analysis-panel="categories" data-analysis-mode-panel="expenses">
             <div class="analysis-section-heading"><div><span class="step-kicker">RANKING DE GASTOS</span><h3>Onde seu dinheiro está indo</h3></div><span class="analysis-section-note">por categoria</span></div>
             <div class="analysis-chart-grid">
               <article class="analysis-chart-card"><div class="chart-card-heading"><h4>Categoria de despesa</h4><span id="analysisExpenseCategoryTotal"></span></div><div id="analysisExpenseCategoryChart" class="analysis-chart"></div></article>
@@ -287,17 +297,17 @@
             </div>
           </section>
 
-          <section class="analysis-section" data-analysis-panel="subcategories">
+          <section class="analysis-section" data-analysis-panel="subcategories" data-analysis-mode-panel="expenses">
             <div class="analysis-section-heading"><div><span class="step-kicker">DETALHAMENTO</span><h3>Subcategorias que mais pesam</h3></div><span class="analysis-section-note">top 8</span></div>
             <article class="analysis-chart-card"><div id="analysisSubcategoryChart" class="analysis-chart"></div></article>
           </section>
 
-          <section class="analysis-section" data-analysis-panel="timeline">
+          <section class="analysis-section" data-analysis-panel="timeline" data-analysis-mode-panel="expenses">
             <div class="analysis-section-heading"><div><span class="step-kicker">EVOLUÇÃO</span><h3>Gastos e entradas ao longo do tempo</h3></div><span class="analysis-legend"><i class="legend-expense"></i> gastos <i class="legend-income"></i> entradas</span></div>
             <article class="analysis-chart-card"><div id="analysisTimelineChart" class="analysis-timeline"></div></article>
           </section>
 
-          <section class="analysis-section" data-analysis-panel="offenders">
+          <section class="analysis-section" data-analysis-panel="offenders" data-analysis-mode-panel="expenses">
             <div class="analysis-section-heading"><div><span class="step-kicker">ATENÇÃO</span><h3>Transações ofensoras</h3></div><span class="analysis-section-note">maiores gastos individuais</span></div>
             <div class="analysis-offenders-wrap"><table class="analysis-offenders"><thead><tr><th>Transação</th><th>Categoria</th><th>Data</th><th>Valor</th></tr></thead><tbody id="analysisOffendersBody"></tbody></table><div id="analysisOffendersEmpty" class="analysis-empty" hidden>Nenhum gasto encontrado neste período.</div></div>
           </section>

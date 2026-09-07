@@ -86,6 +86,11 @@ class PluggyApiTests(unittest.TestCase):
                 "subtype": "CDB",
                 "amountOriginal": "10000",
                 "amountProfit": "786.48",
+                "dueDate": "2027-09-07T00:00:00.000Z",
+                "gracePeriodDate": "2026-10-07T00:00:00.000Z",
+                "issuer": "PicPay",
+                "rate": 100,
+                "rateType": "CDI",
                 "lastMonthRate": 0.9,
                 "updatedAt": "2026-09-07T12:00:00.000Z",
                 "institution": {"name": "PicPay"},
@@ -99,3 +104,5 @@ class PluggyApiTests(unittest.TestCase):
         self.assertEqual(record["balance"], "10786.48")
         self.assertEqual(record["type"], "FIXED_INCOME")
         self.assertEqual(record["institution"], "PicPay")
+        self.assertEqual(record["due_date"], "2027-09-06T21:00:00-03:00")
+        self.assertEqual(record["rate_type"], "CDI")

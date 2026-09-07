@@ -103,6 +103,14 @@ class TransactionStore:
                     currency TEXT NOT NULL,
                     amount_original TEXT,
                     amount_profit TEXT,
+                    amount_withdrawal TEXT,
+                    due_date TEXT,
+                    grace_period_date TEXT,
+                    issuer TEXT,
+                    rate TEXT,
+                    rate_type TEXT,
+                    fixed_annual_rate TEXT,
+                    investment_status TEXT,
                     annual_rate TEXT,
                     last_month_rate TEXT,
                     last_twelve_months_rate TEXT,
@@ -116,6 +124,16 @@ class TransactionStore:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_investment_snapshots_date ON investment_snapshots(captured_on)"
             )
+            investment_columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(investment_snapshots)").fetchall()
+            }
+            for column in (
+                "amount_withdrawal", "due_date", "grace_period_date", "issuer", "rate",
+                "rate_type", "fixed_annual_rate", "investment_status",
+            ):
+                if column not in investment_columns:
+                    connection.execute(f"ALTER TABLE investment_snapshots ADD COLUMN {column} TEXT")
             columns = {
                 row["name"]
                 for row in connection.execute("PRAGMA table_info(transactions)").fetchall()
@@ -1142,13 +1160,20 @@ class TransactionStore:
                 INSERT INTO investment_snapshots (
                     investment_id, captured_on, item_id, name, type, subtype, institution,
                     balance, currency, amount_original, amount_profit, annual_rate,
-                    last_month_rate, last_twelve_months_rate, updated_at, raw_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    amount_withdrawal, due_date, grace_period_date, issuer, rate, rate_type,
+                    fixed_annual_rate, investment_status, last_month_rate, last_twelve_months_rate,
+                    updated_at, raw_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(investment_id, captured_on) DO UPDATE SET
                     item_id=excluded.item_id, name=excluded.name, type=excluded.type,
                     subtype=excluded.subtype, institution=excluded.institution,
                     balance=excluded.balance, currency=excluded.currency,
                     amount_original=excluded.amount_original, amount_profit=excluded.amount_profit,
+                    amount_withdrawal=excluded.amount_withdrawal, due_date=excluded.due_date,
+                    grace_period_date=excluded.grace_period_date, issuer=excluded.issuer,
+                    rate=excluded.rate, rate_type=excluded.rate_type,
+                    fixed_annual_rate=excluded.fixed_annual_rate,
+                    investment_status=excluded.investment_status,
                     annual_rate=excluded.annual_rate, last_month_rate=excluded.last_month_rate,
                     last_twelve_months_rate=excluded.last_twelve_months_rate,
                     updated_at=excluded.updated_at, raw_json=excluded.raw_json
@@ -1158,6 +1183,9 @@ class TransactionStore:
                         item["investment_id"], snapshot_date, item["item_id"], item["name"], item["type"],
                         item.get("subtype"), item.get("institution"), item["balance"], item["currency"],
                         item.get("amount_original"), item.get("amount_profit"), item.get("annual_rate"),
+                        item.get("amount_withdrawal"), item.get("due_date"), item.get("grace_period_date"),
+                        item.get("issuer"), item.get("rate"), item.get("rate_type"), item.get("fixed_annual_rate"),
+                        item.get("investment_status"),
                         item.get("last_month_rate"), item.get("last_twelve_months_rate"), item.get("updated_at"),
                         json.dumps(item.get("raw", {}), ensure_ascii=False),
                     )

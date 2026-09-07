@@ -103,14 +103,16 @@ class AnalysisTests(unittest.TestCase):
             investment_snapshots=[
                 {"investment_id": "cdb", "captured_on": "2026-08-31", "balance": "1000"},
                 {"investment_id": "cdb", "captured_on": "2026-09-07", "balance": "1050"},
-                {"investment_id": "fii", "captured_on": "2026-09-07", "balance": "500"},
+                {"investment_id": "fii", "captured_on": "2026-09-07", "balance": "500", "type": "EQUITY"},
+                {"investment_id": "lci", "captured_on": "2026-09-07", "balance": "200", "type": "FIXED_INCOME", "name": "LCI", "due_date": "2027-09-07T00:00:00-03:00"},
             ],
         )
 
         portfolio = result["current"]["investments"]["portfolio"]
-        self.assertEqual(portfolio["balance"], "1550.00")
-        self.assertEqual(portfolio["asset_count"], 2)
-        self.assertEqual(result["current"]["investments"]["portfolio_change"], "550.00")
+        self.assertEqual(portfolio["balance"], "1750.00")
+        self.assertEqual(portfolio["asset_count"], 3)
+        self.assertEqual(portfolio["maturities"][0]["name"], "LCI")
+        self.assertEqual(result["current"]["investments"]["portfolio_change"], "750.00")
 
 
 if __name__ == "__main__":
