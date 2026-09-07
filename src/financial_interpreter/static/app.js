@@ -209,15 +209,27 @@ function renderDetailSelectors(transaction) {
   const expenseSelect = $("#detailExpenseCategory");
   const transactionSelect = $("#detailTransactionCategory");
   const subcategorySelect = $("#detailTransactionSubcategory");
+  const hasClassification = Boolean(
+    transaction.expense_category || transaction.transaction_category || transaction.transaction_subcategory
+  );
+  // A compra não fica classificada até a usuária salvar: este é apenas o ponto
+  // de partida mais útil para uma saída ainda sem categorização.
+  const defaultClassification = !hasClassification && Number(transaction.amount) < 0
+    ? {
+        expense_category: "Despesas adicionais",
+        transaction_category: "Outros",
+        transaction_subcategory: "Compras gerais",
+      }
+    : transaction;
   const expenseNames = Object.keys(state.categoryCatalog);
   expenseSelect.innerHTML = `<option value="">Selecione…</option>${expenseNames.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("")}`;
-  expenseSelect.value = transaction.expense_category || "";
+  expenseSelect.value = defaultClassification.expense_category || "";
   const categories = Object.keys(state.categoryCatalog[expenseSelect.value] || {});
   transactionSelect.innerHTML = `<option value="">Selecione…</option>${categories.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("")}`;
-  transactionSelect.value = categories.includes(transaction.transaction_category) ? transaction.transaction_category : "";
+  transactionSelect.value = categories.includes(defaultClassification.transaction_category) ? defaultClassification.transaction_category : "";
   const subcategories = state.categoryCatalog[expenseSelect.value]?.[transactionSelect.value] || [];
   subcategorySelect.innerHTML = `<option value="">Selecione…</option>${subcategories.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("")}`;
-  subcategorySelect.value = subcategories.includes(transaction.transaction_subcategory) ? transaction.transaction_subcategory : "";
+  subcategorySelect.value = subcategories.includes(defaultClassification.transaction_subcategory) ? defaultClassification.transaction_subcategory : "";
 }
 
 function updateDetailTransactionCategories() {
