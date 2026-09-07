@@ -86,7 +86,8 @@ function normalizedSearch(value) {
 function visibleTransactions() {
   const query = normalizedSearch(state.reviewSearch);
   return sortedTransactions().filter((item) => {
-    const matchesSearch = !query || normalizedSearch(item.description).includes(query);
+    const matchesSearch = !query || [item.description, item.payer_name, item.receiver_name]
+      .some((value) => normalizedSearch(value).includes(query));
     const isFullyClassified = Boolean(
       item.expense_category && item.transaction_category && item.transaction_subcategory
     );
@@ -96,7 +97,17 @@ function visibleTransactions() {
 }
 
 function transactionLabel(item) {
-  return `${displayDate(item.date)} — ${item.description || "Sem descrição"}`;
+  return `${displayDate(item.date)} — ${transactionDisplayName(item)}`;
+}
+
+function transactionDisplayName(item) {
+  const description = item.description || "Sem descrição";
+  const normalizedDescription = normalizedSearch(description);
+  if (!normalizedDescription.includes("pix")) return description;
+  const isIncoming = Number(item.amount) >= 0;
+  const counterparty = isIncoming ? item.payer_name : item.receiver_name;
+  if (!counterparty || normalizedDescription.includes(normalizedSearch(counterparty))) return description;
+  return `${description} ${isIncoming ? "de" : "para"} ${counterparty}`;
 }
 
 function displayDate(value) {
@@ -152,7 +163,7 @@ function renderTable() {
     <tr>
       <td><input class="row-check" type="checkbox" data-id="${escapeHtml(item.id)}" ${state.selected.has(item.id) ? "checked" : ""} /></td>
       <td>${escapeHtml(displayDate(item.date))}</td>
-      <td><button class="transaction-link" type="button" data-open-transaction="${escapeHtml(item.id)}">${escapeHtml(item.description)}</button><div class="muted">${escapeHtml(item.source)}</div></td>
+      <td><button class="transaction-link" type="button" data-open-transaction="${escapeHtml(item.id)}">${escapeHtml(transactionDisplayName(item))}</button><div class="muted">${escapeHtml(item.source)}</div></td>
       <td>${escapeHtml(accountLabel(item))}</td>
       <td><div class="category-cell">${categoryContent}</div></td>
       <td class="amount ${Number(item.amount) >= 0 ? "credit" : ""}">${amount(item.amount)}</td>
@@ -241,7 +252,7 @@ function renderTransactionDetail() {
   if (!data) return;
   const item = data.transaction;
   $("#detailDate").textContent = `${displayDate(item.date)}${item.occurred_at ? ` · ${item.occurred_at}` : ""}`;
-  $("#detailDescription").textContent = item.description || "Sem descrição";
+  $("#detailDescription").textContent = transactionDisplayName(item);
   $("#detailAccount").textContent = detailAccountLabel(data);
   $("#detailAmount").textContent = amount(item.amount);
   $("#detailAmount").classList.toggle("credit", Number(item.amount) >= 0);
@@ -734,7 +745,7 @@ function renderClassification() {
     const smart = item.smart_suggestions?.[0];
     return `
     <article class="classification-card ${item.id === state.classificationSelectedId ? "selected" : ""}" draggable="true" data-classification-id="${escapeHtml(item.id)}">
-      <div class="card-description">${escapeHtml(item.description || "Sem descrição")}</div>
+      <div class="card-description">${escapeHtml(transactionDisplayName(item))}</div>
       ${smart ? `<div class="source-suggestion smart">Sugestão local: ${escapeHtml([smart.expense_category, smart.transaction_category, smart.transaction_subcategory].join(" › "))} · ${escapeHtml(confidenceLabel(smart.confidence))}</div>` : ""}
       ${item.source_category ? `<div class="source-suggestion">Sugestão da fonte: ${escapeHtml(item.source_category)}</div>` : ""}
       ${item.transaction_category ? `<div class="classification-path">${escapeHtml(item.transaction_category)}${item.expense_category ? ` › ${escapeHtml(item.expense_category)}` : ""}</div>` : ""}
@@ -1286,7 +1297,7 @@ function displayPeriod(value) {
 
 function reconciliationTransaction(item, alternative = false) {
   return `<div class="reconciliation-transaction ${alternative ? "alternative" : ""}">
-    <div><strong>${escapeHtml(item.description || "Sem descrição")}</strong><small>${escapeHtml(displayDate(item.date))} · ${escapeHtml(accountLabel(item))}</small></div>
+    <div><strong>${escapeHtml(transactionDisplayName(item))}</strong><small>${escapeHtml(displayDate(item.date))} · ${escapeHtml(accountLabel(item))}</small></div>
     <span>${amount(item.amount)}</span>
   </div>`;
 }
