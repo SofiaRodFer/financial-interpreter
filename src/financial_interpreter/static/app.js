@@ -132,10 +132,6 @@ function isUnclassifiedExcluded(item) {
   return item.excluded && !(item.expense_category && item.transaction_category && item.transaction_subcategory);
 }
 
-function shouldShowPluggySuggestion(item) {
-  return Boolean(item.source_category) && !["manual", "rule", "system"].includes(item.classification_origin);
-}
-
 function renderSummary() {
   $("#countTotal").textContent = state.transactions.length;
   $("#countPending").textContent = state.transactions.filter((item) => (
@@ -158,7 +154,7 @@ function renderTable() {
     const smartPath = smart ? [smart.expense_category, smart.transaction_category, smart.transaction_subcategory].join(" › ") : "";
     const categoryContent = isUnclassifiedExcluded(item)
       ? '<span class="excluded-category-warning">Desconsiderada sem classificação</span>'
-      : `<span class="readonly-category">${escapeHtml(classificationPath(item))}</span>${smart ? `<small class="smart-suggestion">Sugestão local: ${escapeHtml(smartPath)}</small>` : ""}${shouldShowPluggySuggestion(item) ? `<small>Sugestão Pluggy: ${escapeHtml(item.source_category)}</small>` : ""}`;
+      : `<span class="readonly-category">${escapeHtml(classificationPath(item))}</span>${smart ? `<small class="smart-suggestion">Sugestão local: ${escapeHtml(smartPath)}</small>` : ""}`;
     return `
     <tr>
       <td><input class="row-check" type="checkbox" data-id="${escapeHtml(item.id)}" ${state.selected.has(item.id) ? "checked" : ""} /></td>
@@ -747,7 +743,6 @@ function renderClassification() {
     <article class="classification-card ${item.id === state.classificationSelectedId ? "selected" : ""}" draggable="true" data-classification-id="${escapeHtml(item.id)}">
       <div class="card-description">${escapeHtml(transactionDisplayName(item))}</div>
       ${smart ? `<div class="source-suggestion smart">Sugestão local: ${escapeHtml([smart.expense_category, smart.transaction_category, smart.transaction_subcategory].join(" › "))} · ${escapeHtml(confidenceLabel(smart.confidence))}</div>` : ""}
-      ${item.source_category ? `<div class="source-suggestion">Sugestão da fonte: ${escapeHtml(item.source_category)}</div>` : ""}
       ${item.transaction_category ? `<div class="classification-path">${escapeHtml(item.transaction_category)}${item.expense_category ? ` › ${escapeHtml(item.expense_category)}` : ""}</div>` : ""}
       <div class="card-meta"><span>${escapeHtml(displayDate(item.date))} · ${escapeHtml(accountLabel(item))}</span><span class="card-amount">${amount(item.amount)}</span></div>
     </article>`;
