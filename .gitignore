@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 /data
+/backups
 /config/google-credentials.json
 /data/playwright
 .venv/
