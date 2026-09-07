@@ -312,18 +312,19 @@ select { appearance: none; padding-right: 36px; background-image: linear-gradien
 .planning-card small { font-size: 10px; }
 .analysis-note { margin: 11px 0 0; color: var(--muted); font-size: 11px; }
 .analysis-chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.analysis-chart-grid > * { min-width: 0; overflow: hidden; }
 .analysis-chart-card { min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: #fbfdfb; }
 .chart-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 13px; }
 .chart-card-heading h4 { margin: 0; font-size: 13px; }
 .chart-card-heading span { color: var(--muted); font-size: 10px; }
 .analysis-chart { min-height: 180px; }
-.investment-list { display: grid; gap: 8px; min-height: 180px; }
-.investment-list-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
-.investment-list-item div { min-width: 0; }
+.investment-list { display: grid; width: 100%; min-width: 0; gap: 8px; min-height: 180px; overflow: hidden; }
+.investment-list-item { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 12px; padding: 10px; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.investment-list-item div { min-width: 0; flex: 1 1 auto; overflow: hidden; }
 .investment-list-item strong, .investment-list-item small { display: block; }
 .investment-list-item strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .investment-list-item small { margin-top: 3px; color: var(--muted); font-size: 10px; }
-.investment-list-item > span { white-space: nowrap; color: var(--mint-strong); font-size: 12px; font-weight: 800; }
+.investment-list-item > span { flex: 0 0 auto; margin-left: auto; white-space: nowrap; color: var(--mint-strong); font-size: 12px; font-weight: 800; }
 .bar-chart { display: grid; gap: 13px; }
 .rank-row { display: grid; gap: 5px; }
 .rank-label { display: flex; justify-content: space-between; gap: 12px; font-size: 11px; }
