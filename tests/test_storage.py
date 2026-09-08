@@ -245,6 +245,42 @@ class StorageTests(unittest.TestCase):
             self.assertTrue(result.excluded)
             self.assertEqual(result.status, "excluded")
 
+    def test_upsert_preserves_join_and_split_lifecycle_during_resync(self):
+        with TemporaryDirectory() as directory:
+            store = TransactionStore(Path(directory) / "db.sqlite3")
+            for status, parent_id in (("consolidated", "derived-join"), ("split", None)):
+                with self.subTest(status=status):
+                    original = Transaction(
+                        id=f"tx-{status}",
+                        source="pluggy_api",
+                        account_id="account-1",
+                        occurred_on=date(2026, 8, 29),
+                        description="Compra original",
+                        amount=Decimal("-42.50"),
+                        external_id=f"source-{status}",
+                        excluded=True,
+                        status=status,
+                        parent_id=parent_id,
+                    )
+                    refreshed = Transaction(
+                        id=f"tx-from-resync-{status}",
+                        source="pluggy_api",
+                        account_id="account-1",
+                        occurred_on=date(2026, 8, 29),
+                        description="Compra atualizada pela API",
+                        amount=Decimal("-42.50"),
+                        external_id=f"source-{status}",
+                        status="posted",
+                    )
+
+                    store.upsert(original, preserve_local=False)
+                    store.upsert(refreshed)
+
+                    result = store.get(f"tx-{status}")
+                    self.assertTrue(result.excluded)
+                    self.assertEqual(result.status, status)
+                    self.assertEqual(result.parent_id, parent_id)
+
     def test_card_bill_payment_and_matching_outflow_are_system_excluded(self):
         with TemporaryDirectory() as directory:
             store = TransactionStore(Path(directory) / "db.sqlite3")
