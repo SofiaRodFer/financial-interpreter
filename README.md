@@ -81,6 +81,8 @@ python -m pip install -e '.[desktop]'
 
 O comando cria `Financial Interpreter.app` na raiz do projeto. Arraste-o para a Dock. O aplicativo continua usando o banco, o `.env` e o Keychain locais.
 
+Cada abertura do aplicativo usa um servidor local isolado, para não reutilizar um servidor de desenvolvimento antigo. A porta fixa `FINANCIAL_INTERPRETER_PORT` é reservada para uso explícito em desenvolvimento.
+
 ## Configuração
 
 ### Pluggy API — recomendada

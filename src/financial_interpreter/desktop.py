@@ -13,7 +13,6 @@ from urllib.request import urlopen
 
 
 HOST = "127.0.0.1"
-DEFAULT_PORT = 8765
 APP_SUPPORT = Path.home() / "Library" / "Application Support" / "Financial Interpreter"
 
 
@@ -79,6 +78,17 @@ def _free_port() -> int:
         return int(probe.getsockname()[1])
 
 
+def _requested_port() -> int | None:
+    """Usa uma porta fixa apenas quando ela foi escolhida explicitamente.
+
+    Isso preserva a possibilidade de anexar a um servidor de desenvolvimento,
+    mas evita que o aplicativo nativo reutilize por engano um processo antigo
+    servido na porta padrão 8765.
+    """
+    value = os.getenv("FINANCIAL_INTERPRETER_PORT")
+    return int(value) if value else None
+
+
 def _start_server(port: int):
     import uvicorn
 
@@ -115,12 +125,15 @@ def main() -> None:
             "Execute: python -m pip install -e '.[desktop]'"
         ) from exc
 
-    port = int(os.getenv("FINANCIAL_INTERPRETER_PORT", str(DEFAULT_PORT)))
+    requested_port = _requested_port()
+    port = requested_port or _free_port()
     owns_server = False
     server = None
     thread = None
 
-    if not _server_is_ready(port):
+    if requested_port is not None and _server_is_ready(port):
+        pass
+    else:
         if not _port_is_available(port):
             port = _free_port()
         server, thread = _start_server(port)
