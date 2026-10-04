@@ -453,6 +453,9 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--mint-str
 .detail-hero h2 { max-width: 760px; font-size: clamp(25px, 4vw, 40px); }
 .detail-amount { color: var(--ink); font-size: clamp(25px, 4vw, 38px); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .detail-amount.credit { color: var(--mint-strong); }
+.detail-amount-wrap { display: grid; justify-items: end; gap: 3px; }
+.detail-converted-amount, .amount-original-note { color: var(--muted); font-size: 11px; font-weight: 650; }
+.join-reference-fields { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 10px; }
 .detail-layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(290px, .8fr); gap: 17px; padding: 22px; background: #f8faf8; }
 .detail-main, .detail-aside { display: grid; align-content: start; gap: 17px; min-width: 0; }
 .detail-card { padding: 19px; border: 1px solid var(--line); border-radius: 15px; background: #fff; }

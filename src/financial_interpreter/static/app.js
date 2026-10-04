@@ -34,9 +34,29 @@ function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>'"]/g, (char) => ({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;","\"":"&quot;"}[char]));
 }
 
-function amount(value) {
+function amount(value, currency = "BRL") {
   const numeric = Number(value);
-  return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(numeric);
+  try {
+    return new Intl.NumberFormat("pt-BR", { style: "currency", currency: String(currency || "BRL").toUpperCase() }).format(numeric);
+  } catch (_error) {
+    return `${numeric.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency || ""}`.trim();
+  }
+}
+
+function originalAmount(item) {
+  return amount(item.original_amount ?? item.amount, item.original_currency || item.currency);
+}
+
+function convertedAmount(item) {
+  if (item.original_amount === null || item.original_amount === undefined) return "";
+  const originalCurrency = item.original_currency || item.currency;
+  if (Number(item.original_amount) === Number(item.amount) && originalCurrency === item.currency) return "";
+  return amount(item.amount, item.currency);
+}
+
+function transactionAmountMarkup(item) {
+  const converted = convertedAmount(item);
+  return `${originalAmount(item)}${converted ? `<small class="amount-original-note">${escapeHtml(converted)} na moeda da conta</small>` : ""}`;
 }
 
 function showMessage(message, error = false) {
@@ -74,7 +94,11 @@ function sortedTransactions() {
   const direction = state.sortOrder === "asc" ? 1 : -1;
   return [...state.transactions].sort((left, right) => {
     const dateOrder = left.date.localeCompare(right.date) * direction;
-    return dateOrder || left.id.localeCompare(right.id) * direction;
+    if (dateOrder) return dateOrder;
+    const leftTime = left.occurred_at || left.source_created_at || left.source_updated_at || left.date;
+    const rightTime = right.occurred_at || right.source_created_at || right.source_updated_at || right.date;
+    const timeOrder = String(leftTime).localeCompare(String(rightTime)) * direction;
+    return timeOrder || left.id.localeCompare(right.id) * direction;
   });
 }
 
@@ -144,6 +168,11 @@ function displayDate(value) {
   return match ? `${match[3]}/${match[2]}/${match[1]}` : text;
 }
 
+function displayTime(value) {
+  const match = String(value || "").match(/T(\d{2}:\d{2})/);
+  return match ? match[1] : "";
+}
+
 function accountLabel(item) {
   const account = state.accounts.find((candidate) => candidate.account_id === item.account_id);
   const known = account?.alias || account?.marketing_name || account?.api_name || account?.institution;
@@ -186,11 +215,11 @@ function renderTable() {
     return `
     <tr>
       <td><input class="row-check" type="checkbox" data-id="${escapeHtml(item.id)}" ${state.selected.has(item.id) ? "checked" : ""} /></td>
-      <td>${escapeHtml(displayDate(item.date))}</td>
+      <td>${escapeHtml(displayDate(item.date))}${displayTime(item.occurred_at) ? `<div class="muted">${escapeHtml(displayTime(item.occurred_at))}</div>` : ""}</td>
       <td><button class="transaction-link" type="button" data-open-transaction="${escapeHtml(item.id)}">${escapeHtml(transactionDisplayName(item))}</button><div class="muted">${escapeHtml(item.source)}</div></td>
       <td>${escapeHtml(accountLabel(item))}</td>
       <td><div class="category-cell">${categoryContent}</div></td>
-      <td class="amount ${Number(item.amount) >= 0 ? "credit" : ""}">${amount(item.amount)}</td>
+      <td class="amount ${Number(item.amount) >= 0 ? "credit" : ""}">${transactionAmountMarkup(item)}</td>
       <td><span class="badge ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span></td>
       <td><button class="row-action" data-toggle-excluded-id="${escapeHtml(item.id)}" data-excluded="${item.excluded}">${item.excluded ? "Reconsiderar" : "Desconsiderar"}</button></td>
     </tr>`;
@@ -213,6 +242,7 @@ function renderTable() {
 const detailFieldLabels = {
   external_id: "ID externo", occurred_at: "Data e hora original", source_created_at: "Criada na origem",
   source_updated_at: "Atualizada na origem", source_category: "Categoria da Pluggy",
+  original_amount: "Valor original", original_currency: "Moeda original",
   source_category_id: "ID da categoria Pluggy", provider_code: "Código do provedor",
   provider_id: "ID do provedor", operation_type: "Tipo de operação",
   operation_type_additional_info: "Detalhes da operação", payment_method: "Forma de pagamento",
@@ -290,7 +320,11 @@ function renderTransactionDetail() {
   $("#detailDate").textContent = `${displayDate(item.date)}${item.occurred_at ? ` · ${item.occurred_at}` : ""}`;
   $("#detailDescription").textContent = transactionDisplayName(item);
   $("#detailAccount").textContent = detailAccountLabel(data);
-  $("#detailAmount").textContent = amount(item.amount);
+  $("#detailAmount").textContent = originalAmount(item);
+  const detailConverted = $("#detailConvertedAmount");
+  const converted = convertedAmount(item);
+  detailConverted.textContent = converted ? `${converted} na moeda da conta` : "";
+  detailConverted.hidden = !converted;
   $("#detailAmount").classList.toggle("credit", Number(item.amount) >= 0);
   $("#detailSourceBadge").textContent = item.source === "pluggy_api" ? "Pluggy API" : item.source;
   $("#detailExcludeBtn").textContent = item.excluded ? "Reconsiderar" : "Desconsiderar";
@@ -1600,8 +1634,13 @@ async function importSheetHistory() {
 async function joinSelected() {
   const selectedItems = state.transactions.filter((item) => state.selected.has(item.id));
   if (selectedItems.length < 2) { showMessage("Selecione pelo menos duas transações para juntar.", true); return; }
+  const currencies = [...new Set(selectedItems.map((item) => item.currency))];
   const total = selectedItems.reduce((sum, item) => sum + Number(item.amount), 0);
-  $("#joinSelectionPreview").innerHTML = `${selectedItems.map((item) => `<div class="dialog-selection-row"><span>${escapeHtml(transactionLabel(item))}</span><strong>${amount(item.amount)}</strong></div>`).join("")}<div class="dialog-selection-row dialog-selection-total"><span>Valor líquido</span><strong>${amount(total)}</strong></div>`;
+  $("#joinSelectionPreview").innerHTML = `${selectedItems.map((item) => `<div class="dialog-selection-row"><span>${escapeHtml(transactionLabel(item))}</span><strong>${originalAmount(item)}${convertedAmount(item) ? `<small class="amount-original-note">${escapeHtml(convertedAmount(item))} na moeda da conta</small>` : ""}</strong></div>`).join("")}${currencies.length === 1 ? `<div class="dialog-selection-row dialog-selection-total"><span>Valor líquido</span><strong>${amount(total, currencies[0])}</strong></div>` : ""}`;
+  $("#joinReferenceAmount").hidden = currencies.length === 1;
+  $("#joinReportingAmount").required = currencies.length > 1;
+  $("#joinReportingCurrency").required = currencies.length > 1;
+  if (currencies.length === 1) $("#joinReportingAmount").value = "";
   $("#joinDescription").value = selectedItems.length === 2 ? `${selectedItems[0].description} (líquido)` : "Transação consolidada";
   setDialogFeedback("joinFeedback", "");
   openActionDialog("joinDialog", "#joinDescription");
@@ -1673,7 +1712,7 @@ async function submitJoin(event) {
   button.textContent = "Juntando…";
   setDialogFeedback("joinFeedback", "Processando e preservando as transações originais…");
   try {
-    await request("/api/transactions/join", { method: "POST", body: JSON.stringify({ transaction_ids: selectedItems.map((item) => item.id), description, category: null }) });
+    await request("/api/transactions/join", { method: "POST", body: JSON.stringify({ transaction_ids: selectedItems.map((item) => item.id), description, category: null, reporting_amount: $("#joinReportingAmount").value || null, reporting_currency: $("#joinReportingCurrency").value.trim() || null }) });
     state.selected.clear();
     await loadTransactions({ includeSuggestions: false });
     closeActionDialog("joinDialog");

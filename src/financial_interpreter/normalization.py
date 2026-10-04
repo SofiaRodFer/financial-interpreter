@@ -93,6 +93,22 @@ def normalize_transaction(
     elif direction in {"credit", "crédito", "credit_inflow", "income"}:
         amount = abs(amount)
 
+    original_amount = amount
+    original_currency = str(raw.get("currency") or "BRL")
+    account_amount = field("amount_in_account_currency", "amountInAccountCurrency")
+    account_currency = field("account_currency", "accountCurrencyCode")
+    if account_amount is not None and account_currency and str(account_currency).upper() != original_currency.upper():
+        amount = parse_money(account_amount)
+        if direction in {"debit", "débito", "debit_outflow", "expense"}:
+            amount = -abs(amount)
+        elif direction in {"credit", "crédito", "credit_inflow", "income"}:
+            amount = abs(amount)
+        currency = str(account_currency)
+    else:
+        original_amount = None
+        original_currency = None
+        currency = str(raw.get("currency") or "BRL")
+
     description = str(raw.get("description") or raw.get("description_raw") or "")
     source_category = field("category") or None
     category = None
@@ -117,7 +133,9 @@ def normalize_transaction(
         occurred_on=parse_date(raw.get("date") or raw.get("occurred_on")),
         description=description,
         amount=amount,
-        currency=str(raw.get("currency") or "BRL"),
+        currency=currency,
+        original_amount=original_amount,
+        original_currency=original_currency,
         external_id=str(raw["external_id"]) if raw.get("external_id") else None,
         source_category=str(source_category) if source_category else None,
         category=category,

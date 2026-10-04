@@ -35,6 +35,8 @@ class Transaction:
     description: str
     amount: Decimal
     currency: str = "BRL"
+    original_amount: Decimal | None = None
+    original_currency: str | None = None
     external_id: str | None = None
     source_category: str | None = None
     category: str | None = None
@@ -73,6 +75,10 @@ class Transaction:
     def __post_init__(self) -> None:
         object.__setattr__(self, "amount", money(self.amount))
         object.__setattr__(self, "currency", self.currency.upper())
+        if self.original_amount is not None:
+            object.__setattr__(self, "original_amount", money(self.original_amount))
+        if self.original_currency is not None:
+            object.__setattr__(self, "original_currency", self.original_currency.upper())
         if self.total_amount is not None:
             object.__setattr__(self, "total_amount", money(self.total_amount))
 
@@ -150,6 +156,8 @@ def join_transactions(
     *,
     description: str,
     category: str | None = None,
+    reporting_amount: Decimal | int | float | str | None = None,
+    reporting_currency: str | None = None,
 ) -> tuple[Transaction, tuple[Transaction, ...]]:
     items = tuple(transactions)
     if len(items) < 2:
@@ -167,19 +175,36 @@ def join_transactions(
             + ", ".join(unavailable)
         )
     currencies = {item.currency for item in items}
-    if len(currencies) != 1:
-        raise ValueError("Não é possível juntar transações em moedas diferentes")
+    if len(currencies) == 1:
+        total = money(sum((item.amount for item in items), Decimal("0")))
+        currency = next(iter(currencies))
+    else:
+        if reporting_amount is None or not reporting_currency:
+            raise ValueError(
+                "Informe o valor líquido e a moeda de referência para juntar transações sem conversão disponível"
+            )
+        total = money(reporting_amount)
+        currency = reporting_currency
 
-    total = money(sum((item.amount for item in items), Decimal("0")))
+    breakdown = [
+        {
+            "id": item.id,
+            "amount": str(item.original_amount if item.original_amount is not None else item.amount),
+            "currency": item.original_currency or item.currency,
+            "account_amount": str(item.amount),
+            "account_currency": item.currency,
+        }
+        for item in items
+    ]
     consolidated = _derived_transaction(
         account_id="multiple",
         occurred_on=min(item.occurred_on for item in items),
         description=description,
         amount=total,
-        currency=items[0].currency,
+        currency=currency,
         category=category,
         kind="consolidated",
-        raw={"children": [item.id for item in items]},
+        raw={"children": [item.id for item in items], "currency_breakdown": breakdown},
     )
     updated_children = tuple(
         replace(item, status="consolidated", excluded=True, parent_id=consolidated.id)

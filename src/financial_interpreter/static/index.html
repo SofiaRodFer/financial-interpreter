@@ -131,7 +131,7 @@
             <h2 id="detailDescription">Transação</h2>
             <p id="detailAccount" class="panel-description"></p>
           </div>
-          <strong id="detailAmount" class="detail-amount"></strong>
+          <div class="detail-amount-wrap"><strong id="detailAmount" class="detail-amount"></strong><small id="detailConvertedAmount" class="detail-converted-amount" hidden></small></div>
         </div>
         <div id="detailFeedback" class="message" role="status" aria-live="polite"></div>
         <div class="detail-layout">
@@ -662,6 +662,13 @@
           <form id="joinForm" class="dialog-form">
             <p class="panel-description">As originais serão preservadas no histórico e substituídas por um lançamento com o valor líquido.</p>
             <div id="joinSelectionPreview" class="dialog-selection"></div>
+            <div id="joinReferenceAmount" hidden>
+              <p class="panel-description">Como não há conversão disponível para todas as moedas, informe o valor líquido na moeda que deve entrar na análise.</p>
+              <div class="join-reference-fields">
+                <label class="field-label">Valor líquido de referência <input id="joinReportingAmount" type="number" step="0.01" inputmode="decimal" placeholder="0,00" /></label>
+                <label class="field-label">Moeda de referência <input id="joinReportingCurrency" type="text" value="BRL" maxlength="3" /></label>
+              </div>
+            </div>
             <label class="field-label">Descrição da transação resultante
               <input id="joinDescription" type="text" value="Transação consolidada" required />
             </label>

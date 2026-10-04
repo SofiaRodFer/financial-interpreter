@@ -47,6 +47,8 @@ class TransactionStore:
                     description TEXT NOT NULL,
                     amount TEXT NOT NULL,
                     currency TEXT NOT NULL,
+                    original_amount TEXT,
+                    original_currency TEXT,
                     external_id TEXT,
                     source_key TEXT NOT NULL UNIQUE,
                     source_category TEXT,
@@ -171,6 +173,8 @@ class TransactionStore:
                 "purchase_date",
                 "exported_at",
                 "export_hash",
+                "original_amount",
+                "original_currency",
             ):
                 if column not in columns:
                     connection.execute(f"ALTER TABLE transactions ADD COLUMN {column} TEXT")
@@ -236,6 +240,35 @@ class TransactionStore:
                         """,
                         (AUTO_TRANSFER_CATEGORY, *AUTO_TRANSFER_PATH, row["id"]),
                     )
+
+            # Registros antigos guardavam a compra internacional somente na
+            # moeda original. A resposta crua da Pluggy também contém o valor
+            # convertido para a moeda da conta; usamos esse valor nas análises
+            # e preservamos o original para apresentação.
+            foreign_rows = connection.execute(
+                "SELECT id, amount, currency, raw_json FROM transactions "
+                "WHERE original_amount IS NULL AND source = 'pluggy_api'"
+            ).fetchall()
+            for row in foreign_rows:
+                raw = json.loads(row["raw_json"])
+                raw_payload = raw.get("raw") if isinstance(raw.get("raw"), dict) else {}
+                transaction = raw_payload.get("transaction") if isinstance(raw_payload.get("transaction"), dict) else {}
+                account = raw_payload.get("account") if isinstance(raw_payload.get("account"), dict) else {}
+                converted = transaction.get("amountInAccountCurrency")
+                account_currency = account.get("currencyCode")
+                if converted is None or not account_currency or str(account_currency).upper() == str(row["currency"]).upper():
+                    continue
+                sign = -1 if Decimal(row["amount"]) < 0 else 1
+                connection.execute(
+                    "UPDATE transactions SET amount = ?, currency = ?, original_amount = ?, original_currency = ? WHERE id = ?",
+                    (
+                        str(Decimal(str(converted)) * sign),
+                        str(account_currency).upper(),
+                        row["amount"],
+                        row["currency"],
+                        row["id"],
+                    ),
+                )
 
             connection.execute(
                 """
@@ -585,7 +618,7 @@ class TransactionStore:
             connection.execute(
                 """
                 INSERT INTO transactions (
-                    id, source, account_id, occurred_on, description, amount, currency,
+                    id, source, account_id, occurred_on, description, amount, currency, original_amount, original_currency,
                     external_id, source_key, source_category, category, expense_category,
                     transaction_category, transaction_subcategory, classification_origin,
                     kind, status, excluded, parent_id, superseded_by, raw_json, occurred_at,
@@ -597,7 +630,7 @@ class TransactionStore:
                     total_installments, total_amount, purchase_date, exported_at,
                     export_hash
                 ) VALUES (
-                    ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?, ?, ?, ?,
@@ -611,6 +644,8 @@ class TransactionStore:
                     description=excluded.description,
                     amount=excluded.amount,
                     currency=excluded.currency,
+                    original_amount=excluded.original_amount,
+                    original_currency=excluded.original_currency,
                     external_id=excluded.external_id,
                     source_key=excluded.source_key,
                     source_category=excluded.source_category,
@@ -656,6 +691,8 @@ class TransactionStore:
                     transaction.description,
                     str(transaction.amount),
                     transaction.currency,
+                    str(transaction.original_amount) if transaction.original_amount is not None else None,
+                    transaction.original_currency,
                     transaction.external_id,
                     transaction.source_key,
                     transaction.source_category,
@@ -984,7 +1021,7 @@ class TransactionStore:
         query = "SELECT * FROM transactions"
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
-        query += " ORDER BY occurred_on, id"
+        query += " ORDER BY occurred_on, COALESCE(occurred_at, source_created_at, source_updated_at, occurred_on), id"
         with self._connect() as connection:
             rows = connection.execute(query, params).fetchall()
         return [self._from_row(row) for row in rows]
@@ -999,6 +1036,8 @@ class TransactionStore:
             description=row["description"],
             amount=Decimal(row["amount"]),
             currency=row["currency"],
+            original_amount=Decimal(row["original_amount"]) if row["original_amount"] is not None else None,
+            original_currency=row["original_currency"],
             external_id=row["external_id"],
             source_category=row["source_category"],
             category=row["category"],

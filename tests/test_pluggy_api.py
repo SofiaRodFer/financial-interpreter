@@ -47,6 +47,26 @@ class PluggyApiTests(unittest.TestCase):
         self.assertEqual(record["direction"], "credit")
         self.assertEqual(record["kind"], "card")
 
+    def test_keeps_account_currency_conversion_for_international_transaction(self):
+        record = PluggyApiConnector._transaction_record(
+            {
+                "id": "transaction-usd",
+                "date": "2026-09-14T21:46:51-03:00",
+                "description": "Compra em dólar",
+                "amount": "2.20",
+                "amountInAccountCurrency": "11.77",
+                "type": "DEBIT",
+                "currencyCode": "USD",
+            },
+            "item-1",
+            {"id": "card-1", "type": "CREDIT", "currencyCode": "BRL"},
+            "CREDIT",
+        )
+
+        assert record is not None
+        self.assertEqual(record["amount_in_account_currency"], "11.77")
+        self.assertEqual(record["account_currency"], "BRL")
+
     def test_next_cursor_keeps_only_query_parameters(self):
         params = PluggyApiConnector._next_params(
             "?accountId=account-1&after=cursor%2Bvalue",

@@ -238,6 +238,8 @@ class PluggyApiConnector:
             "amount": str(abs(numeric_amount)),
             "direction": direction,
             "currency": str(transaction.get("currencyCode") or "BRL"),
+            "amount_in_account_currency": transaction.get("amountInAccountCurrency"),
+            "account_currency": account.get("currencyCode"),
             "category": transaction.get("category"),
             "source_category_id": transaction.get("categoryId"),
             "status": str(transaction.get("status") or "pending").lower(),

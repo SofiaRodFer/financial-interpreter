@@ -46,6 +46,8 @@ def _serialize(transaction: Transaction) -> dict[str, Any]:
         "description": transaction.description,
         "amount": str(transaction.amount),
         "currency": transaction.currency,
+        "original_amount": str(transaction.original_amount) if transaction.original_amount is not None else None,
+        "original_currency": transaction.original_currency,
         "source_category": transaction.source_category,
         "category": transaction.category,
         "expense_category": transaction.expense_category,
@@ -120,6 +122,8 @@ def create_app(
         transaction_ids: list[str]
         description: str
         category: str | None = None
+        reporting_amount: str | None = None
+        reporting_currency: str | None = None
 
     class SplitRequest(BaseModel):
         parts: list[dict[str, str | None]]
@@ -1285,6 +1289,8 @@ def create_app(
                 [item for item in items if item is not None],
                 description=request.description,
                 category=request.category,
+                reporting_amount=request.reporting_amount,
+                reporting_currency=request.reporting_currency,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

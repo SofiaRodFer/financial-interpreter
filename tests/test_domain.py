@@ -54,6 +54,26 @@ class DomainTests(unittest.TestCase):
         self.assertEqual(result.amount, Decimal("-120.00"))
         self.assertEqual(result.direction, "debit")
 
+    def test_normalization_preserves_original_foreign_value_and_uses_account_currency(self):
+        result = normalize_transaction(
+            {
+                "date": "14/09/2026",
+                "description": "Compra internacional",
+                "amount": "2.20",
+                "direction": "debit",
+                "currency": "USD",
+                "amount_in_account_currency": "11.77",
+                "account_currency": "BRL",
+            },
+            source="pluggy_api",
+            account_id="card",
+        )
+
+        self.assertEqual(result.amount, Decimal("-11.77"))
+        self.assertEqual(result.currency, "BRL")
+        self.assertEqual(result.original_amount, Decimal("-2.20"))
+        self.assertEqual(result.original_currency, "USD")
+
     def test_normalization_marks_bill_payments_as_non_exportable_transfers(self):
         result = normalize_transaction(
             {
@@ -178,6 +198,21 @@ class DomainTests(unittest.TestCase):
             join_transactions([first, second], description="Líquido")
         with self.assertRaisesRegex(ValueError, "mais de uma vez"):
             join_transactions([second, second], description="Duplicada")
+
+    def test_join_transactions_with_different_reporting_currencies_uses_declared_reference(self):
+        dollar = replace(transaction("Compra internacional", "-2.20"), currency="USD")
+        fee = transaction("IOF", "-0.41")
+
+        consolidated, _ = join_transactions(
+            [dollar, fee],
+            description="Compra internacional com IOF",
+            reporting_amount="-12.18",
+            reporting_currency="BRL",
+        )
+
+        self.assertEqual(consolidated.amount, Decimal("-12.18"))
+        self.assertEqual(consolidated.currency, "BRL")
+        self.assertEqual(consolidated.raw["currency_breakdown"][0]["currency"], "USD")
 
 
     def test_split_transaction_requires_exact_total(self):
