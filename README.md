@@ -83,6 +83,8 @@ O comando cria `Financial Interpreter.app` na raiz do projeto. Arraste-o para a 
 
 Cada abertura do aplicativo usa um servidor local isolado, para não reutilizar um servidor de desenvolvimento antigo. A porta fixa `FINANCIAL_INTERPRETER_PORT` é reservada para uso explícito em desenvolvimento.
 
+Em **Configurações → Backup do banco local**, use **Fazer backup agora** para salvar uma cópia SQLite íntegra no computador. No modo de desenvolvimento, os arquivos ficam em `backups/`, pasta ignorada pelo Git; no app instalado, ficam ao lado do banco em `Application Support/Financial Interpreter/backups/`.
+
 ## Configuração
 
 ### Pluggy API — recomendada

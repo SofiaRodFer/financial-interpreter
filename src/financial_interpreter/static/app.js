@@ -787,6 +787,23 @@ async function saveSettings(event) {
   } catch (error) { showMessage(`Não foi possível salvar as configurações: ${error.message}`, true); }
 }
 
+async function createDatabaseBackup() {
+  const button = $("#createBackupBtn");
+  button.disabled = true;
+  button.textContent = "Criando backup…";
+  try {
+    const result = await request("/api/backup", { method: "POST" });
+    const size = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 }).format(result.size_bytes / (1024 * 1024));
+    $("#backupStatus").textContent = `Salvo em ${result.path} · ${size} MB`;
+    showMessage(`Backup criado: ${result.file_name}`);
+  } catch (error) {
+    showMessage(`Não foi possível criar o backup: ${error.message}`, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Fazer backup agora";
+  }
+}
+
 async function loadClassificationTransactions() {
   renderClassification();
 }
@@ -1948,6 +1965,7 @@ $("#analysisChartMode").addEventListener("change", (event) => { state.analysisCh
 document.querySelectorAll("[data-analysis-toggle]").forEach((input) => input.addEventListener("change", (event) => { state.analysisSections[event.target.dataset.analysisToggle] = event.target.checked; saveAnalysisPreferences(); applyAnalysisVisibility(); }));
 $("#importSheetHistoryBtn").addEventListener("click", importSheetHistory);
 $("#settingsForm").addEventListener("submit", saveSettings);
+$("#createBackupBtn").addEventListener("click", createDatabaseBackup);
 $("#testConnectionsBtn").addEventListener("click", testConnections);
 $("#reauthorizeGoogleBtn").addEventListener("click", reauthorizeGoogle);
 $("#resetSettingsBtn").addEventListener("click", resetSettings);

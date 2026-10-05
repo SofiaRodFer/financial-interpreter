@@ -509,6 +509,22 @@ def create_app(
     def accounts():
         return {"items": store.list_accounts()}
 
+    @app.post("/api/backup")
+    def create_database_backup():
+        try:
+            backup_path = store.create_backup()
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Não foi possível criar o backup local: {exc}",
+            ) from exc
+        return {
+            "status": "created",
+            "file_name": backup_path.name,
+            "path": str(backup_path),
+            "size_bytes": backup_path.stat().st_size,
+        }
+
     @app.put("/api/accounts/{account_id}/alias")
     def account_alias(account_id: str, request: AccountAliasRequest):
         try:

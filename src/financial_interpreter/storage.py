@@ -5,7 +5,7 @@ import shutil
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -33,6 +33,35 @@ class TransactionStore:
         connection = sqlite3.connect(self.path)
         connection.row_factory = sqlite3.Row
         return connection
+
+    def create_backup(self) -> Path:
+        """Cria e valida um snapshot consistente do banco SQLite local."""
+        backup_dir = (
+            self.path.parent.parent / "backups"
+            if self.path.parent.name == "data"
+            else self.path.parent / "backups"
+        )
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        target = backup_dir / f"financial_interpreter-manual-{timestamp}.sqlite3"
+        try:
+            source = sqlite3.connect(self.path)
+            try:
+                destination = sqlite3.connect(target)
+                try:
+                    source.backup(destination)
+                    integrity = destination.execute("PRAGMA integrity_check").fetchone()[0]
+                finally:
+                    destination.close()
+            finally:
+                source.close()
+            if integrity != "ok":
+                raise sqlite3.DatabaseError(f"O backup não passou na verificação: {integrity}")
+            target.chmod(0o600)
+            return target.resolve()
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
 
     def _initialize(self) -> None:
         self._backup_before_migration()
