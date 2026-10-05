@@ -1,6 +1,6 @@
 import asyncio
 import unittest
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -9,6 +9,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from financial_interpreter.domain import Transaction
+from financial_interpreter.connectors.google_sheets import GoogleSheetsClient, GoogleSheetsConfig
+from tests.test_google_sheets import FakeService
 from financial_interpreter.config import Settings
 from financial_interpreter.secrets import MemorySecretStore
 from financial_interpreter.storage import TransactionStore
@@ -71,6 +73,37 @@ class GuardBrowserConnector:
 
 
 class WebTests(unittest.TestCase):
+    def test_export_preview_matches_incremental_sync_with_alias_and_exclusions(self):
+        with TemporaryDirectory() as directory:
+            settings = self.settings(directory)
+            store = TransactionStore(settings.database_path)
+            item = Transaction(id="tx", source="manual", account_id="card", occurred_on=date(2026, 8, 1),
+                               description="Compra", amount=Decimal("-100"), classification_origin="manual",
+                               expense_category="Despesas adicionais", transaction_category="Outros",
+                               transaction_subcategory="Compras gerais")
+            store.upsert(item)
+            store.save_account({"account_id": "card", "source": "manual", "api_name": "Original", "alias": "Meu cartão"})
+            rows = []
+            sheets = GoogleSheetsClient(MemorySecretStore(), GoogleSheetsConfig("test", Path("unused.json")))
+            sheets._service = FakeService(rows)
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = create_app(store=store, sheets_client=sheets, pluggy_connector=object())
+            endpoints = {route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")}
+            request = SimpleNamespace(transaction_ids=[item.id])
+            self.assertEqual(endpoints["/api/export/preview"](request)["inserted"], 1)
+            self.assertEqual(rows, [])
+            self.assertIsNone(store.get(item.id).exported_at)
+            self.assertEqual(endpoints["/api/export"](request)["inserted"], 1)
+            self.assertEqual(rows[1][rows[0].index("conta_nome")], "Meu cartão")
+            self.assertEqual(endpoints["/api/export/preview"](request)["unchanged"], 1)
+            self.assertEqual(endpoints["/api/export"](request)["unchanged"], 1)
+            store.upsert(replace(store.get(item.id), excluded=True, status="excluded"))
+            self.assertEqual(endpoints["/api/export/preview"](request)["updated"], 1)
+            self.assertEqual(endpoints["/api/export"](request)["updated"], 1)
+            self.assertEqual(rows[1][rows[0].index("desconsiderada")], "sim")
+            self.assertEqual(store.get(item.id).status, "excluded")
+            self.assertEqual(endpoints["/api/export/preview"](request)["unchanged"], 1)
+
     def test_classification_accepts_income_and_investment_catalog_paths(self):
         with TemporaryDirectory() as directory:
             settings = self.settings(directory)

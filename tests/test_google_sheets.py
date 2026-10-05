@@ -38,6 +38,7 @@ class FakeValues:
         self.rows = rows
 
     def get(self, **kwargs):
+        self.last_get = kwargs
         return FakeRequest({"values": self.rows})
 
     def update(self, **kwargs):
@@ -51,6 +52,12 @@ class FakeValues:
 
     def append(self, **kwargs):
         self.rows.extend(kwargs["body"]["values"])
+        return FakeRequest({})
+
+    def batchUpdate(self, **kwargs):
+        self.last_batch = kwargs["body"]
+        for entry in kwargs["body"]["data"]:
+            self.update(range=entry["range"], body={"values": entry["values"]})
         return FakeRequest({})
 
 
@@ -104,6 +111,27 @@ class FakeService:
 
 
 class GoogleSheetsTests(unittest.TestCase):
+    def test_native_dates_exclusions_and_incremental_changes(self):
+        rows = []
+        client = GoogleSheetsClient(MemorySecretStore(), GoogleSheetsConfig("sheet-id", Path("credentials.json")))
+        client._service = FakeService(rows)
+        original = replace(self.transaction(), external_id="pluggy-1")
+        client.sync_transactions([original])
+        date_col = rows[0].index("data")
+        self.assertEqual(rows[1][date_col], (date(2026, 8, 31) - date(1899, 12, 30)).days)
+        self.assertEqual(client._service._spreadsheets._values.last_get["valueRenderOption"], "UNFORMATTED_VALUE")
+        excluded = replace(original, excluded=True, status="consolidated", parent_id="merged")
+        never_exported = replace(original, id="ignored", external_id="ignored", excluded=True)
+        new = replace(original, id="new", external_id="new")
+        # A restored local ID still updates the remote row by the immutable source key.
+        restored = replace(excluded, id="restored")
+        result = client.sync_transactions([restored, never_exported, new])
+        self.assertEqual((result["updated"], result["inserted"]), (1, 1))
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[1][rows[0].index("desconsiderada")], "sim")
+        self.assertEqual(rows[1][rows[0].index("status")], "consolidated")
+        self.assertEqual(client.sync_transactions([restored, never_exported, new])["unchanged"], 2)
+
     def transaction(self):
         return Transaction(
             id="tx-1",

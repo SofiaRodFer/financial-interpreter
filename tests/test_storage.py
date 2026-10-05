@@ -1,17 +1,44 @@
 import unittest
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from financial_interpreter.classification_rules import ClassificationRule
-from financial_interpreter.domain import Transaction
+from financial_interpreter.domain import Transaction, join_transactions
 from financial_interpreter.manual_templates import ManualTemplate
 from financial_interpreter.sheet_history import HistoricalEntry
 from financial_interpreter.storage import TransactionStore
 
 
 class StorageTests(unittest.TestCase):
+    def test_nested_legacy_joins_recover_timing_once_with_backup(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "db.sqlite3"
+            store = TransactionStore(path)
+            first = Transaction(id="first", source="manual", account_id="a", occurred_on=date(2026, 8, 1),
+                                occurred_at="2026-08-01T09:00:00-03:00", purchase_date="2026-07-31",
+                                description="Compra", amount=Decimal("-100"))
+            second = replace(first, id="second", description="Devolução", amount=Decimal("20"),
+                             occurred_on=date(2026, 8, 2), occurred_at="2026-08-02T11:00:00-03:00")
+            inner, originals = join_transactions([second, first], description="Primeira junção")
+            third = replace(first, id="third", description="Outra devolução", amount=Decimal("10"),
+                            occurred_on=date(2026, 8, 3), occurred_at="2026-08-03T11:00:00-03:00")
+            outer, children = join_transactions([inner, third], description="Segunda junção")
+            store.upsert_many([*originals, *children, outer])
+            import sqlite3
+            with sqlite3.connect(path) as conn:
+                conn.execute("UPDATE transactions SET occurred_at = NULL, purchase_date = NULL WHERE source = 'derived'")
+            with unittest.mock.patch.object(TransactionStore, "create_backup", wraps=store.create_backup) as backup:
+                repaired = TransactionStore(path)
+                self.assertEqual(backup.call_count, 1)
+                self.assertEqual(repaired.get(inner.id).occurred_at, first.occurred_at)
+                self.assertEqual(repaired.get(outer.id).occurred_at, first.occurred_at)
+                self.assertEqual(repaired.get(outer.id).purchase_date, first.purchase_date)
+                self.assertEqual(repaired._backfill_consolidated_temporal_data(), 0)
+                self.assertEqual(backup.call_count, 1)
+
     def test_legacy_database_gets_a_backup_before_migration(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "db.sqlite3"

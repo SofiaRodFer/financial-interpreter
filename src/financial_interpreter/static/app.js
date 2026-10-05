@@ -1781,8 +1781,6 @@ async function submitSplit(event) {
 
 function transactionsToSyncIds() {
   return state.transactions
-    .filter((item) => item.exportable || item.exported_at || item.export_hash || item.status === "exported"
-      || item.parent_id || item.kind === "consolidated")
     .map((item) => item.id);
 }
 

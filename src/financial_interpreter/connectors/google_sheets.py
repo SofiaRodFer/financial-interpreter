@@ -5,6 +5,7 @@ import json
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, ClassVar
@@ -245,7 +246,12 @@ class GoogleSheetsClient:
         result = self._execute(
             self.service.spreadsheets()
             .values()
-            .get(spreadsheetId=self.config.spreadsheet_id, range=f"'{worksheet}'")
+            .get(
+                spreadsheetId=self.config.spreadsheet_id,
+                range=f"'{worksheet}'",
+                valueRenderOption="UNFORMATTED_VALUE",
+                dateTimeRenderOption="SERIAL_NUMBER",
+            )
         )
         return result.get("values", [])
 
@@ -316,7 +322,7 @@ class GoogleSheetsClient:
                 else:
                     updates.append((row_number, row))
                     changes["updated"].append(transaction.id)
-            else:
+            elif transaction.exportable:
                 new_rows.append(row)
                 changes["inserted"].append(transaction.id)
         return (
@@ -337,15 +343,16 @@ class GoogleSheetsClient:
         transaction_list = tuple(transactions)
         if dry_run:
             if self.config.worksheet not in self._metadata_titles():
+                eligible = tuple(item for item in transaction_list if item.exportable)
                 return {
-                    "inserted": len(transaction_list),
+                    "inserted": len(eligible),
                     "updated": 0,
                     "unchanged": 0,
                     "failed": 0,
                     "errors": [],
-                    "would_initialize": bool(transaction_list),
+                    "would_initialize": bool(eligible),
                     "changes": {
-                        "inserted": [transaction.id for transaction in transaction_list],
+                        "inserted": [transaction.id for transaction in eligible],
                         "updated": [],
                         "unchanged": [],
                     },
@@ -395,15 +402,20 @@ class GoogleSheetsClient:
                     body={"values": [headers]},
                 )
             )
-        for row_number, row in updates:
+        if updates:
             self._execute(
                 self.service.spreadsheets()
                 .values()
-                .update(
+                .batchUpdate(
                     spreadsheetId=self.config.spreadsheet_id,
-                    range=f"'{worksheet}'!A{row_number}:{self._column_name(len(headers))}{row_number}",
-                    valueInputOption="RAW",
-                    body={"values": [row]},
+                    body={
+                        "valueInputOption": "RAW",
+                        "data": [
+                            {"range": f"'{worksheet}'!A{row_number}:{self._column_name(len(headers))}{row_number}",
+                             "values": [row]}
+                            for row_number, row in updates
+                        ],
+                    },
                 )
             )
         if new_rows:
@@ -418,6 +430,27 @@ class GoogleSheetsClient:
                     body={"values": new_rows},
                 )
             )
+        if "data" in headers:
+            metadata = self._execute(
+                self.service.spreadsheets().get(
+                    spreadsheetId=self.config.spreadsheet_id, fields="sheets.properties"
+                )
+            )
+            sheet_id = next(
+                sheet["properties"]["sheetId"] for sheet in metadata["sheets"]
+                if sheet["properties"]["title"] == worksheet
+            )
+            column = headers.index("data")
+            self._execute(self.service.spreadsheets().batchUpdate(
+                spreadsheetId=self.config.spreadsheet_id,
+                body={"requests": [{"repeatCell": {
+                    "range": {"sheetId": sheet_id, "startRowIndex": 1,
+                              "startColumnIndex": column, "endColumnIndex": column + 1},
+                    "cell": {"userEnteredFormat": {"numberFormat": {
+                        "type": "DATE", "pattern": "dd/mm/yyyy"}}},
+                    "fields": "userEnteredFormat.numberFormat",
+                }}]},
+            ))
         return result
 
     def preview_transactions(self, transactions: Iterable[Transaction]) -> dict[str, Any]:
@@ -429,7 +462,7 @@ class GoogleSheetsClient:
             "id": transaction.id,
             "source_key": transaction.source_key,
             "external_id": transaction.external_id or "",
-            "data": transaction.occurred_on.strftime("%d/%m/%Y"),
+            "data": (transaction.occurred_on - date(1899, 12, 30)).days,
             "timestamp_original": transaction.occurred_at or "",
             "data_compra": transaction.purchase_date or "",
             "descricao": transaction.description,
@@ -440,7 +473,7 @@ class GoogleSheetsClient:
             "conta_nome": transaction.raw.get("_account_alias") or transaction.account_id,
             "fonte": transaction.source,
             "tipo": transaction.kind,
-            "status": transaction.status,
+            "status": "replaced" if transaction.superseded_by else transaction.status,
             "desconsiderada": "sim" if transaction.excluded else "não",
             "categoria_despesa": transaction.expense_category or "",
             "categoria_transacao": transaction.transaction_category or "",

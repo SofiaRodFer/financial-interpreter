@@ -19,6 +19,8 @@ O Interpretador Financeiro reduz o trabalho manual de importar extratos e preenc
 
 A sincronização identifica as linhas pelo ID: transações já exportadas são atualizadas quando mudam, e transações novas são acrescentadas sem duplicação. Ao juntar lançamentos, a data e o horário da transação mais antiga são preservados; junções antigas com horário ausente são reparadas com backup automático do banco local.
 
+Na aba `Transacoes`, `data` é uma data real da planilha (exibida como `dd/mm/aaaa`), e `timestamp_original` mantém o horário de origem. A coluna `desconsiderada` permite excluir registros ignorados dos cálculos, inclusive originais que foram juntados ou separados depois de uma exportação. Esses registros já exportados são atualizados; novos registros sem classificação ou desconsiderados não são acrescentados. A prévia usa a mesma preparação da sincronização, incluindo os aliases das contas.
+
 ## Como os dados são tratados
 
 ```text

@@ -28,6 +28,26 @@ def transaction(description: str, amount: str, account: str = "account") -> Tran
 
 
 class DomainTests(unittest.TestCase):
+    def test_join_preserves_all_temporal_fields_from_oldest_same_day_original(self):
+        early = replace(transaction("Primeira", "-100"), occurred_at="2026-08-29T08:15:00-03:00",
+                        purchase_date="2026-08-28", source_created_at="2026-08-29T12:00:00Z",
+                        source_updated_at="2026-08-30T12:00:00Z")
+        late = replace(transaction("Segunda", "20"), occurred_at="2026-08-29T13:00:00Z")
+        joined, _ = join_transactions([late, early], description="Juntas")
+        for name in ("occurred_on", "occurred_at", "purchase_date", "source_created_at", "source_updated_at"):
+            self.assertEqual(getattr(joined, name), getattr(early, name))
+        _, parts = split_transaction(joined, [SplitPart("Um", Decimal("-30")), SplitPart("Dois", Decimal("-50"))])
+        for part in parts:
+            self.assertEqual(part.occurred_at, early.occurred_at)
+            self.assertEqual(part.purchase_date, early.purchase_date)
+
+    def test_join_does_not_borrow_time_from_later_dated_original(self):
+        early = replace(transaction("Sem horário", "-100"), occurred_on=date(2026, 8, 28))
+        late = replace(transaction("Com horário", "20"), occurred_at="2026-08-29T08:00:00-03:00")
+        joined, _ = join_transactions([late, early], description="Juntas")
+        self.assertEqual(joined.occurred_on, early.occurred_on)
+        self.assertIsNone(joined.occurred_at)
+
     def test_bradesco_parser_reads_only_transaction_table(self):
         text = """Fatura mensal\nResumo da fatura (+) Compras/Débitos R$ 999,99\nData Descrição Valor R$\nNacionais em Reais (R$)\n05/08 MERCADO EXEMPLO SAO PAULO 120,00\nLançamentos Total parcelado para as próximas faturas\n"""
         records = BradescoPDFParser().parse_text(text, source_name="fatura.pdf", page_number=2, year=2026)

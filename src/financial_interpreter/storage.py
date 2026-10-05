@@ -428,38 +428,37 @@ class TransactionStore:
         self._backfill_consolidated_temporal_data()
 
     def _backfill_consolidated_temporal_data(self) -> int:
-        """Recupera horários ausentes em consolidações antigas antes de exportá-las."""
+        """Recupera os dados temporais, inclusive em junções encadeadas, com backup."""
         with self._connect() as connection:
-            parents = connection.execute(
-                """
-                SELECT parent.id
-                FROM transactions AS parent
-                WHERE parent.source = 'derived'
-                  AND parent.kind = 'consolidated'
-                  AND (parent.occurred_at IS NULL OR TRIM(parent.occurred_at) = '')
-                  AND EXISTS (
-                      SELECT 1
-                      FROM transactions AS child
-                      WHERE child.parent_id = parent.id
-                        AND child.occurred_at IS NOT NULL
-                        AND TRIM(child.occurred_at) != ''
-                  )
-                """
-            ).fetchall()
-            updates: list[tuple[str, str | None, str]] = []
-            for parent in parents:
-                child_rows = connection.execute(
-                    """
-                    SELECT * FROM transactions
-                    WHERE parent_id = ?
-                      AND occurred_at IS NOT NULL
-                      AND TRIM(occurred_at) != ''
-                    """,
-                    (parent["id"],),
-                ).fetchall()
-                oldest = earliest_transaction([self._from_row(row) for row in child_rows])
-                if oldest.occurred_at:
-                    updates.append((oldest.occurred_at, oldest.purchase_date, parent["id"]))
+            rows = connection.execute("SELECT * FROM transactions").fetchall()
+        by_id = {row["id"]: self._from_row(row) for row in rows}
+        children: dict[str, list[Transaction]] = {}
+        for item in by_id.values():
+            if item.parent_id:
+                children.setdefault(item.parent_id, []).append(item)
+        fields = ("occurred_on", "occurred_at", "purchase_date", "source_created_at", "source_updated_at")
+        resolved: dict[str, Transaction] = {}
+
+        def resolve(item: Transaction, visiting: frozenset[str]) -> Transaction:
+            if item.id in resolved:
+                return resolved[item.id]
+            if item.id in visiting:
+                return item
+            if item.source == "derived" and item.kind == "consolidated":
+                originals = children.get(item.id, [])
+                if originals:
+                    oldest = earliest_transaction(resolve(child, visiting | {item.id}) for child in originals)
+                    item = replace(item, **{name: getattr(oldest, name) for name in fields})
+            resolved[item.id] = item
+            return item
+
+        updates = []
+        for item in by_id.values():
+            if item.source != "derived" or item.kind != "consolidated":
+                continue
+            fixed = resolve(item, frozenset())
+            if any(getattr(item, name) != getattr(fixed, name) for name in fields):
+                updates.append(fixed)
 
         if not updates:
             return 0
@@ -467,14 +466,16 @@ class TransactionStore:
         # A migration that changes user data always gets a recoverable snapshot first.
         self.create_backup()
         with self._connect() as connection:
-            for occurred_at, purchase_date, transaction_id in updates:
+            for item in updates:
                 connection.execute(
                     """
                     UPDATE transactions
-                    SET occurred_at = ?, purchase_date = COALESCE(purchase_date, ?)
-                    WHERE id = ? AND (occurred_at IS NULL OR TRIM(occurred_at) = '')
+                    SET occurred_on = ?, occurred_at = ?, purchase_date = ?,
+                        source_created_at = ?, source_updated_at = ?
+                    WHERE id = ?
                     """,
-                    (occurred_at, purchase_date, transaction_id),
+                    (item.occurred_on.isoformat(), item.occurred_at, item.purchase_date,
+                     item.source_created_at, item.source_updated_at, item.id),
                 )
             return connection.total_changes
 

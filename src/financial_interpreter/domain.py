@@ -155,6 +155,8 @@ def _derived_transaction(
     raw: dict[str, Any] | None = None,
     occurred_at: str | None = None,
     purchase_date: str | None = None,
+    source_created_at: str | None = None,
+    source_updated_at: str | None = None,
 ) -> Transaction:
     return Transaction(
         id=str(uuid4()),
@@ -170,6 +172,8 @@ def _derived_transaction(
         raw=raw or {},
         occurred_at=occurred_at,
         purchase_date=purchase_date,
+        source_created_at=source_created_at,
+        source_updated_at=source_updated_at,
     )
 
 
@@ -230,6 +234,8 @@ def join_transactions(
         raw={"children": [item.id for item in items], "currency_breakdown": breakdown},
         occurred_at=oldest.occurred_at,
         purchase_date=oldest.purchase_date,
+        source_created_at=oldest.source_created_at,
+        source_updated_at=oldest.source_updated_at,
     )
     updated_children = tuple(
         replace(item, status="consolidated", excluded=True, parent_id=consolidated.id)
@@ -279,6 +285,8 @@ def split_transaction(
             raw={"parent": transaction.id},
             occurred_at=transaction.occurred_at,
             purchase_date=transaction.purchase_date,
+            source_created_at=transaction.source_created_at,
+            source_updated_at=transaction.source_updated_at,
         )
         for part in split_parts
     )
