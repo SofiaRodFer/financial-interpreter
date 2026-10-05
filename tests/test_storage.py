@@ -13,6 +13,32 @@ from financial_interpreter.storage import TransactionStore
 
 
 class StorageTests(unittest.TestCase):
+    def test_legacy_exported_status_recovers_original_status_from_raw_payload(self):
+        with TemporaryDirectory() as directory:
+            store = TransactionStore(Path(directory) / "db.sqlite3")
+            base = Transaction(
+                id="legacy-posted",
+                source="pluggy_api",
+                account_id="a",
+                occurred_on=date(2026, 8, 1),
+                description="Compra",
+                amount=Decimal(-10),
+                status="exported",
+                raw={"status": "POSTED"},
+            )
+            nested = replace(
+                base,
+                id="legacy-pending",
+                description="Outra compra",
+                raw={"transaction": {"status": "PENDING"}},
+            )
+            manual = replace(base, id="legacy-manual", source="manual", description="Compra manual", raw={})
+            store.upsert_many([base, nested, manual])
+
+            self.assertEqual(store.get(base.id).status, "posted")
+            self.assertEqual(store.get(nested.id).status, "pending")
+            self.assertEqual(store.get(manual.id).status, "pending")
+
     def test_nested_legacy_joins_recover_timing_once_with_backup(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "db.sqlite3"

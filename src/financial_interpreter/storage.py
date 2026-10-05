@@ -29,12 +29,17 @@ def _recover_legacy_exported_status(raw: Any) -> str:
         return "pending"
 
     nested_raw = raw.get("raw") if isinstance(raw.get("raw"), dict) else {}
+    transaction = raw.get("transaction") if isinstance(raw.get("transaction"), dict) else {}
     nested_transaction = (
         nested_raw.get("transaction")
         if isinstance(nested_raw.get("transaction"), dict)
         else {}
     )
-    for candidate in (raw.get("status"), nested_transaction.get("status")):
+    for candidate in (
+        raw.get("status"),
+        transaction.get("status"),
+        nested_transaction.get("status"),
+    ):
         if candidate is None:
             continue
         status = str(candidate).strip().lower()
