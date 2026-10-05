@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .classification_rules import ClassificationRule, ExclusionRule, RuleCondition
-from .domain import Transaction, normalize_description
+from .domain import Transaction, earliest_transaction, normalize_description
 from .manual_templates import ManualTemplate
 from .normalization import (
     AUTO_TRANSFER_CATEGORY,
@@ -424,6 +424,59 @@ class TransactionStore:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_transaction_tags_tag ON transaction_tags(tag)"
             )
+
+        self._backfill_consolidated_temporal_data()
+
+    def _backfill_consolidated_temporal_data(self) -> int:
+        """Recupera horários ausentes em consolidações antigas antes de exportá-las."""
+        with self._connect() as connection:
+            parents = connection.execute(
+                """
+                SELECT parent.id
+                FROM transactions AS parent
+                WHERE parent.source = 'derived'
+                  AND parent.kind = 'consolidated'
+                  AND (parent.occurred_at IS NULL OR TRIM(parent.occurred_at) = '')
+                  AND EXISTS (
+                      SELECT 1
+                      FROM transactions AS child
+                      WHERE child.parent_id = parent.id
+                        AND child.occurred_at IS NOT NULL
+                        AND TRIM(child.occurred_at) != ''
+                  )
+                """
+            ).fetchall()
+            updates: list[tuple[str, str | None, str]] = []
+            for parent in parents:
+                child_rows = connection.execute(
+                    """
+                    SELECT * FROM transactions
+                    WHERE parent_id = ?
+                      AND occurred_at IS NOT NULL
+                      AND TRIM(occurred_at) != ''
+                    """,
+                    (parent["id"],),
+                ).fetchall()
+                oldest = earliest_transaction([self._from_row(row) for row in child_rows])
+                if oldest.occurred_at:
+                    updates.append((oldest.occurred_at, oldest.purchase_date, parent["id"]))
+
+        if not updates:
+            return 0
+
+        # A migration that changes user data always gets a recoverable snapshot first.
+        self.create_backup()
+        with self._connect() as connection:
+            for occurred_at, purchase_date, transaction_id in updates:
+                connection.execute(
+                    """
+                    UPDATE transactions
+                    SET occurred_at = ?, purchase_date = COALESCE(purchase_date, ?)
+                    WHERE id = ? AND (occurred_at IS NULL OR TRIM(occurred_at) = '')
+                    """,
+                    (occurred_at, purchase_date, transaction_id),
+                )
+            return connection.total_changes
 
     def exclude_system_autotransfers(self) -> int:
         """Desconsidera autotransferências identificadas em versões anteriores."""

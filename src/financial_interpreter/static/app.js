@@ -1779,12 +1779,19 @@ async function submitSplit(event) {
   }
 }
 
+function transactionsToSyncIds() {
+  return state.transactions
+    .filter((item) => item.exportable || item.exported_at || item.export_hash || item.status === "exported"
+      || item.parent_id || item.kind === "consolidated")
+    .map((item) => item.id);
+}
+
 async function exportToSheets() {
   if (!state.sheetsConfigured) {
     showMessage("Google Sheets não está configurado. Defina GOOGLE_SHEETS_ID e GOOGLE_CREDENTIALS_FILE no .env.", true);
     return;
   }
-  const ids = state.transactions.filter((item) => item.exportable).map((item) => item.id);
+  const ids = transactionsToSyncIds();
   $("#exportBtn").disabled = true;
   showMessage("Atualizando Google Sheets...");
   try {
@@ -1812,8 +1819,11 @@ function renderExportPreview() {
   };
   const transactionsById = new Map(state.transactions.map((item) => [item.id, item]));
   const changes = preview.changes || {};
-  const list = (key) => (changes[key] || []).map((id) => transactionsById.get(id)).filter(Boolean)
-    .map((item) => `<li><strong>${escapeHtml(displayDate(item.date))} · ${escapeHtml(item.description)}</strong><span>${escapeHtml(accountLabel(item))} · ${amount(item.amount)}</span></li>`).join("") || `<li class="muted">${labels[key].empty}</li>`;
+  const list = (key) => (changes[key] || []).map((id) => {
+    const item = transactionsById.get(id);
+    if (!item) return `<li><strong>Registro já exportado</strong><span>Será sincronizado · ${escapeHtml(id)}</span></li>`;
+    return `<li><strong>${escapeHtml(displayDate(item.date))} · ${escapeHtml(item.description)}</strong><span>${escapeHtml(accountLabel(item))} · ${amount(item.amount)}</span></li>`;
+  }).join("") || `<li class="muted">${labels[key].empty}</li>`;
   node.hidden = false;
   node.innerHTML = `
     <div class="export-preview-heading">
@@ -1833,7 +1843,7 @@ async function previewExport() {
     showMessage("Google Sheets não está configurado.", true);
     return;
   }
-  const ids = state.transactions.filter((item) => item.exportable).map((item) => item.id);
+  const ids = transactionsToSyncIds();
   $("#previewExportBtn").disabled = true;
   try {
     const result = await request("/api/export/preview", { method: "POST", body: JSON.stringify({ transaction_ids: ids }) });

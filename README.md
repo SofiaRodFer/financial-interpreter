@@ -17,6 +17,8 @@ O Interpretador Financeiro reduz o trabalho manual de importar extratos e preenc
 | Análise | Totais, gráficos, ranking de categorias, transações ofensoras, planejamento e comparação de períodos. |
 | Planilha | Prévia, conciliação com uma planilha histórica e exportação idempotente para a aba `Transacoes` do Google Sheets. |
 
+A sincronização identifica as linhas pelo ID: transações já exportadas são atualizadas quando mudam, e transações novas são acrescentadas sem duplicação. Ao juntar lançamentos, a data e o horário da transação mais antiga são preservados; junções antigas com horário ausente são reparadas com backup automático do banco local.
+
 ## Como os dados são tratados
 
 ```text

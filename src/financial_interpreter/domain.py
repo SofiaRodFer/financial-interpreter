@@ -4,7 +4,7 @@ import hashlib
 import re
 import unicodedata
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Iterable
 from uuid import uuid4
@@ -124,6 +124,24 @@ def transaction_fingerprint(transaction: Transaction) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _temporal_order_key(transaction: Transaction) -> tuple[date, datetime, str]:
+    timestamp = datetime.min.replace(tzinfo=timezone.utc)
+    if transaction.occurred_at:
+        try:
+            parsed = datetime.fromisoformat(transaction.occurred_at.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            timestamp = parsed.astimezone(timezone.utc)
+        except (OverflowError, ValueError):
+            pass
+    return transaction.occurred_on, timestamp, transaction.id
+
+
+def earliest_transaction(transactions: Iterable[Transaction]) -> Transaction:
+    """Retorna o lançamento mais antigo pela data local e pelo horário original."""
+    return min(transactions, key=_temporal_order_key)
+
+
 def _derived_transaction(
     *,
     account_id: str,
@@ -135,6 +153,8 @@ def _derived_transaction(
     kind: str,
     parent_id: str | None = None,
     raw: dict[str, Any] | None = None,
+    occurred_at: str | None = None,
+    purchase_date: str | None = None,
 ) -> Transaction:
     return Transaction(
         id=str(uuid4()),
@@ -148,6 +168,8 @@ def _derived_transaction(
         kind=kind,
         parent_id=parent_id,
         raw=raw or {},
+        occurred_at=occurred_at,
+        purchase_date=purchase_date,
     )
 
 
@@ -196,15 +218,18 @@ def join_transactions(
         }
         for item in items
     ]
+    oldest = earliest_transaction(items)
     consolidated = _derived_transaction(
         account_id="multiple",
-        occurred_on=min(item.occurred_on for item in items),
+        occurred_on=oldest.occurred_on,
         description=description,
         amount=total,
         currency=currency,
         category=category,
         kind="consolidated",
         raw={"children": [item.id for item in items], "currency_breakdown": breakdown},
+        occurred_at=oldest.occurred_at,
+        purchase_date=oldest.purchase_date,
     )
     updated_children = tuple(
         replace(item, status="consolidated", excluded=True, parent_id=consolidated.id)
@@ -252,6 +277,8 @@ def split_transaction(
             kind=transaction.kind,
             parent_id=transaction.id,
             raw={"parent": transaction.id},
+            occurred_at=transaction.occurred_at,
+            purchase_date=transaction.purchase_date,
         )
         for part in split_parts
     )

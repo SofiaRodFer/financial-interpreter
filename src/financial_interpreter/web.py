@@ -1333,12 +1333,39 @@ def create_app(
         store.upsert_many([updated, *children])
         return {"items": [_serialize(updated), *[_serialize(child) for child in children]]}
 
-    def selected_exportable(request: ExportRequest) -> list[Transaction]:
-        items = store.list()
-        if request.transaction_ids:
-            selected = set(request.transaction_ids)
-            items = [item for item in items if item.id in selected]
-        return [item for item in items if item.exportable]
+    def selected_for_export(request: ExportRequest) -> list[Transaction]:
+        items = store.list(include_replaced=True)
+        by_id = {item.id: item for item in items}
+
+        def was_exported(item: Transaction) -> bool:
+            return bool(item.exported_at or item.export_hash or item.status == "exported")
+
+        requested_ids = set(request.transaction_ids or [])
+        related_ids: set[str] = set()
+        for transaction_id in requested_ids:
+            item = by_id.get(transaction_id)
+            if item is None:
+                continue
+            if item.parent_id:
+                related_ids.add(item.parent_id)
+            child_ids = item.raw.get("children", [])
+            if isinstance(child_ids, list):
+                related_ids.update(str(child_id) for child_id in child_ids)
+            related_ids.update(
+                child.id for child in items if child.parent_id == item.id
+            )
+
+        sync_ids = requested_ids | {
+            transaction_id
+            for transaction_id in related_ids
+            if transaction_id in by_id and was_exported(by_id[transaction_id])
+        }
+        return [
+            item
+            for item in items
+            if (not requested_ids or item.id in sync_ids)
+            and (item.exportable or was_exported(item))
+        ]
 
     @app.post("/api/export/preview")
     def export_preview(request: ExportRequest):
@@ -1348,7 +1375,7 @@ def create_app(
                 detail="Google Sheets ainda não está configurado. Defina GOOGLE_SHEETS_ID.",
             )
         try:
-            summary = sheets_client.preview_transactions(selected_exportable(request))
+            summary = sheets_client.preview_transactions(selected_for_export(request))
         except Exception as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {"status": "preview", **summary}
@@ -1360,7 +1387,7 @@ def create_app(
                 status_code=503,
                 detail="Google Sheets ainda não está configurado. Defina GOOGLE_SHEETS_ID.",
             )
-        exportable = selected_exportable(request)
+        exportable = selected_for_export(request)
         account_aliases = {
             item["account_id"]: item["alias"]
             for item in store.list_accounts()
@@ -1369,14 +1396,14 @@ def create_app(
         export_timestamp = datetime.now(UTC).isoformat()
         prepared: list[Transaction] = []
         for item in exportable:
-            export_hash = GoogleSheetsClient.export_hash(item)
             raw = dict(item.raw)
             if account_aliases.get(item.account_id):
                 raw["_account_alias"] = account_aliases[item.account_id]
+            prepared_item = replace(item, raw=raw)
+            export_hash = GoogleSheetsClient.export_hash(prepared_item)
             prepared.append(
                 replace(
-                    item,
-                    raw=raw,
+                    prepared_item,
                     exported_at=item.exported_at if item.export_hash == export_hash else export_timestamp,
                     export_hash=export_hash,
                 )
@@ -1386,7 +1413,7 @@ def create_app(
         except Exception as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         for item in prepared:
-            store.upsert(replace(item, status="exported"))
+            store.upsert(replace(item, status="exported") if item.exportable else item)
         return {"status": "exported", **summary}
 
     return app
