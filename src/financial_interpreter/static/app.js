@@ -205,6 +205,11 @@ function renderSummary() {
 function renderTable() {
   const body = $("#transactionsBody");
   const transactions = visibleTransactions();
+  const sheetSyncLabels = {
+    synced: "Sheets: sincronizada",
+    needs_update: "Sheets: atualização pendente",
+    not_exported: "Sheets: não exportada",
+  };
   $("#emptyState").style.display = transactions.length ? "none" : "block";
   body.innerHTML = transactions.map((item) => {
     const smart = item.smart_suggestions?.[0];
@@ -220,7 +225,7 @@ function renderTable() {
       <td>${escapeHtml(accountLabel(item))}</td>
       <td><div class="category-cell">${categoryContent}</div></td>
       <td class="amount ${Number(item.amount) >= 0 ? "credit" : ""}">${transactionAmountMarkup(item)}</td>
-      <td><span class="badge ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span></td>
+      <td><div class="transaction-status"><span class="badge ${escapeHtml(item.status)}">${escapeHtml(item.status)}</span><small class="sheet-sync-state ${escapeHtml(item.sheet_sync_status || "not_exported")}">${escapeHtml(sheetSyncLabels[item.sheet_sync_status] || sheetSyncLabels.not_exported)}</small></div></td>
       <td><button class="row-action" data-toggle-excluded-id="${escapeHtml(item.id)}" data-excluded="${item.excluded}">${item.excluded ? "Reconsiderar" : "Desconsiderar"}</button></td>
     </tr>`;
   }).join("");
@@ -1429,7 +1434,7 @@ async function processPdfs() {
   try {
     const pdfs = state.selectedFiles.filter((file) => file.name.toLowerCase().endsWith(".pdf"));
     const csvs = state.selectedFiles.filter((file) => file.name.toLowerCase().endsWith(".csv"));
-    let result = { count: 0, issues: [] };
+    let result = { count: 0, issues: [], corrected_dates: 0, updated: 0, backup_path: null };
     if (pdfs.length) {
       const pdfData = new FormData();
       pdfs.forEach((file) => pdfData.append("files", file, file.name));
@@ -1437,6 +1442,9 @@ async function processPdfs() {
       if (password) pdfData.append("password", password);
       const pdfResult = await request("/api/import/bradesco/files", { method: "POST", body: pdfData });
       result.count += pdfResult.count || 0;
+      result.corrected_dates = pdfResult.corrected_dates || 0;
+      result.updated = pdfResult.updated || 0;
+      result.backup_path = pdfResult.backup_path;
     }
     if (csvs.length) {
       const csvData = new FormData();
@@ -1449,7 +1457,7 @@ async function processPdfs() {
     renderSelectedFiles();
     $("#pdfPassword").value = "";
     await loadTransactions();
-    showMessage(`${result.count || 0} lançamentos processados sem duplicar arquivos anteriores.${result.issues.length ? ` ${result.issues.length} linhas ficaram pendentes.` : ""}`);
+    showMessage(`${result.count || 0} lançamentos processados sem duplicar arquivos anteriores.${bradescoReimportMessage(result)}${result.issues.length ? ` ${result.issues.length} linhas ficaram pendentes.` : ""}`);
   } catch (error) { showMessage(error.message, true); }
   finally { $("#processPdfsBtn").disabled = state.selectedFiles.length === 0; }
 }
@@ -1464,9 +1472,14 @@ async function processLocalPdfs() {
     const result = await request("/api/import/bradesco", { method: "POST", body: data });
     await loadTransactions();
     $("#pdfPassword").value = "";
-    showMessage(result.message || `${result.count || 0} lançamentos processados.`);
+    showMessage(result.message || `${result.count || 0} lançamentos processados.${bradescoReimportMessage(result)}`);
   } catch (error) { showMessage(error.message, true); }
   finally { $("#importLocalBtn").disabled = false; }
+}
+
+function bradescoReimportMessage(result) {
+  if (!result.updated) return "";
+  return ` ${result.updated} lançamentos existentes atualizados; ${result.corrected_dates || 0} datas de parcelas corrigidas.${result.backup_path ? " Backup local salvo antes da correção." : ""}`;
 }
 
 function reconciliationStatus(status) {

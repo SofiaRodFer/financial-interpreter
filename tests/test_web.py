@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import io
 import unittest
 from dataclasses import dataclass, replace
 from datetime import date
@@ -8,13 +10,20 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from financial_interpreter.domain import Transaction
-from financial_interpreter.connectors.google_sheets import GoogleSheetsClient, GoogleSheetsConfig
-from tests.test_google_sheets import FakeService
+from fastapi import UploadFile
+
+from financial_interpreter.bradesco import BradescoPDFParser
 from financial_interpreter.config import Settings
+from financial_interpreter.connectors.google_sheets import (
+    GoogleSheetsClient,
+    GoogleSheetsConfig,
+)
+from financial_interpreter.domain import Transaction
+from financial_interpreter.normalization import normalize_transaction
 from financial_interpreter.secrets import MemorySecretStore
 from financial_interpreter.storage import TransactionStore
 from financial_interpreter.web import create_app
+from tests.test_google_sheets import FakeService
 
 
 @dataclass
@@ -73,6 +82,84 @@ class GuardBrowserConnector:
 
 
 class WebTests(unittest.TestCase):
+    def test_uploaded_bradesco_reimport_corrects_same_id_and_updates_existing_sheet_row(self):
+        content = b"same-pdf-content"
+        document_id = f"bradesco-upload:{hashlib.sha256(content).hexdigest()}"
+        text = "Data Descrição Valor R$\nNacionais em Reais (R$)\n05/06 LOJA(03/05) 120,00\nLançamentos Total\n"
+
+        def parsed(*args, **kwargs):
+            return BradescoPDFParser().parse_text(text, source_name=kwargs["document_id"], page_number=1, year=2026)
+
+        records = parsed(document_id=document_id)
+        records[0]["date"] = "2026-06-05"
+        records[0]["raw"]["uploaded_filename"] = "fatura-2026.pdf"
+        for key in ("purchase_date", "installment_number", "total_installments"):
+            records[0].pop(key)
+        for key in ("purchase_date", "installment_month_offset"):
+            records[0]["raw"].pop(key)
+        legacy = replace(normalize_transaction(records[0], source="bradesco_pdf", account_id="bradesco-card"),
+                         id="original-bradesco", classification_origin="manual", category="Compras gerais",
+                         expense_category="Despesas adicionais", transaction_category="Outros",
+                         transaction_subcategory="Compras gerais")
+        with TemporaryDirectory() as directory:
+            settings = self.settings(directory)
+            store = TransactionStore(settings.database_path)
+            store.upsert(legacy)
+            store.set_tags(legacy.id, ["preservada"])
+            rows = []
+            sheets = GoogleSheetsClient(MemorySecretStore(), GoogleSheetsConfig("test", Path("unused.json")))
+            sheets._service = FakeService(rows)
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = create_app(store=store, sheets_client=sheets, pluggy_connector=object())
+            endpoints = {route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")}
+            export = SimpleNamespace(transaction_ids=[legacy.id])
+            self.assertEqual(endpoints["/api/export"](export)["inserted"], 1)
+            exported_at = store.get(legacy.id).exported_at
+            with patch("financial_interpreter.web.BradescoPDFParser.parse", side_effect=parsed):
+                result = asyncio.run(endpoints["/api/import/bradesco/files"](
+                    files=[UploadFile(io.BytesIO(content), filename="fatura-2026.pdf")], password=None))
+                self.assertEqual((result["inserted"], result["updated"], result["corrected_dates"]), (0, 1, 1))
+                self.assertTrue(Path(result["backup_path"]).is_file())
+                self.assertEqual(len(store.list()), 1)
+                fixed = store.get(legacy.id)
+                self.assertEqual(fixed.occurred_on, date(2026, 9, 5))
+                self.assertEqual(fixed.purchase_date, "2026-06-05")
+                self.assertEqual(fixed.classification_origin, "manual")
+                self.assertEqual(fixed.exported_at, exported_at)
+                self.assertEqual(store.list_tags(legacy.id), ["preservada"])
+                repeated = asyncio.run(endpoints["/api/import/bradesco/files"](
+                    files=[UploadFile(io.BytesIO(content), filename="fatura-2026.pdf")], password=None))
+                self.assertEqual((repeated["updated"], repeated["unchanged"]), (0, 1))
+            preview = endpoints["/api/export/preview"](export)
+            self.assertEqual((preview["inserted"], preview["updated"]), (0, 1))
+            self.assertEqual(endpoints["/api/export"](export)["updated"], 1)
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[1][rows[0].index("id")], legacy.id)
+            self.assertEqual(rows[1][rows[0].index("data")], (date(2026, 9, 5)-date(1899, 12, 30)).days)
+            self.assertEqual(rows[1][rows[0].index("data_compra")], "2026-06-05")
+            self.assertEqual(endpoints["/api/export/preview"](export)["unchanged"], 1)
+
+    def test_local_bradesco_import_also_repairs_existing_transactions(self):
+        text = "Data Descrição Valor R$\nNacionais em Reais (R$)\n05/06 LOJA(03/05) 120,00\nLançamentos Total\n"
+        records = BradescoPDFParser().parse_text(text, source_name="fatura-2026.pdf", page_number=1, year=2026)
+        current = normalize_transaction(records[0], source="bradesco_pdf", account_id="bradesco-card")
+        with TemporaryDirectory() as directory:
+            settings = self.settings(directory)
+            store = TransactionStore(settings.database_path)
+            old = replace(current, occurred_on=date(2026, 6, 5), occurred_at="2026-06-05", purchase_date=None,
+                          installment_number=None, total_installments=None, status="excluded", excluded=True)
+            store.upsert(old)
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = create_app(store=store, pluggy_connector=object())
+            endpoint = next(route.endpoint for route in app.routes if getattr(route, "path", None)=="/api/import/bradesco")
+            with patch("financial_interpreter.web.Path.glob", return_value=[Path("docs-local/fatura-2026.pdf")]), \
+                 patch("financial_interpreter.web.BradescoPDFParser.parse", return_value=records):
+                result = endpoint(password=None)
+            self.assertEqual(result["corrected_dates"], 1)
+            self.assertEqual(store.get(old.id).occurred_on, date(2026, 9, 5))
+            self.assertTrue(store.get(old.id).excluded)
+            self.assertEqual(store.get(old.id).status, "excluded")
+
     def test_export_preview_matches_incremental_sync_with_alias_and_exclusions(self):
         with TemporaryDirectory() as directory:
             settings = self.settings(directory)
@@ -90,19 +177,65 @@ class WebTests(unittest.TestCase):
                 app = create_app(store=store, sheets_client=sheets, pluggy_connector=object())
             endpoints = {route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")}
             request = SimpleNamespace(transaction_ids=[item.id])
+            review = endpoints["/api/transactions"](start=None, end=None, include_suggestions=False)
+            self.assertEqual(review["items"][0]["sheet_sync_status"], "not_exported")
             self.assertEqual(endpoints["/api/export/preview"](request)["inserted"], 1)
             self.assertEqual(rows, [])
             self.assertIsNone(store.get(item.id).exported_at)
             self.assertEqual(endpoints["/api/export"](request)["inserted"], 1)
             self.assertEqual(rows[1][rows[0].index("conta_nome")], "Meu cartão")
+            self.assertEqual(store.get(item.id).status, "pending")
+            self.assertEqual(rows[1][rows[0].index("status")], "pending")
+            review = endpoints["/api/transactions"](start=None, end=None, include_suggestions=False)
+            self.assertEqual(review["items"][0]["status"], "pending")
+            self.assertEqual(review["items"][0]["sheet_sync_status"], "synced")
             self.assertEqual(endpoints["/api/export/preview"](request)["unchanged"], 1)
             self.assertEqual(endpoints["/api/export"](request)["unchanged"], 1)
             store.upsert(replace(store.get(item.id), excluded=True, status="excluded"))
+            review = endpoints["/api/transactions"](start=None, end=None, include_suggestions=False)
+            self.assertEqual(review["items"][0]["sheet_sync_status"], "needs_update")
             self.assertEqual(endpoints["/api/export/preview"](request)["updated"], 1)
             self.assertEqual(endpoints["/api/export"](request)["updated"], 1)
             self.assertEqual(rows[1][rows[0].index("desconsiderada")], "sim")
             self.assertEqual(store.get(item.id).status, "excluded")
+            review = endpoints["/api/transactions"](start=None, end=None, include_suggestions=False)
+            self.assertEqual(review["items"][0]["sheet_sync_status"], "synced")
             self.assertEqual(endpoints["/api/export/preview"](request)["unchanged"], 1)
+
+    def test_export_of_derived_child_keeps_transaction_and_sheet_status_separate(self):
+        with TemporaryDirectory() as directory:
+            settings = self.settings(directory)
+            store = TransactionStore(settings.database_path)
+            item = Transaction(
+                id="split-child",
+                source="derived",
+                account_id="card",
+                occurred_on=date(2026, 8, 1),
+                description="Parte da compra",
+                amount=Decimal("-40"),
+                status="pending",
+                parent_id="split-parent",
+                classification_origin="manual",
+                expense_category="Despesas adicionais",
+                transaction_category="Outros",
+                transaction_subcategory="Compras gerais",
+            )
+            store.upsert(item)
+            rows = []
+            sheets = GoogleSheetsClient(MemorySecretStore(), GoogleSheetsConfig("test", Path("unused.json")))
+            sheets._service = FakeService(rows)
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = create_app(store=store, sheets_client=sheets, pluggy_connector=object())
+            endpoints = {route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")}
+
+            result = endpoints["/api/export"](SimpleNamespace(transaction_ids=[item.id]))
+
+            self.assertEqual(result["inserted"], 1)
+            self.assertEqual(store.get(item.id).status, "pending")
+            self.assertEqual(store.get(item.id).parent_id, "split-parent")
+            self.assertEqual(rows[1][rows[0].index("status")], "pending")
+            review = endpoints["/api/transactions"](start=None, end=None, include_suggestions=False)
+            self.assertEqual(review["items"][0]["sheet_sync_status"], "synced")
 
     def test_classification_accepts_income_and_investment_catalog_paths(self):
         with TemporaryDirectory() as directory:

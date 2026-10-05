@@ -23,6 +23,28 @@ from .normalization import (
 from .sheet_history import HistoricalEntry
 
 
+def _recover_legacy_exported_status(raw: Any) -> str:
+    """Recover the transaction status from rows where older exports stored 'exported'."""
+    if not isinstance(raw, dict):
+        return "pending"
+
+    nested_raw = raw.get("raw") if isinstance(raw.get("raw"), dict) else {}
+    nested_transaction = (
+        nested_raw.get("transaction")
+        if isinstance(nested_raw.get("transaction"), dict)
+        else {}
+    )
+    for candidate in (raw.get("status"), nested_transaction.get("status")):
+        if candidate is None:
+            continue
+        status = str(candidate).strip().lower()
+        if status and status != "exported":
+            return status
+    # Manual and derived transactions defaulted to pending before export status
+    # was overloaded into the same column.
+    return "pending"
+
+
 class TransactionStore:
     def __init__(self, path: str | Path = "data/financial_interpreter.sqlite3") -> None:
         self.path = Path(path)
@@ -428,13 +450,13 @@ class TransactionStore:
         self._backfill_consolidated_temporal_data()
 
     def _backfill_consolidated_temporal_data(self) -> int:
-        """Recupera os dados temporais, inclusive em junções encadeadas, com backup."""
+        """Alinha datas das junções e separações às originais, com backup."""
         with self._connect() as connection:
             rows = connection.execute("SELECT * FROM transactions").fetchall()
         by_id = {row["id"]: self._from_row(row) for row in rows}
         children: dict[str, list[Transaction]] = {}
         for item in by_id.values():
-            if item.parent_id:
+            if item.parent_id and item.status == "consolidated":
                 children.setdefault(item.parent_id, []).append(item)
         fields = ("occurred_on", "occurred_at", "purchase_date", "source_created_at", "source_updated_at")
         resolved: dict[str, Transaction] = {}
@@ -444,7 +466,11 @@ class TransactionStore:
                 return resolved[item.id]
             if item.id in visiting:
                 return item
-            if item.source == "derived" and item.kind == "consolidated":
+            split_parent = item.raw.get("parent")
+            if item.source == "derived" and isinstance(split_parent, str) and split_parent in by_id:
+                parent = resolve(by_id[split_parent], visiting | {item.id})
+                item = replace(item, **{name: getattr(parent, name) for name in fields})
+            elif item.source == "derived" and item.kind == "consolidated":
                 originals = children.get(item.id, [])
                 if originals:
                     oldest = earliest_transaction(resolve(child, visiting | {item.id}) for child in originals)
@@ -454,7 +480,7 @@ class TransactionStore:
 
         updates = []
         for item in by_id.values():
-            if item.source != "derived" or item.kind != "consolidated":
+            if item.source != "derived" or (item.kind != "consolidated" and not item.raw.get("parent")):
                 continue
             fixed = resolve(item, frozenset())
             if any(getattr(item, name) != getattr(fixed, name) for name in fields):
@@ -818,6 +844,51 @@ class TransactionStore:
         for transaction in transactions:
             self.upsert(transaction)
 
+    def import_bradesco_transactions(self, transactions: Iterable[Transaction]) -> dict[str, Any]:
+        """Reimporta a mesma fatura corrigindo datas, sem apagar decisões locais."""
+        items = {item.source_key: item for item in transactions}
+        if any(item.source != "bradesco_pdf" for item in items.values()):
+            raise ValueError("Esta importação aceita apenas transações de fatura Bradesco")
+        with self._connect() as connection:
+            rows = connection.execute("SELECT * FROM transactions WHERE source = 'bradesco_pdf'").fetchall()
+        existing = {row["source_key"]: self._from_row(row) for row in rows}
+        writes: list[Transaction] = []
+        inserted = updated = unchanged = corrected_dates = 0
+        for key, incoming in items.items():
+            previous = existing.get(key)
+            if previous is None:
+                writes.append(incoming)
+                inserted += 1
+                continue
+            # Stable PDF row identity stays unchanged when the reporting date changes.
+            # Keep all local state, including export identity/hash and derived links.
+            refreshed = replace(
+                previous,
+                occurred_on=incoming.occurred_on,
+                occurred_at=incoming.occurred_at,
+                purchase_date=incoming.purchase_date,
+                installment_number=incoming.installment_number,
+                total_installments=incoming.total_installments,
+                raw={**previous.raw, **incoming.raw},
+            )
+            if refreshed == previous:
+                unchanged += 1
+                continue
+            corrected_dates += previous.occurred_on != refreshed.occurred_on
+            updated += 1
+            writes.append(refreshed)
+        backup = self.create_backup() if updated else None
+        self.upsert_many(writes)
+        related_updated = self._backfill_consolidated_temporal_data() if corrected_dates else 0
+        return {
+            "inserted": inserted,
+            "updated": updated,
+            "unchanged": unchanged,
+            "corrected_dates": corrected_dates,
+            "related_updated": related_updated,
+            "backup_path": str(backup) if backup else None,
+        }
+
     def delete_source(self, source: str) -> int:
         """Remove registros de uma fonte que deixou de ser canônica.
 
@@ -1111,6 +1182,10 @@ class TransactionStore:
 
     @staticmethod
     def _from_row(row: sqlite3.Row) -> Transaction:
+        raw = json.loads(row["raw_json"])
+        status = row["status"]
+        if status == "exported":
+            status = _recover_legacy_exported_status(raw)
         return Transaction(
             id=row["id"],
             source=row["source"],
@@ -1129,11 +1204,11 @@ class TransactionStore:
             transaction_subcategory=row["transaction_subcategory"],
             classification_origin=row["classification_origin"],
             kind=row["kind"],
-            status=row["status"],
+            status=status,
             excluded=bool(row["excluded"]),
             parent_id=row["parent_id"],
             superseded_by=row["superseded_by"],
-            raw=json.loads(row["raw_json"]),
+            raw=raw,
             occurred_at=row["occurred_at"],
             source_created_at=row["source_created_at"],
             source_updated_at=row["source_updated_at"],

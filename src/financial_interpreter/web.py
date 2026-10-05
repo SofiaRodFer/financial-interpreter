@@ -37,7 +37,28 @@ from .sheet_reconciliation import reconcile_history
 from .storage import TransactionStore
 
 
-def _serialize(transaction: Transaction) -> dict[str, Any]:
+_NO_ALIAS_OVERRIDE = object()
+
+
+def _sheet_sync_status(transaction: Transaction, account_alias: object = _NO_ALIAS_OVERRIDE) -> str:
+    if not transaction.exported_at or not transaction.export_hash:
+        return "not_exported"
+
+    raw = dict(transaction.raw)
+    if account_alias is not _NO_ALIAS_OVERRIDE:
+        if account_alias:
+            raw["_account_alias"] = str(account_alias)
+        else:
+            raw.pop("_account_alias", None)
+    current_hash = GoogleSheetsClient.export_hash(replace(transaction, raw=raw))
+    return "synced" if current_hash == transaction.export_hash else "needs_update"
+
+
+def _serialize(
+    transaction: Transaction,
+    *,
+    account_alias: object = _NO_ALIAS_OVERRIDE,
+) -> dict[str, Any]:
     return {
         "id": transaction.id,
         "source": transaction.source,
@@ -83,6 +104,7 @@ def _serialize(transaction: Transaction) -> dict[str, Any]:
         "exported_at": transaction.exported_at,
         "export_hash": transaction.export_hash,
         "exportable": transaction.exportable,
+        "sheet_sync_status": _sheet_sync_status(transaction, account_alias),
     }
 
 
@@ -685,11 +707,18 @@ def create_app(
         # Suggestion calculation compares each displayed item with the complete
         # history. Local actions can refresh their status without recalculating it.
         history = store.list() if include_suggestions else []
+        account_aliases = {
+            account["account_id"]: account.get("alias")
+            for account in store.list_accounts()
+        }
         items = []
         for item in store.list(start, end):
             if item.status in {"consolidated", "split"}:
                 continue
-            serialized = _serialize(item)
+            serialized = _serialize(
+                item,
+                account_alias=account_aliases.get(item.account_id, _NO_ALIAS_OVERRIDE),
+            )
             if include_suggestions and item.classification_origin not in {"manual", "rule", "system"}:
                 serialized["smart_suggestions"] = suggest_categories(
                     item, history, category_catalog, limit=1
@@ -711,7 +740,10 @@ def create_app(
         )
         parent = store.get(item.parent_id) if item.parent_id else None
         children = [candidate for candidate in all_items if candidate.parent_id == item.id]
-        transaction_payload = _serialize(item)
+        transaction_payload = _serialize(
+            item,
+            account_alias=account.get("alias") if account else _NO_ALIAS_OVERRIDE,
+        )
         transaction_payload["raw"] = item.raw
         transaction_payload["tags"] = store.list_tags(item.id)
         return {
@@ -1053,8 +1085,8 @@ def create_app(
             )
         normalized = apply_rules(normalized)
         persist_transaction_accounts(normalized)
-        store.upsert_many(normalized)
-        return {"status": "imported", "count": len(normalized), "files": [pdf.name for pdf in pdfs]}
+        summary = store.import_bradesco_transactions(normalized)
+        return {"status": "imported", "count": len(normalized), "files": [pdf.name for pdf in pdfs], **summary}
 
     @app.post("/api/import/bradesco/files")
     async def import_bradesco_files(
@@ -1095,8 +1127,8 @@ def create_app(
             imported_files.append(filename)
         normalized = apply_rules(normalized)
         persist_transaction_accounts(normalized)
-        store.upsert_many(normalized)
-        return {"status": "imported", "count": len(normalized), "files": imported_files}
+        summary = store.import_bradesco_transactions(normalized)
+        return {"status": "imported", "count": len(normalized), "files": imported_files, **summary}
 
     @app.post("/api/import/csv/files")
     async def import_csv_files(files: list[UploadFile] = File(...)):
@@ -1370,11 +1402,12 @@ def create_app(
         prepared: list[Transaction] = []
         for item in candidates:
             raw = dict(item.raw)
-            if account_aliases.get(item.account_id):
-                raw["_account_alias"] = account_aliases[item.account_id]
-            prepared_item = replace(
-                item, raw=raw, status="exported" if item.exportable else item.status
-            )
+            account_alias = account_aliases.get(item.account_id)
+            if account_alias:
+                raw["_account_alias"] = account_alias
+            else:
+                raw.pop("_account_alias", None)
+            prepared_item = replace(item, raw=raw)
             export_hash = GoogleSheetsClient.export_hash(prepared_item)
             prepared.append(
                 replace(

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from calendar import monthrange
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,7 @@ class BradescoPDFParser:
         r"(?P<description>.+?)\s+"
         r"(?P<amount>\(?-?\s*R?\$?\s*[\d.]+,\d{2}\)?)\s*$"
     )
+    installment_pattern = re.compile(r"(?:\((\d{1,2})/(\d{1,2})\)|\b(\d{1,2})/(\d{1,2}))\s*$")
 
     def __init__(self, account_id: str = "bradesco-card") -> None:
         self.account_id = account_id
@@ -87,7 +89,14 @@ class BradescoPDFParser:
                 continue
             raw_day = match.group("day")
             date_value = raw_day if raw_day.count("/") == 2 else f"{raw_day}/{year}"
-            occurred_on = parse_date(date_value)
+            purchase_date = parse_date(date_value)
+            description = match.group("description").strip()
+            installment_number, total_installments = self._installments(description)
+            occurred_on = (
+                self._add_months(purchase_date, installment_number)
+                if installment_number is not None
+                else purchase_date
+            )
             raw_amount = match.group("amount")
             amount = parse_money(raw_amount)
             if amount > 0:
@@ -100,7 +109,10 @@ class BradescoPDFParser:
                     "external_id": external_id,
                     "account_id": self.account_id,
                     "date": occurred_on.isoformat(),
-                    "description": match.group("description").strip(),
+                    "description": description,
+                    "purchase_date": purchase_date.isoformat(),
+                    "installment_number": installment_number,
+                    "total_installments": total_installments,
                     "amount": str(amount),
                     "direction": "debit" if amount < 0 else "credit",
                     "kind": "expense" if amount < 0 else "income",
@@ -108,10 +120,31 @@ class BradescoPDFParser:
                         "source_name": source_name,
                         "page": page_number,
                         "line": line,
+                        "purchase_date": purchase_date.isoformat(),
+                        "installment_month_offset": installment_number or 0,
                     },
                 }
             )
         return records
+
+    @classmethod
+    def _installments(cls, description: str) -> tuple[int | None, int | None]:
+        match = cls.installment_pattern.search(description)
+        if match is None:
+            return None, None
+        current, total = (int(value) for value in (match.groups()[:2] if match.group(1) else match.groups()[2:]))
+        if not 1 <= current <= total:
+            return None, None
+        return current, total
+
+    @staticmethod
+    def _add_months(purchase_date: date, months: int) -> date:
+        """Competência solicitada: mês da compra + número da parcela (inclusive a primeira)."""
+        absolute_month = purchase_date.year * 12 + purchase_date.month - 1 + months
+        year, month_zero = divmod(absolute_month, 12)
+        month = month_zero + 1
+        day = min(purchase_date.day, monthrange(year, month)[1])
+        return date(year, month, day)
 
     @staticmethod
     def _year_from_filename(filename: str) -> int | None:

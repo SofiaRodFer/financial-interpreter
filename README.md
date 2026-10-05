@@ -38,6 +38,8 @@ Pluggy API / Meu Pluggy / PDF / CSV / manual
 - Pagamentos de fatura e transferências para a própria usuária são desconsiderados por padrão.
 - Autotransferências continuam visíveis e recebem a classificação `Autotransferências › Autotransferências › Autotransferência`.
 - A classificação pessoal e as regras da usuária têm precedência sobre sugestões externas da Pluggy.
+- Nas faturas Bradesco, a data de lançamento de uma parcela é a data original da compra mais o número da parcela em meses: `05/06`, parcela `03/05`, entra em `05/09`. A primeira parcela soma um mês. A data original fica em `data_compra`, junto do número e do total de parcelas; em meses menores, usa-se o último dia válido.
+- Para corrigir faturas Bradesco já importadas, envie novamente o mesmo PDF em **Importar dados**. O app salva um backup antes das atualizações e mantém IDs, classificações, tags, desconsiderações e vínculos de transações juntadas/separadas. As datas das derivadas também acompanham a correção. Na próxima sincronização com o Sheets, as linhas existentes são atualizadas pelo mesmo ID, sem duplicação.
 - Os dados financeiros ficam no computador: banco SQLite, perfil do navegador e credenciais não são enviados a serviços de IA.
 
 ## Requisitos
