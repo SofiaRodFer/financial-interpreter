@@ -54,6 +54,10 @@ from .modules.finance.exclusion_rule_management import (
     ExclusionRuleNotFound,
     InvalidExclusionRule,
 )
+from .modules.finance.manual_template_management import (
+    ManualTemplateManagementService,
+    ManualTemplateValidationError,
+)
 from .modules.finance.manual_transaction import (
     ManualTransactionService,
     ManualTransactionValidationError,
@@ -401,6 +405,7 @@ def create_app(
         transaction_rule_application_service,
         manual_category_path,
     )
+    manual_template_service = ManualTemplateManagementService(store)
 
     def repair_legacy_manual_classifications() -> int:
         """Completa lançamentos criados quando templates salvavam só a folha."""
@@ -1007,34 +1012,26 @@ def create_app(
 
     @app.get("/api/manual-templates")
     def manual_templates():
-        return {"items": [_serialize_template(item) for item in store.list_manual_templates()]}
+        return {"items": [_serialize_template(item) for item in manual_template_service.list()]}
 
     @app.post("/api/manual-templates")
     def create_manual_template(request: ManualTemplateRequest):
-        name = request.name.strip()
-        description = request.description.strip()
-        account_id = request.account_id.strip() or "manual"
-        direction = request.direction.strip().lower()
-        if not name:
-            raise HTTPException(status_code=400, detail="Informe um nome para o template")
-        if not description:
-            raise HTTPException(status_code=400, detail="Informe uma descrição")
-        if direction not in {"debit", "credit"}:
-            raise HTTPException(status_code=400, detail="Tipo de lançamento inválido")
-        template = ManualTemplate.create(
-            name=name,
-            occurred_on=request.date,
-            description=description,
-            direction=direction,
-            account_id=account_id,
-            category=request.category.strip() if request.category and request.category.strip() else None,
-        )
-        store.save_manual_template(template)
+        try:
+            template = manual_template_service.create(
+                name=request.name,
+                occurred_on=request.date,
+                description=request.description,
+                direction=request.direction,
+                account_id=request.account_id,
+                category=request.category,
+            )
+        except ManualTemplateValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return _serialize_template(template)
 
     @app.delete("/api/manual-templates/{template_id}")
     def delete_manual_template(template_id: str):
-        if not store.delete_manual_template(template_id):
+        if not manual_template_service.delete(template_id):
             raise HTTPException(status_code=404, detail="Template não encontrado")
         return {"status": "deleted"}
 

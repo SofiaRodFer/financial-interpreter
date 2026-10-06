@@ -7,6 +7,7 @@ from typing import Any, Protocol
 
 from ...classification_rules import ClassificationRule, ExclusionRule
 from ...domain import Transaction
+from ...manual_templates import ManualTemplate
 from ...sheet_history import HistoricalEntry, HistoryParseResult
 from .account_persistence import AccountPersistenceRepository
 
@@ -43,6 +44,16 @@ class ManualTransactionRepository(AccountPersistenceRepository, Protocol):
     """Persistence required to create a user-entered transaction."""
 
     def upsert(self, transaction: Transaction, *, preserve_local: bool = True) -> None: ...
+
+
+class ManualTemplateRepository(Protocol):
+    """CRUD operations required by reusable manual transaction templates."""
+
+    def list_manual_templates(self) -> list[ManualTemplate]: ...
+
+    def save_manual_template(self, template: ManualTemplate) -> None: ...
+
+    def delete_manual_template(self, template_id: str) -> bool: ...
 
 
 class TransactionRuleRepository(Protocol):
