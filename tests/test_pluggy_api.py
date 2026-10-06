@@ -1,11 +1,164 @@
+import io
+import json
 import unittest
 from datetime import date
 from decimal import Decimal
+from email.message import Message
+from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 
-from financial_interpreter.connectors.pluggy_api import PluggyApiConnector
+from financial_interpreter.connectors.pluggy_api import (
+    PluggyApiConfig,
+    PluggyApiConnector,
+    PluggyApiError,
+)
+
+
+def response(payload: dict):
+    return io.BytesIO(json.dumps(payload).encode("utf-8"))
+
+
+def http_error(status: int, *, retry_after: str | None = None) -> HTTPError:
+    headers = Message()
+    if retry_after:
+        headers["Retry-After"] = retry_after
+    return HTTPError(
+        "https://api.pluggy.ai/accounts",
+        status,
+        "temporary test response",
+        headers,
+        io.BytesIO(b'{"message":"test error"}'),
+    )
+
+
+def connector() -> PluggyApiConnector:
+    return PluggyApiConnector(
+        PluggyApiConfig(
+            api_url="https://api.pluggy.ai",
+            client_id="test-client",
+            client_secret="test-secret",
+            item_ids=(),
+        )
+    )
 
 
 class PluggyApiTests(unittest.TestCase):
+    def test_retries_transient_server_error_with_bounded_backoff(self):
+        with (
+            patch(
+                "financial_interpreter.connectors.pluggy_api.urlopen",
+                side_effect=[http_error(503), response({"results": []})],
+            ) as open_url,
+            patch("financial_interpreter.connectors.pluggy_api.time.sleep") as sleep,
+        ):
+            payload = connector()._request("GET", "/accounts")
+
+        self.assertEqual(payload, {"results": []})
+        self.assertEqual(open_url.call_count, 2)
+        sleep.assert_called_once_with(0.5)
+
+    def test_honors_numeric_retry_after_for_rate_limit(self):
+        with (
+            patch(
+                "financial_interpreter.connectors.pluggy_api.urlopen",
+                side_effect=[
+                    http_error(429, retry_after="2"),
+                    response({"results": []}),
+                ],
+            ),
+            patch("financial_interpreter.connectors.pluggy_api.time.sleep") as sleep,
+        ):
+            payload = connector()._request("GET", "/accounts")
+
+        self.assertEqual(payload, {"results": []})
+        sleep.assert_called_once_with(2.0)
+
+    def test_honors_http_date_retry_after(self):
+        with (
+            patch(
+                "financial_interpreter.connectors.pluggy_api.urlopen",
+                side_effect=[
+                    http_error(503, retry_after="Wed, 21 Oct 2015 07:28:00 GMT"),
+                    response({"results": []}),
+                ],
+            ),
+            patch("financial_interpreter.connectors.pluggy_api.time.sleep") as sleep,
+        ):
+            payload = connector()._request("GET", "/accounts")
+
+        self.assertEqual(payload, {"results": []})
+        sleep.assert_called_once_with(0.0)
+
+    def test_retries_transient_transport_error(self):
+        with (
+            patch(
+                "financial_interpreter.connectors.pluggy_api.urlopen",
+                side_effect=[URLError("temporary test failure"), response({"ok": True})],
+            ) as open_url,
+            patch("financial_interpreter.connectors.pluggy_api.time.sleep") as sleep,
+        ):
+            payload = connector()._request("GET", "/accounts")
+
+        self.assertEqual(payload, {"ok": True})
+        self.assertEqual(open_url.call_count, 2)
+        sleep.assert_called_once_with(0.5)
+
+    def test_retries_timeout_before_reporting_failure(self):
+        with (
+            patch(
+                "financial_interpreter.connectors.pluggy_api.urlopen",
+                side_effect=[TimeoutError("temporary test timeout"), response({"ok": True})],
+            ) as open_url,
+            patch("financial_interpreter.connectors.pluggy_api.time.sleep") as sleep,
+        ):
+            payload = connector()._request("GET", "/accounts")
+
+        self.assertEqual(payload, {"ok": True})
+        self.assertEqual(open_url.call_count, 2)
+        sleep.assert_called_once_with(0.5)
+
+    def test_does_not_retry_permanent_client_error(self):
+        with (
+            patch(
+                "financial_interpreter.connectors.pluggy_api.urlopen",
+                side_effect=http_error(400),
+            ) as open_url,
+            patch("financial_interpreter.connectors.pluggy_api.time.sleep") as sleep,
+        ):
+            with self.assertRaisesRegex(PluggyApiError, "HTTP 400: test error"):
+                connector()._request("GET", "/accounts")
+
+        self.assertEqual(open_url.call_count, 1)
+        sleep.assert_not_called()
+
+    def test_respects_retry_after_longer_than_local_wait_budget(self):
+        with (
+            patch(
+                "financial_interpreter.connectors.pluggy_api.urlopen",
+                side_effect=http_error(429, retry_after="30"),
+            ) as open_url,
+            patch("financial_interpreter.connectors.pluggy_api.time.sleep") as sleep,
+        ):
+            with self.assertRaisesRegex(PluggyApiError, "HTTP 429: test error"):
+                connector()._request("GET", "/accounts")
+
+        self.assertEqual(open_url.call_count, 1)
+        sleep.assert_not_called()
+
+    def test_caps_transient_retries_at_three_total_attempts(self):
+        with (
+            patch(
+                "financial_interpreter.connectors.pluggy_api.urlopen",
+                side_effect=[http_error(503), http_error(503), http_error(503)],
+            ) as open_url,
+            patch("financial_interpreter.connectors.pluggy_api.time.sleep") as sleep,
+        ):
+            with self.assertRaisesRegex(PluggyApiError, "HTTP 503: test error"):
+                connector()._request("GET", "/accounts")
+
+        self.assertEqual(open_url.call_count, 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.5, 1.0])
+
     def test_maps_bank_transaction_using_exact_decimal_amount(self):
         record = PluggyApiConnector._transaction_record(
             {

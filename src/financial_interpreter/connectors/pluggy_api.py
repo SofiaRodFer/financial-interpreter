@@ -3,15 +3,24 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import time
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
+from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 from ..normalization import LOCAL_TIMEZONE
+
+_REQUEST_TIMEOUT_SECONDS = 60
+_REQUEST_MAX_ATTEMPTS = 3
+_REQUEST_RETRY_BASE_SECONDS = 0.5
+_REQUEST_RETRY_MAX_SECONDS = 2.0
+_REQUEST_RETRY_AFTER_MAX_SECONDS = 10.0
+_RETRYABLE_HTTP_STATUSES = {408, 425, 429, 500, 502, 503, 504}
 
 
 class PluggyApiError(RuntimeError):
@@ -456,19 +465,65 @@ class PluggyApiConnector:
         if api_key:
             headers["X-API-KEY"] = api_key
         request = Request(url, data=data, headers=headers, method=method)
-        try:
-            with urlopen(request, timeout=60) as response:
-                payload = json.load(response)
-        except HTTPError as exc:
-            detail = self._error_detail(exc)
-            raise PluggyApiError(f"Pluggy API respondeu HTTP {exc.code}: {detail}") from exc
-        except URLError as exc:
-            raise PluggyApiError(f"Não foi possível acessar a API do Pluggy: {exc.reason}") from exc
-        except TimeoutError as exc:
-            raise PluggyApiError("A API do Pluggy demorou mais que o limite configurado") from exc
+        for attempt in range(_REQUEST_MAX_ATTEMPTS):
+            try:
+                with urlopen(request, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
+                    payload = json.load(response)
+                break
+            except HTTPError as exc:
+                delay = self._retry_delay(exc, attempt)
+                if delay is None:
+                    detail = self._error_detail(exc)
+                    raise PluggyApiError(
+                        f"Pluggy API respondeu HTTP {exc.code}: {detail}"
+                    ) from exc
+                exc.close()
+                time.sleep(delay)
+            except URLError as exc:
+                if attempt + 1 >= _REQUEST_MAX_ATTEMPTS:
+                    raise PluggyApiError(
+                        f"Não foi possível acessar a API do Pluggy: {exc.reason}"
+                    ) from exc
+                time.sleep(self._retry_delay(None, attempt))
+            except TimeoutError as exc:
+                if attempt + 1 >= _REQUEST_MAX_ATTEMPTS:
+                    raise PluggyApiError(
+                        "A API do Pluggy demorou mais que o limite configurado"
+                    ) from exc
+                time.sleep(self._retry_delay(None, attempt))
         if not isinstance(payload, dict):
             raise PluggyApiError("A API do Pluggy retornou um formato inesperado")
         return payload
+
+    @staticmethod
+    def _retry_delay(error: HTTPError | None, attempt: int) -> float | None:
+        if attempt + 1 >= _REQUEST_MAX_ATTEMPTS:
+            return None
+        backoff = min(
+            _REQUEST_RETRY_BASE_SECONDS * (2**attempt),
+            _REQUEST_RETRY_MAX_SECONDS,
+        )
+        if error is None:
+            return backoff
+        if error.code not in _RETRYABLE_HTTP_STATUSES:
+            return None
+
+        retry_after = error.headers.get("Retry-After") if error.headers else None
+        if not retry_after:
+            return backoff
+        try:
+            delay = float(retry_after)
+        except ValueError:
+            try:
+                retry_at = parsedate_to_datetime(retry_after)
+            except (TypeError, ValueError, OverflowError):
+                return backoff
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=UTC)
+            delay = (retry_at - datetime.now(UTC)).total_seconds()
+        if delay > _REQUEST_RETRY_AFTER_MAX_SECONDS:
+            return None
+        return max(0.0, delay)
 
     @staticmethod
     def _error_detail(error: HTTPError) -> str:
