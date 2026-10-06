@@ -745,10 +745,6 @@ def create_app(
         end: date | None = Query(default=None),
         include_suggestions: bool = Query(default=True),
     ):
-        account_aliases = {
-            account["account_id"]: account.get("alias")
-            for account in store.list_accounts()
-        }
         items = []
         for entry in transaction_listing_service.list_transactions(
             start,
@@ -758,7 +754,9 @@ def create_app(
             item = entry.transaction
             serialized = _serialize(
                 item,
-                account_alias=account_aliases.get(item.account_id, _NO_ALIAS_OVERRIDE),
+                account_alias=(
+                    entry.account_alias if entry.account_exists else _NO_ALIAS_OVERRIDE
+                ),
             )
             serialized["smart_suggestions"] = entry.smart_suggestions
             items.append(serialized)

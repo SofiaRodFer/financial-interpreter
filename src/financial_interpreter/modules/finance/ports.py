@@ -24,6 +24,12 @@ class TransactionQueryRepository(Protocol):
     ) -> list[Transaction]: ...
 
 
+class TransactionListingRepository(TransactionQueryRepository, Protocol):
+    """Financial listing reads, including account aliases used for display."""
+
+    def list_accounts(self) -> list[dict[str, Any]]: ...
+
+
 class TransactionAnalysisRepository(Protocol):
     """Financial history and snapshots required by the analysis use case."""
 

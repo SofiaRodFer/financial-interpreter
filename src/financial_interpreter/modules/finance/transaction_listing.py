@@ -6,13 +6,15 @@ from typing import Any
 
 from ...category_suggestions import suggest_categories
 from ...domain import Transaction
-from .ports import TransactionQueryRepository
+from .ports import TransactionListingRepository
 
 
 @dataclass(frozen=True)
 class ListedTransaction:
     transaction: Transaction
     smart_suggestions: list[dict[str, Any]]
+    account_alias: str | None
+    account_exists: bool
 
 
 class TransactionListingService:
@@ -20,7 +22,7 @@ class TransactionListingService:
 
     def __init__(
         self,
-        repository: TransactionQueryRepository,
+        repository: TransactionListingRepository,
         category_catalog: dict[str, dict[str, list[str]]],
     ) -> None:
         self.repository = repository
@@ -36,6 +38,9 @@ class TransactionListingService:
         # Suggestions compare visible rows against full stored history, just as
         # the existing API did. Skipping them avoids the additional history scan.
         history = self.repository.list() if include_suggestions else []
+        accounts = {
+            item["account_id"]: item for item in self.repository.list_accounts()
+        }
         listed: list[ListedTransaction] = []
         for transaction in self.repository.list(start, end):
             if transaction.status in {"consolidated", "split"}:
@@ -52,5 +57,13 @@ class TransactionListingService:
                     self.category_catalog,
                     limit=1,
                 )
-            listed.append(ListedTransaction(transaction, suggestions))
+            account = accounts.get(transaction.account_id)
+            listed.append(
+                ListedTransaction(
+                    transaction=transaction,
+                    smart_suggestions=suggestions,
+                    account_alias=account.get("alias") if account else None,
+                    account_exists=account is not None,
+                )
+            )
         return listed

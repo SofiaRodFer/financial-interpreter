@@ -25,9 +25,11 @@ def transaction(identifier: str, description: str, **values) -> Transaction:
 
 
 class InMemoryTransactionQueries:
-    def __init__(self, items: list[Transaction]) -> None:
+    def __init__(self, items: list[Transaction], accounts=None) -> None:
         self.items = items
+        self.accounts = list(accounts or [])
         self.calls: list[tuple[date | None, date | None]] = []
+        self.account_reads = 0
 
     def list(self, start=None, end=None, *, include_replaced=False):
         self.calls.append((start, end))
@@ -37,6 +39,10 @@ class InMemoryTransactionQueries:
             if (start is None or item.occurred_on >= start)
             and (end is None or item.occurred_on <= end)
         ]
+
+    def list_accounts(self):
+        self.account_reads += 1
+        return self.accounts
 
 
 def test_listing_uses_full_history_hides_consolidated_and_adds_suggestions():
@@ -51,13 +57,19 @@ def test_listing_uses_full_history_hides_consolidated_and_adds_suggestions():
     )
     target = transaction("target", "Bistek loja 12", merchant_name="Bistek")
     consolidated = transaction("joined", "Compra consolidada", status="consolidated")
-    repository = InMemoryTransactionQueries([known, target, consolidated])
+    repository = InMemoryTransactionQueries(
+        [known, target, consolidated],
+        [{"account_id": "card", "alias": "Cartão principal"}],
+    )
     service = TransactionListingService(repository, CATALOG)
 
     result = service.list_transactions(START, END)
 
     assert repository.calls == [(None, None), (START, END)]
     assert [item.transaction.id for item in result] == ["known", "target"]
+    assert repository.account_reads == 1
+    assert result[0].account_alias == "Cartão principal"
+    assert result[0].account_exists is True
     assert result[0].smart_suggestions == []
     assert result[1].smart_suggestions[0]["transaction_subcategory"] == "Supermercado"
 
@@ -75,3 +87,18 @@ def test_listing_can_skip_history_query_and_suggestion_calculation():
     suggest.assert_not_called()
     assert repository.calls == [(START, END)]
     assert result[0].smart_suggestions == []
+    assert result[0].account_exists is False
+
+
+def test_listing_distinguishes_account_without_alias_from_missing_account():
+    target = transaction("target", "Bistek loja 12")
+    repository = InMemoryTransactionQueries(
+        [target],
+        [{"account_id": "card", "alias": None}],
+    )
+    service = TransactionListingService(repository, CATALOG)
+
+    result = service.list_transactions(START, END, include_suggestions=False)
+
+    assert result[0].account_exists is True
+    assert result[0].account_alias is None
