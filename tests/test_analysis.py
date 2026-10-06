@@ -114,6 +114,37 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(portfolio["maturities"][0]["name"], "LCI")
         self.assertEqual(result["current"]["investments"]["portfolio_change"], "750.00")
 
+    def test_account_reported_balances_are_visible_but_not_double_counted(self):
+        result = analyze_periods(
+            [],
+            start=date(2026, 10, 1),
+            end=date(2026, 10, 6),
+            investment_snapshots=[
+                {
+                    "investment_id": "cdb",
+                    "captured_on": "2026-10-06",
+                    "balance": "1000",
+                    "type": "FIXED_INCOME",
+                    "investment_status": "ACTIVE",
+                },
+                {
+                    "investment_id": "pluggy-account:account-1:pocket",
+                    "captured_on": "2026-10-06",
+                    "balance": "250",
+                    "currency": "BRL",
+                    "type": "ACCOUNT_BALANCE",
+                    "subtype": "RESERVED_BALANCE",
+                    "investment_status": "ACTIVE",
+                    "raw_json": '{"snapshot_kind":"account_reported_balance","reported_kind":"reserved_balance","account_name":"Conta Nubank"}',
+                },
+            ],
+        )["current"]["investments"]
+
+        self.assertEqual(result["portfolio"]["balance"], "1000.00")
+        self.assertEqual(result["portfolio"]["asset_count"], 1)
+        self.assertEqual(result["account_reported_balances"]["balance"], "250.00")
+        self.assertEqual(result["account_reported_balances"]["positions"][0]["account_name"], "Conta Nubank")
+
     def test_portfolio_ignores_withdrawn_positions_and_caps_withdrawal_at_balance(self):
         result = analyze_periods(
             [],

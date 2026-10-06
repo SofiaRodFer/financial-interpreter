@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -33,6 +34,8 @@ class PluggyApiSyncResult:
     message: str = ""
     accounts: list[dict[str, Any]] = field(default_factory=list)
     investments: list[dict[str, Any]] = field(default_factory=list)
+    account_investments: list[dict[str, Any]] = field(default_factory=list)
+    account_item_ids: tuple[str, ...] = ()
 
 
 class PluggyApiConnector:
@@ -42,24 +45,37 @@ class PluggyApiConnector:
         self.config = config
 
     async def sync(self) -> PluggyApiSyncResult:
-        records, accounts, investments = await asyncio.to_thread(self._collect)
+        records, accounts, investments, account_investments = await asyncio.to_thread(self._collect)
         if not records:
             raise PluggyApiError("A API do Pluggy não retornou transações")
-        return PluggyApiSyncResult(status="synchronized", records=records, accounts=accounts, investments=investments)
+        return PluggyApiSyncResult(
+            status="synchronized",
+            records=records,
+            accounts=accounts,
+            investments=investments,
+            account_investments=account_investments,
+            account_item_ids=self.config.item_ids,
+        )
 
     async def test_connection(self) -> dict[str, str]:
         await asyncio.to_thread(self._authenticate)
         return {"status": "ok", "message": "Credenciais aceitas pela API do Pluggy"}
 
-    def _collect(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    def _collect(
+        self,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
         api_key = self._authenticate()
         records: list[dict[str, Any]] = []
         accounts: list[dict[str, Any]] = []
         investments: list[dict[str, Any]] = []
+        account_investments: list[dict[str, Any]] = []
         for item_id in self.config.item_ids:
             item_accounts = self._list_accounts(api_key, item_id)
             for account in item_accounts:
                 accounts.append(self._account_record(item_id, account))
+                account_investments.extend(
+                    self._account_investment_records(item_id, account)
+                )
                 records.extend(self._list_transactions(api_key, item_id, account))
             # Alguns conectores não oferecem investimentos. Isso não pode
             # impedir a sincronização bancária de uma conexão válida.
@@ -67,7 +83,7 @@ class PluggyApiConnector:
                 investments.extend(self._list_investments(api_key, item_id))
             except PluggyApiError:
                 pass
-        return records, accounts, investments
+        return records, accounts, investments, account_investments
 
     def _authenticate(self) -> str:
         payload = self._request(
@@ -187,6 +203,137 @@ class PluggyApiConnector:
             "updated_at": PluggyApiConnector._timestamp_value(investment.get("updatedAt") or investment.get("date")),
             "raw": investment,
         }
+
+    @staticmethod
+    def _account_investment_records(
+        item_id: str,
+        account: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        """Map investment amounts exposed on account resources, separately.
+
+        Pluggy reports named reserved balances (for example, savings pockets)
+        and automatically invested balances on /accounts. These are account
+        aggregates and can overlap with the instrument-level /investments feed,
+        so downstream analysis must display them separately from that portfolio.
+        """
+        account_id = str(account.get("id") or account.get("accountId") or "").strip()
+        if not account_id:
+            return []
+
+        bank_data = account.get("bankData")
+        bank_data = bank_data if isinstance(bank_data, dict) else {}
+        currency = str(account.get("currencyCode") or "BRL").upper()
+        account_name = str(
+            account.get("marketingName") or account.get("name") or "Conta Pluggy"
+        )
+        institution = account.get("institution")
+        if isinstance(institution, dict):
+            institution = institution.get("name")
+        institution = str(institution or "") or None
+        updated_at = PluggyApiConnector._timestamp_value(account.get("updatedAt"))
+        results: list[dict[str, Any]] = []
+
+        def add_record(
+            kind: str,
+            name: str,
+            balance: Decimal,
+            raw_detail: Any,
+            stable_key: str | None = None,
+        ) -> None:
+            if balance <= 0:
+                return
+            suffix = hashlib.sha256(
+                f"{account_id}\0{kind}\0{stable_key or name}".encode()
+            ).hexdigest()[:20]
+            results.append(
+                {
+                    "investment_id": f"pluggy-account:{account_id}:{suffix}",
+                    "item_id": item_id,
+                    "name": name,
+                    "type": "ACCOUNT_BALANCE",
+                    "subtype": kind.upper(),
+                    "institution": institution,
+                    "balance": str(balance),
+                    "currency": currency,
+                    "amount_withdrawal": None,
+                    "investment_status": "ACTIVE",
+                    "updated_at": updated_at,
+                    "raw": {
+                        "snapshot_kind": "account_reported_balance",
+                        "reported_kind": kind,
+                        "account_name": account_name,
+                        "account_id": account_id,
+                        "balance_detail": raw_detail,
+                    },
+                }
+            )
+
+        reserved_balances = bank_data.get("reservedBalances")
+        if not isinstance(reserved_balances, list):
+            reserved_balances = account.get("reservedBalances")
+        if isinstance(reserved_balances, list):
+            for index, reserved in enumerate(reserved_balances):
+                if not isinstance(reserved, dict):
+                    continue
+                amounts = reserved.get("availableAmounts")
+                total = Decimal(0)
+                if isinstance(amounts, list):
+                    for amount in amounts:
+                        if not isinstance(amount, dict) or amount.get("amount") is None:
+                            continue
+                        try:
+                            total += Decimal(str(amount["amount"]))
+                        except (InvalidOperation, TypeError, ValueError):
+                            continue
+                if total <= 0:
+                    for key in ("balance", "amount", "availableAmount"):
+                        if reserved.get(key) is None:
+                            continue
+                        try:
+                            total = Decimal(str(reserved[key]))
+                        except (InvalidOperation, TypeError, ValueError):
+                            total = Decimal(0)
+                        break
+                name = str(reserved.get("name") or f"Saldo reservado {index + 1}")
+                stable_key = str(reserved.get("id") or f"{index}:{name}")
+                add_record("reserved_balance", name, total, reserved, stable_key)
+
+        automatically_invested = bank_data.get("automaticallyInvestedBalance")
+        if automatically_invested is None:
+            automatically_invested = account.get("automaticallyInvestedBalance")
+        if automatically_invested is not None:
+            try:
+                auto_balance = Decimal(str(automatically_invested))
+            except (InvalidOperation, TypeError, ValueError):
+                auto_balance = Decimal(0)
+            add_record(
+                "automatically_invested",
+                f"Aplicação automática · {account_name}",
+                auto_balance,
+                {"automaticallyInvestedBalance": automatically_invested},
+            )
+
+        account_type = str(account.get("type") or "").upper()
+        account_subtype = str(account.get("subtype") or "").upper()
+        name_text = f"{account.get('name') or ''} {account.get('marketingName') or ''}".casefold()
+        is_investment_account = (
+            account_type in {"INVESTMENT", "INVESTMENT_ACCOUNT"}
+            or account_subtype in {"INVESTMENT", "INVESTMENT_ACCOUNT", "INVESTMENTS"}
+            or "conta investimento" in name_text
+            or "conta de investimento" in name_text
+            or "investment account" in name_text
+        )
+        if is_investment_account and not results:
+            raw_balance = account.get("balance")
+            if raw_balance is None:
+                raw_balance = bank_data.get("closingBalance")
+            try:
+                balance = Decimal(str(raw_balance or "0"))
+            except (InvalidOperation, TypeError, ValueError):
+                balance = Decimal(0)
+            add_record("investment_account", account_name, balance, {"balance": raw_balance})
+
+        return results
 
     @staticmethod
     def _transaction_record(

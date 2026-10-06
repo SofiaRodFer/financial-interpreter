@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
+from collections.abc import Iterable
 from datetime import date
 from decimal import Decimal
-from typing import Any, Iterable
+from typing import Any
 
 from .domain import Transaction, money, normalize_description
-
 
 AUTO_TRANSFER = "AUTOTRANSFERENCIA"
 NO_CATEGORY = "Sem categoria"
@@ -24,6 +25,85 @@ def _share(value: Decimal, total: Decimal) -> float:
     if not total:
         return 0.0
     return round(float(value / total * Decimal("100")), 2)
+
+
+def _snapshot_raw(snapshot: dict[str, Any]) -> dict[str, Any]:
+    raw = snapshot.get("raw_json", snapshot.get("raw", {}))
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _is_account_reported_balance(snapshot: dict[str, Any]) -> bool:
+    return _snapshot_raw(snapshot).get("snapshot_kind") == "account_reported_balance"
+
+
+def _account_reported_balances_at(
+    snapshots: Iterable[dict[str, Any]], end: date
+) -> dict[str, Any]:
+    """Returns Pluggy account summaries separately to prevent double counting."""
+    latest: dict[str, dict[str, Any]] = {}
+    for snapshot in snapshots:
+        if not _is_account_reported_balance(snapshot):
+            continue
+        captured_raw = str(snapshot.get("captured_on") or "")
+        try:
+            if date.fromisoformat(captured_raw) > end:
+                continue
+        except ValueError:
+            continue
+        investment_id = str(snapshot.get("investment_id") or "")
+        previous = latest.get(investment_id)
+        if investment_id and (previous is None or str(previous.get("captured_on")) < captured_raw):
+            latest[investment_id] = snapshot
+
+    positions: list[dict[str, Any]] = []
+    totals: dict[str, Decimal] = defaultdict(lambda: Decimal(0))
+    for snapshot in latest.values():
+        try:
+            balance = Decimal(str(snapshot.get("balance") or "0"))
+        except (ArithmeticError, ValueError):
+            continue
+        status = str(snapshot.get("investment_status") or "").upper()
+        if balance <= 0 or status in {"TOTAL_WITHDRAWAL", "WITHDRAWN", "REDEEMED", "CLOSED"}:
+            continue
+        raw = _snapshot_raw(snapshot)
+        currency = str(snapshot.get("currency") or "BRL").upper()
+        totals[currency] += balance
+        positions.append(
+            {
+                "id": str(snapshot.get("investment_id")),
+                "name": str(snapshot.get("name") or "Saldo de investimento"),
+                "type": str(snapshot.get("type") or "ACCOUNT_BALANCE"),
+                "subtype": snapshot.get("subtype"),
+                "reported_kind": raw.get("reported_kind"),
+                "account_name": raw.get("account_name"),
+                "institution": snapshot.get("institution"),
+                "balance": _money(balance),
+                "currency": currency,
+            }
+        )
+    return {
+        "balance": _money(totals.get("BRL", Decimal(0))),
+        "balances_by_currency": [
+            {"currency": currency, "balance": _money(value)}
+            for currency, value in sorted(totals.items())
+        ],
+        "position_count": len(positions),
+        "snapshot_date": max(
+            (str(snapshot.get("captured_on")) for snapshot in latest.values()),
+            default=None,
+        ),
+        "available": bool(positions),
+        "positions": sorted(
+            positions,
+            key=lambda item: Decimal(item["balance"]),
+            reverse=True,
+        ),
+    }
 
 
 def _category_value(transaction: Transaction, level: str) -> str:
@@ -176,6 +256,8 @@ def _portfolio_at(snapshots: Iterable[dict[str, Any]], end: date) -> dict[str, A
     maturities: list[dict[str, Any]] = []
     active_snapshots: list[dict[str, Any]] = []
     for snapshot in latest.values():
+        if _is_account_reported_balance(snapshot):
+            continue
         try:
             position_balance = Decimal(str(snapshot.get("balance") or "0"))
         except (ArithmeticError, ValueError):
@@ -393,9 +475,15 @@ def analyze_periods(
         )
     current_portfolio = _portfolio_at(snapshots, end)
     current["investments"]["portfolio"] = current_portfolio
+    current["investments"]["account_reported_balances"] = _account_reported_balances_at(
+        snapshots, end
+    )
     if comparison is not None and compare_end is not None:
         comparison_portfolio = _portfolio_at(snapshots, compare_end)
         comparison["investments"]["portfolio"] = comparison_portfolio
+        comparison["investments"]["account_reported_balances"] = _account_reported_balances_at(
+            snapshots, compare_end
+        )
         if current_portfolio["available"] and comparison_portfolio["available"]:
             current["investments"]["portfolio_change"] = _money(
                 Decimal(current_portfolio["balance"]) - Decimal(comparison_portfolio["balance"])

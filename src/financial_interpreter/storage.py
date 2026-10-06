@@ -1355,13 +1355,58 @@ class TransactionStore:
         self,
         investments: Iterable[dict[str, Any]],
         *,
+        account_investments: Iterable[dict[str, Any]] | None = None,
+        account_item_ids: Iterable[str] | None = None,
         captured_on: date | None = None,
     ) -> None:
-        snapshot_date = (captured_on or date.today()).isoformat()
+        snapshot_date = (captured_on or datetime.now().astimezone().date()).isoformat()
         rows = list(investments)
-        if not rows:
-            return
+        account_rows = list(account_investments or [])
         with self._connect() as connection:
+            # A successful account scan is also a full inventory refresh for
+            # account-reported balances. Record zero snapshots for pockets or
+            # automatic investments no longer returned, rather than leaving
+            # their previous positive value as the latest forever.
+            if account_investments is not None and account_item_ids is not None:
+                scanned_items = {str(item_id) for item_id in account_item_ids if item_id}
+                latest_account_rows: dict[str, sqlite3.Row] = {}
+                existing = connection.execute(
+                    """
+                    SELECT * FROM investment_snapshots
+                    WHERE investment_id LIKE 'pluggy-account:%' AND captured_on <= ?
+                    ORDER BY captured_on DESC
+                    """,
+                    (snapshot_date,),
+                ).fetchall()
+                for previous in existing:
+                    investment_id = str(previous["investment_id"])
+                    if investment_id not in latest_account_rows and str(previous["item_id"]) in scanned_items:
+                        latest_account_rows[investment_id] = previous
+                current_ids = {str(item.get("investment_id") or "") for item in account_rows}
+                for investment_id, previous in latest_account_rows.items():
+                    if investment_id in current_ids:
+                        continue
+                    status = str(previous["investment_status"] or "").upper()
+                    if status in {"TOTAL_WITHDRAWAL", "WITHDRAWN", "REDEEMED", "CLOSED"}:
+                        continue
+                    raw = json.loads(previous["raw_json"] or "{}")
+                    raw["snapshot_kind"] = "account_reported_balance"
+                    raw["closed_by_account_refresh"] = True
+                    account_rows.append(
+                        {
+                            **dict(previous),
+                            "balance": "0",
+                            "amount_profit": "0",
+                            "amount_withdrawal": "0",
+                            "investment_status": "CLOSED",
+                            "updated_at": datetime.now().astimezone().isoformat(),
+                            "raw": raw,
+                        }
+                    )
+
+            rows.extend(account_rows)
+            if not rows:
+                return
             connection.executemany(
                 """
                 INSERT INTO investment_snapshots (
@@ -1394,7 +1439,14 @@ class TransactionStore:
                         item.get("issuer"), item.get("rate"), item.get("rate_type"), item.get("fixed_annual_rate"),
                         item.get("investment_status"),
                         item.get("last_month_rate"), item.get("last_twelve_months_rate"), item.get("updated_at"),
-                        json.dumps(item.get("raw", {}), ensure_ascii=False),
+                        json.dumps(
+                            item.get("raw")
+                            if isinstance(item.get("raw"), dict)
+                            else json.loads(item["raw_json"] or "{}")
+                            if item.get("raw_json")
+                            else {},
+                            ensure_ascii=False,
+                        ),
                     )
                     for item in rows
                 ],

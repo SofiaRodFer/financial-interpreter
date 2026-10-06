@@ -126,3 +126,51 @@ class PluggyApiTests(unittest.TestCase):
         self.assertEqual(record["institution"], "PicPay")
         self.assertEqual(record["due_date"], "2027-09-06T21:00:00-03:00")
         self.assertEqual(record["rate_type"], "CDI")
+
+    def test_maps_cofrinho_and_automatically_invested_account_balances(self):
+        records = PluggyApiConnector._account_investment_records(
+            "item-1",
+            {
+                "id": "account-1",
+                "type": "BANK",
+                "subtype": "CHECKING_ACCOUNT",
+                "name": "Conta corrente",
+                "marketingName": "Conta PicPay",
+                "currencyCode": "BRL",
+                "updatedAt": "2026-10-06T12:00:00.000Z",
+                "bankData": {
+                    "automaticallyInvestedBalance": "2154.46",
+                    "hasReservedBalance": True,
+                    "reservedBalances": [
+                        {
+                            "name": "Cofrinho viagem",
+                            "availableAmounts": [
+                                {"amount": "1000.04", "remuneration": {"indexer": "CDI"}},
+                                {"amount": "25.96"},
+                            ],
+                        }
+                    ],
+                },
+            },
+        )
+
+        self.assertEqual([record["subtype"] for record in records], ["RESERVED_BALANCE", "AUTOMATICALLY_INVESTED"])
+        self.assertEqual([record["balance"] for record in records], ["1026.00", "2154.46"])
+        self.assertEqual(records[0]["raw"]["snapshot_kind"], "account_reported_balance")
+        self.assertEqual(records[0]["raw"]["reported_kind"], "reserved_balance")
+
+    def test_maps_explicit_investment_account_balance(self):
+        records = PluggyApiConnector._account_investment_records(
+            "item-1",
+            {
+                "id": "investment-account-1",
+                "type": "INVESTMENT",
+                "name": "Conta investimento",
+                "balance": "987.65",
+                "currencyCode": "BRL",
+            },
+        )
+
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["balance"], "987.65")
+        self.assertEqual(records[0]["raw"]["reported_kind"], "investment_account")

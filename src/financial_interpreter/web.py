@@ -1047,7 +1047,11 @@ def create_app(
             for account in getattr(result, "accounts", []):
                 store.save_account(account)
             if active_mode == "api":
-                store.save_investment_snapshots(getattr(result, "investments", []))
+                store.save_investment_snapshots(
+                    getattr(result, "investments", []),
+                    account_investments=getattr(result, "account_investments", None),
+                    account_item_ids=getattr(result, "account_item_ids", None),
+                )
                 # A API oficial é a única fonte canônica quando responde com
                 # sucesso. Não misture registros antigos do Playwright, pois
                 # eles podem ser cópias com data/descrição diferentes.

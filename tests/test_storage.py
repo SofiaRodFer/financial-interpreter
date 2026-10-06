@@ -13,6 +13,42 @@ from financial_interpreter.storage import TransactionStore
 
 
 class StorageTests(unittest.TestCase):
+    def test_account_investment_balances_are_snapshotted_and_closed_when_removed(self):
+        with TemporaryDirectory() as directory:
+            store = TransactionStore(Path(directory) / "db.sqlite3")
+            balance = {
+                "investment_id": "pluggy-account:account-1:pocket",
+                "item_id": "item-1",
+                "name": "Cofrinho viagem",
+                "type": "ACCOUNT_BALANCE",
+                "subtype": "RESERVED_BALANCE",
+                "balance": "250.00",
+                "currency": "BRL",
+                "investment_status": "ACTIVE",
+                "raw": {
+                    "snapshot_kind": "account_reported_balance",
+                    "reported_kind": "reserved_balance",
+                    "account_name": "Conta Nubank",
+                },
+            }
+            store.save_investment_snapshots(
+                [],
+                account_investments=[balance],
+                account_item_ids=["item-1"],
+                captured_on=date(2026, 10, 6),
+            )
+            store.save_investment_snapshots(
+                [],
+                account_investments=[],
+                account_item_ids=["item-1"],
+                captured_on=date(2026, 10, 7),
+            )
+
+            snapshots = store.list_investment_snapshots()
+            self.assertEqual(len(snapshots), 2)
+            self.assertEqual(snapshots[-1]["balance"], "0")
+            self.assertEqual(snapshots[-1]["investment_status"], "CLOSED")
+
     def test_legacy_exported_status_recovers_original_status_from_raw_payload(self):
         with TemporaryDirectory() as directory:
             store = TransactionStore(Path(directory) / "db.sqlite3")

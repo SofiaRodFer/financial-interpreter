@@ -541,13 +541,13 @@ function monthLabel(period) {
 }
 
 function investmentTypeLabel(value) {
-  return { FIXED_INCOME: "Renda fixa", EQUITY: "Ações", ETF: "ETFs", MUTUAL_FUND: "Fundos", SECURITY: "Previdência", COE: "COE", OTHER: "Outros" }[value] || value || "Outros";
+  return { FIXED_INCOME: "Renda fixa", EQUITY: "Ações", ETF: "ETFs", MUTUAL_FUND: "Fundos", SECURITY: "Previdência", COE: "COE", ACCOUNT_BALANCE: "Saldo de investimento", OTHER: "Outros" }[value] || value || "Outros";
 }
 
 function renderInvestmentList(selector, rows, emptyLabel, details) {
   const root = $(selector);
   if (!rows?.length) { root.innerHTML = `<div class="analysis-empty">${escapeHtml(emptyLabel)}</div>`; return; }
-  root.innerHTML = rows.slice(0, 10).map((item) => `<article class="investment-list-item"><div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(details(item))}</small></div><span>${amount(item.balance)}</span></article>`).join("");
+  root.innerHTML = rows.slice(0, 10).map((item) => `<article class="investment-list-item"><div><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(details(item))}</small></div><span>${amount(item.balance, item.currency || "BRL")}</span></article>`).join("");
 }
 
 function renderAnalysisTimeline(rows) {
@@ -611,6 +611,7 @@ function renderAnalysis() {
   renderRankingChart("#analysisRevenueChart", revenue.rankings?.subcategory, comparisonRevenue.rankings?.subcategory, state.analysisChartMode, "Nenhuma receita classificada neste período.");
   const investments = current.investments || {};
   const portfolio = investments.portfolio || {};
+  const accountReported = investments.account_reported_balances || {};
   $("#analysisInvestmentPortfolio").textContent = portfolio.available ? amount(portfolio.balance) : "Sem posição";
   $("#analysisInvestmentPortfolioNote").textContent = portfolio.available
     ? `${portfolio.asset_count} ativos · snapshot de ${displayDate(portfolio.snapshot_date)}${investments.portfolio_change !== null && investments.portfolio_change !== undefined ? ` · variação ${amount(investments.portfolio_change)}` : ""}`
@@ -623,6 +624,17 @@ function renderAnalysis() {
   renderRankingChart("#analysisInvestmentChart", portfolio.allocation, [], state.analysisChartMode, "Nenhuma posição de investimento no snapshot.");
   renderInvestmentList("#analysisInvestmentMaturities", portfolio.maturities, "A Pluggy não informou vencimentos de renda fixa neste snapshot.", (item) => `${investmentTypeLabel(item.type)} · vence em ${displayDate(item.due_date)}${item.issuer ? ` · ${item.issuer}` : ""}`);
   renderInvestmentList("#analysisInvestmentPositions", portfolio.positions, "Nenhuma posição disponível no snapshot.", (item) => `${investmentTypeLabel(item.type)}${item.subtype ? ` · ${item.subtype}` : ""}${item.institution ? ` · ${item.institution}` : ""}`);
+  const reportedTotals = (accountReported.balances_by_currency || []).map((entry) => amount(entry.balance, entry.currency));
+  $("#analysisAccountReportedTotal").textContent = reportedTotals.join(" · ") || "—";
+  renderInvestmentList(
+    "#analysisAccountReportedBalances",
+    accountReported.positions,
+    "A Pluggy não informou cofrinhos ou saldos aplicados nas contas neste snapshot.",
+    (item) => {
+      const kind = { reserved_balance: "Cofrinho / saldo reservado", automatically_invested: "Aplicação automática", investment_account: "Conta de investimento" }[item.reported_kind] || "Saldo da conta";
+      return `${kind}${item.account_name ? ` · ${item.account_name}` : ""}${item.institution ? ` · ${item.institution}` : ""}`;
+    },
+  );
   renderAnalysisTimeline(current.timeline);
 
   const offenders = current.offending_transactions || [];
