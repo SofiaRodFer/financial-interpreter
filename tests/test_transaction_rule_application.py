@@ -1,13 +1,18 @@
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
 from financial_interpreter.classification_rules import (
     ClassificationRule,
     ExclusionRule,
+    RuleCondition,
 )
 from financial_interpreter.domain import Transaction
 from financial_interpreter.modules.finance.rule_application import (
     TransactionRuleApplicationService,
+)
+from financial_interpreter.modules.finance.rule_reapplication import (
+    TransactionRuleReapplicationService,
 )
 from financial_interpreter.storage import TransactionStore
 
@@ -95,3 +100,44 @@ def test_removed_rules_clear_only_their_previous_automatic_decisions(tmp_path):
     assert restored.status == "pending"
     assert not restored.excluded
     assert restored.transaction_subcategory == "Supermercado"
+
+
+def test_rule_reapplication_updates_automatic_rows_and_keeps_manual_and_system(tmp_path):
+    store = TransactionStore(tmp_path / "finance.sqlite3")
+    rule = classification_rule()
+    store.save_rule(rule)
+    classified = transaction("classified", "Compra Zaffari")
+    manual = transaction(
+        "manual",
+        "Compra Zaffari pessoal",
+        category="Categoria manual",
+        classification_origin="manual",
+    )
+    system = transaction(
+        "system",
+        "Compra Zaffari transferência",
+        category="Autotransferências",
+        classification_origin="system",
+    )
+    for item in (classified, manual, system):
+        store.upsert(item)
+
+    application = TransactionRuleApplicationService(store)
+    reapplication = TransactionRuleReapplicationService(store, application)
+    assert reapplication.reapply_all() == 1
+    assert store.get("classified").classification_origin == "rule"
+    assert store.get("manual") == manual
+    assert store.get("system") == system
+
+    changed_rule = replace(
+        rule,
+        pattern="Angeloni",
+        conditions=(RuleCondition("contains", "Angeloni"),),
+    )
+    store.save_rule(changed_rule)
+    assert reapplication.reapply_all() == 1
+    assert store.get("classified").classification_origin is None
+    assert store.get("classified").category is None
+    assert store.get("manual") == manual
+    assert store.get("system") == system
+    assert reapplication.reapply_all() == 0

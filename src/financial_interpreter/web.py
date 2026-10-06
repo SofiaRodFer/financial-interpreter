@@ -44,6 +44,7 @@ from .modules.finance.classification import (
     TransactionsNotFound,
 )
 from .modules.finance.rule_application import TransactionRuleApplicationService
+from .modules.finance.rule_reapplication import TransactionRuleReapplicationService
 from .modules.finance.transaction_listing import TransactionListingService
 from .normalization import normalize_transaction
 from .secrets import MacOSKeychain, SecretStore
@@ -265,6 +266,10 @@ def create_app(
         category_catalog,
     )
     transaction_rule_application_service = TransactionRuleApplicationService(store)
+    transaction_rule_reapplication_service = TransactionRuleReapplicationService(
+        store,
+        transaction_rule_application_service,
+    )
     store.exclude_system_autotransfers()
     store.exclude_system_card_bill_payments()
     keychain = secret_store if secret_store is not None else MacOSKeychain()
@@ -405,16 +410,6 @@ def create_app(
             )
             known.add(transaction.account_id)
 
-    def reapply_rules_to_existing() -> int:
-        changed = 0
-        for transaction in store.list():
-            if transaction.classification_origin in {"manual", "system"}:
-                continue
-            updated = transaction_rule_application_service.apply([transaction])[0]
-            if updated != transaction:
-                store.upsert(updated)
-                changed += 1
-        return changed
     pluggy_was_injected = pluggy_connector is not None
     sheets_was_injected = sheets_client is not None
     pluggy_mode = "injected" if pluggy_was_injected else None
@@ -885,7 +880,7 @@ def create_app(
             None,
         )
         if existing_rule is not None:
-            affected = reapply_rules_to_existing()
+            affected = transaction_rule_reapplication_service.reapply_all()
             return {"rule": existing_rule.__dict__, "affected": affected, "created": False}
         rule = ClassificationRule.create(
             name=name,
@@ -897,7 +892,7 @@ def create_app(
             conditions=conditions,
         )
         store.save_rule(rule)
-        affected = reapply_rules_to_existing()
+        affected = transaction_rule_reapplication_service.reapply_all()
         return {"rule": rule.__dict__, "affected": affected, "created": True}
 
     @app.put("/api/classification-rules/{rule_id}")
@@ -927,14 +922,14 @@ def create_app(
             conditions=conditions,
         )
         store.save_rule(rule)
-        affected = reapply_rules_to_existing()
+        affected = transaction_rule_reapplication_service.reapply_all()
         return {"rule": rule.__dict__, "affected": affected, "updated": True}
 
     @app.delete("/api/classification-rules/{rule_id}")
     def delete_classification_rule(rule_id: str):
         if not store.delete_rule(rule_id):
             raise HTTPException(status_code=404, detail="Regra não encontrada")
-        affected = reapply_rules_to_existing()
+        affected = transaction_rule_reapplication_service.reapply_all()
         return {"status": "deleted", "affected": affected}
 
     @app.get("/api/exclusion-rules")
@@ -972,7 +967,7 @@ def create_app(
     def create_exclusion_rule(request: ExclusionRuleRequest):
         rule = create_exclusion_rule_from_request(request)
         store.save_exclusion_rule(rule)
-        return {"rule": rule.__dict__, "affected": reapply_rules_to_existing()}
+        return {"rule": rule.__dict__, "affected": transaction_rule_reapplication_service.reapply_all()}
 
     @app.put("/api/exclusion-rules/{rule_id}")
     def update_exclusion_rule(rule_id: str, request: ExclusionRuleRequest):
@@ -989,13 +984,13 @@ def create_app(
             conditions=created.conditions,
         )
         store.save_exclusion_rule(rule)
-        return {"rule": rule.__dict__, "affected": reapply_rules_to_existing()}
+        return {"rule": rule.__dict__, "affected": transaction_rule_reapplication_service.reapply_all()}
 
     @app.delete("/api/exclusion-rules/{rule_id}")
     def delete_exclusion_rule(rule_id: str):
         if not store.delete_exclusion_rule(rule_id):
             raise HTTPException(status_code=404, detail="Regra não encontrada")
-        return {"status": "deleted", "affected": reapply_rules_to_existing()}
+        return {"status": "deleted", "affected": transaction_rule_reapplication_service.reapply_all()}
 
     @app.get("/api/manual-templates")
     def manual_templates():
