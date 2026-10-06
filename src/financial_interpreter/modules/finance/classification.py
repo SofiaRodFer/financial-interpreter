@@ -187,6 +187,23 @@ class TransactionClassificationStageService:
             )
         )
 
+    def set_legacy_category(
+        self,
+        transaction_id: str,
+        category: str | None,
+    ) -> Transaction:
+        item = self._get(transaction_id)
+        return self._save(
+            replace(
+                item,
+                category=category,
+                expense_category=None,
+                transaction_category=None,
+                transaction_subcategory=None,
+                classification_origin="manual" if category else None,
+            )
+        )
+
     def _get(self, transaction_id: str) -> Transaction:
         item = self.repository.get(transaction_id)
         if item is None:

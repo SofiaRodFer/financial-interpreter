@@ -1244,18 +1244,16 @@ def create_app(
 
     @app.post("/api/transactions/{transaction_id}/category")
     def update_category(transaction_id: str, request: CategoryUpdate):
-        item = store.get(transaction_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail="Transação não encontrada")
-        updated = replace(
-            item,
-            category=request.category,
-            expense_category=None,
-            transaction_category=None,
-            transaction_subcategory=None,
-            classification_origin="manual" if request.category else None,
-        )
-        store.upsert(updated, preserve_local=False)
+        try:
+            updated = transaction_classification_stage_service.set_legacy_category(
+                transaction_id,
+                request.category,
+            )
+        except TransactionNotFound as exc:
+            raise HTTPException(
+                status_code=404,
+                detail="Transação não encontrada",
+            ) from exc
         return _serialize(updated)
 
     @app.post("/api/transactions/{transaction_id}/classification")

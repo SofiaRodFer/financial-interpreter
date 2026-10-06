@@ -97,3 +97,26 @@ def test_missing_transaction_is_reported_for_each_classification_stage(tmp_path)
         service.set_expense_category("missing", "Despesas fixas")
     with pytest.raises(TransactionNotFound):
         service.set_subcategory("missing", "Condomínio")
+    with pytest.raises(TransactionNotFound):
+        service.set_legacy_category("missing", "Categoria")
+
+
+def test_legacy_category_replaces_the_path_and_can_be_cleared(tmp_path):
+    store = TransactionStore(tmp_path / "finance.sqlite3")
+    original = original_transaction()
+    store.upsert(original)
+    service = TransactionClassificationStageService(store, CATALOG)
+
+    updated = service.set_legacy_category("tx-stage", "Categoria simples")
+    assert updated.category == "Categoria simples"
+    assert updated.expense_category is None
+    assert updated.transaction_category is None
+    assert updated.transaction_subcategory is None
+    assert updated.classification_origin == "manual"
+    assert updated.amount == original.amount
+    assert updated.raw == original.raw
+
+    cleared = service.set_legacy_category("tx-stage", None)
+    assert cleared.category is None
+    assert cleared.classification_origin is None
+    assert store.get("tx-stage") == cleared
