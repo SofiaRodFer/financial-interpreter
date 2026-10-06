@@ -1557,28 +1557,37 @@ class TransactionStore:
                 ),
             )
 
+    @staticmethod
+    def _account_from_row(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "account_id": row["account_id"],
+            "source": row["source"],
+            "item_id": row["item_id"],
+            "institution": row["institution"],
+            "type": row["type"],
+            "subtype": row["subtype"],
+            "number": row["number"],
+            "api_name": row["api_name"],
+            "marketing_name": row["marketing_name"],
+            "currency": row["currency"],
+            "alias": row["alias"],
+            "raw": json.loads(row["raw_json"]),
+        }
+
     def list_accounts(self) -> list[dict[str, Any]]:
         with self._connect() as connection:
             rows = connection.execute(
                 "SELECT * FROM accounts ORDER BY rowid"
             ).fetchall()
-        return [
-            {
-                "account_id": row["account_id"],
-                "source": row["source"],
-                "item_id": row["item_id"],
-                "institution": row["institution"],
-                "type": row["type"],
-                "subtype": row["subtype"],
-                "number": row["number"],
-                "api_name": row["api_name"],
-                "marketing_name": row["marketing_name"],
-                "currency": row["currency"],
-                "alias": row["alias"],
-                "raw": json.loads(row["raw_json"]),
-            }
-            for row in rows
-        ]
+        return [self._account_from_row(row) for row in rows]
+
+    def get_account(self, account_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM accounts WHERE account_id = ?",
+                (account_id,),
+            ).fetchone()
+        return self._account_from_row(row) if row is not None else None
 
     def set_account_alias(self, account_id: str, alias: str | None) -> None:
         account_id = account_id.strip()

@@ -110,6 +110,27 @@ class GuardBrowserConnector:
 
 
 class WebTests(unittest.TestCase):
+    def test_account_alias_route_uses_account_service_and_keeps_validation_status(self):
+        with TemporaryDirectory() as directory:
+            settings = self.settings(directory)
+            store = TransactionStore(settings.database_path)
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = isolated_app(store=store, pluggy_connector=object())
+            endpoint = next(
+                route.endpoint
+                for route in app.routes
+                if getattr(route, "path", None) == "/api/accounts/{account_id}/alias"
+            )
+
+            result = endpoint("new-account", SimpleNamespace(alias=" Conta principal "))
+
+            self.assertEqual(result["account_id"], "new-account")
+            self.assertEqual(result["alias"], "Conta principal")
+            self.assertEqual(store.get_account("new-account"), result)
+            with self.assertRaises(HTTPException) as invalid:
+                endpoint("  ", SimpleNamespace(alias="alias"))
+            self.assertEqual(invalid.exception.status_code, 400)
+
     def test_google_sheets_reauthorization_keeps_success_and_http_errors(self):
         class ReauthorizableSheets:
             def __init__(self, *, error=None):

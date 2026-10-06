@@ -28,6 +28,7 @@ from .domain import (
     normalize_description,
 )
 from .manual_templates import ManualTemplate
+from .modules.finance.account_alias import AccountAliasService
 from .modules.finance.bradesco_import import (
     BradescoImportDocumentError,
     BradescoImportFile,
@@ -363,6 +364,7 @@ def create_app(
     settings_management_service = SettingsManagementService(store, keychain, base_settings)
     settings_connection_test_service = SettingsConnectionTestService()
     google_sheets_reauthorization_service = GoogleSheetsReauthorizationService()
+    account_alias_service = AccountAliasService(store)
     settings = settings_management_service.effective_settings
 
     from .infrastructure import build_document_infrastructure
@@ -604,14 +606,9 @@ def create_app(
     @app.put("/api/accounts/{account_id}/alias")
     def account_alias(account_id: str, request: AccountAliasRequest):
         try:
-            store.set_account_alias(account_id, request.alias)
+            return account_alias_service.update(account_id, request.alias)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        account = next(
-            (item for item in store.list_accounts() if item["account_id"] == account_id),
-            None,
-        )
-        return account or {"account_id": account_id, "alias": request.alias}
 
     @app.post("/api/settings/test")
     async def test_connections(request: ConnectionTestRequest):
