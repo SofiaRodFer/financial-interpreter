@@ -64,6 +64,7 @@ from .modules.finance.rule_management import (
 )
 from .modules.finance.rule_reapplication import TransactionRuleReapplicationService
 from .modules.finance.sheet_export import TransactionSheetExportService
+from .modules.finance.sheet_history_import import GoogleSheetHistoryImportService
 from .modules.finance.transaction_listing import TransactionListingService
 from .modules.finance.transaction_sync import TransactionSyncService
 from .normalization import normalize_transaction
@@ -696,16 +697,19 @@ def create_app(
         worksheet = request.worksheet or getattr(settings, "historical_worksheet", "Listas de itens")
         year = request.year or getattr(settings, "historical_year", 2026)
         try:
-            result = sheets_client.read_history(worksheet=worksheet, year=year)
-            persistence = store.sync_historical_entries(result.entries)
+            imported = GoogleSheetHistoryImportService(store, sheets_client).import_history(
+                worksheet=worksheet,
+                year=year,
+            )
         except Exception as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
+        parsed = imported.parsed
         return {
             "status": "imported",
             "worksheet": worksheet,
             "year": year,
-            "summary": {**result.as_dict()["summary"], **persistence},
-            "issues": [issue.as_dict() for issue in result.issues],
+            "summary": {**parsed.as_dict()["summary"], **imported.persistence},
+            "issues": [issue.as_dict() for issue in parsed.issues],
         }
 
     @app.post("/api/reconciliation/spreadsheet")

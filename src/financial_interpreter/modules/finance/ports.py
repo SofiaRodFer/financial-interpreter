@@ -6,6 +6,7 @@ from typing import Any, Protocol
 
 from ...classification_rules import ClassificationRule, ExclusionRule
 from ...domain import Transaction
+from ...sheet_history import HistoricalEntry, HistoryParseResult
 from .account_persistence import AccountPersistenceRepository
 
 
@@ -123,3 +124,18 @@ class GoogleSheetsTransactionGateway(Protocol):
     def preview_transactions(self, transactions: Iterable[Transaction]) -> dict[str, Any]: ...
 
     def sync_transactions(self, transactions: Iterable[Transaction]) -> dict[str, Any]: ...
+
+
+class HistoricalSheetImportRepository(Protocol):
+    """Historical-sheet rows stored as the app's operational financial history."""
+
+    def sync_historical_entries(
+        self,
+        entries: Iterable[HistoricalEntry],
+    ) -> dict[str, int]: ...
+
+
+class GoogleSheetsHistoryReader(Protocol):
+    """Reads and parses the configured historical worksheet."""
+
+    def read_history(self, *, worksheet: str, year: int) -> HistoryParseResult: ...
