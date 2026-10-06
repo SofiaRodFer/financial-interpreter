@@ -6,6 +6,7 @@ from typing import Any, Protocol
 
 from ...classification_rules import ClassificationRule, ExclusionRule
 from ...domain import Transaction
+from .account_persistence import AccountPersistenceRepository
 
 
 class TransactionQueryRepository(Protocol):
@@ -64,12 +65,8 @@ class TransactionRuleReapplicationRepository(Protocol):
     def upsert(self, transaction: Transaction, *, preserve_local: bool = True) -> None: ...
 
 
-class TransactionSyncRepository(Protocol):
+class TransactionSyncRepository(AccountPersistenceRepository, Protocol):
     """Persistence effects needed after collecting a provider transaction batch."""
-
-    def list_accounts(self) -> list[dict[str, Any]]: ...
-
-    def save_account(self, account: dict[str, Any]) -> None: ...
 
     def save_investment_snapshots(
         self,
@@ -91,3 +88,9 @@ class TransactionSyncRepository(Protocol):
     ) -> None: ...
 
     def exclude_system_card_bill_payments(self) -> int: ...
+
+
+class CSVTransactionImportRepository(AccountPersistenceRepository, Protocol):
+    """Persistence required by the CSV transaction import use case."""
+
+    def upsert_many(self, transactions: Iterable[Transaction]) -> None: ...

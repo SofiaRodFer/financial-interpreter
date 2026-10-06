@@ -247,9 +247,24 @@ def parse_csv(
     if not source_path.exists():
         raise CSVImportError(f"CSV não encontrado: {source_path}")
     content = source_path.read_bytes()
+    return parse_csv_bytes(
+        content,
+        source_name=source_name or source_path.name,
+        document_id=document_id or f"csv:{hashlib.sha256(content).hexdigest()}",
+        account_id=account_id,
+    )
+
+
+def parse_csv_bytes(
+    content: bytes,
+    *,
+    source_name: str = "transacoes.csv",
+    document_id: str | None = None,
+    account_id: str | None = None,
+) -> CSVParseResult:
     return parse_csv_text(
         _decode(content),
-        source_name=source_name or source_path.name,
+        source_name=source_name,
         document_id=document_id or f"csv:{hashlib.sha256(content).hexdigest()}",
         account_id=account_id,
     )

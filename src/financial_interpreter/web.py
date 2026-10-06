@@ -25,7 +25,6 @@ from .connectors.meu_pluggy import (
 )
 from .connectors.meu_pluggy_collector import MeuPluggyPageCollector
 from .connectors.pluggy_api import PluggyApiConfig, PluggyApiConnector
-from .csv_import import parse_csv
 from .domain import (
     SplitPart,
     Transaction,
@@ -34,12 +33,18 @@ from .domain import (
     split_transaction,
 )
 from .manual_templates import ManualTemplate
+from .modules.finance.account_persistence import persist_transaction_accounts
 from .modules.finance.classification import (
     InvalidClassificationPath,
     TransactionClassificationService,
     TransactionClassificationStageService,
     TransactionNotFound,
     TransactionsNotFound,
+)
+from .modules.finance.csv_import import (
+    CSVImportDocumentError,
+    CSVImportFile,
+    TransactionCSVImportService,
 )
 from .modules.finance.exclusion_rule_management import (
     ExclusionRuleManagementService,
@@ -275,6 +280,10 @@ def create_app(
         category_catalog,
     )
     transaction_rule_application_service = TransactionRuleApplicationService(store)
+    csv_import_service = TransactionCSVImportService(
+        store,
+        transaction_rule_application_service,
+    )
     transaction_rule_reapplication_service = TransactionRuleReapplicationService(
         store,
         transaction_rule_application_service,
@@ -412,21 +421,6 @@ def create_app(
         if any(item.match_type not in MATCH_TYPES for item in conditions):
             raise HTTPException(status_code=400, detail="Tipo de correspondência inválido")
         return conditions
-
-    def persist_transaction_accounts(transactions: list[Transaction]) -> None:
-        known = {item["account_id"] for item in store.list_accounts()}
-        for transaction in transactions:
-            if transaction.account_id in known:
-                continue
-            store.save_account(
-                {
-                    "account_id": transaction.account_id,
-                    "source": transaction.source,
-                    "api_name": transaction.account_id,
-                    "currency": transaction.currency,
-                }
-            )
-            known.add(transaction.account_id)
 
     pluggy_was_injected = pluggy_connector is not None
     sheets_was_injected = sheets_client is not None
@@ -1058,7 +1052,7 @@ def create_app(
                 classification_origin="manual",
             )
         transaction = transaction_rule_application_service.apply([transaction])[0]
-        persist_transaction_accounts([transaction])
+        persist_transaction_accounts(store, [transaction])
         store.upsert(transaction)
         return _serialize(transaction)
 
@@ -1103,7 +1097,7 @@ def create_app(
                 for record in raw_records
             )
         normalized = transaction_rule_application_service.apply(normalized)
-        persist_transaction_accounts(normalized)
+        persist_transaction_accounts(store, normalized)
         summary = store.import_bradesco_transactions(normalized)
         return {"status": "imported", "count": len(normalized), "files": [pdf.name for pdf in pdfs], **summary}
 
@@ -1145,7 +1139,7 @@ def create_app(
             )
             imported_files.append(filename)
         normalized = transaction_rule_application_service.apply(normalized)
-        persist_transaction_accounts(normalized)
+        persist_transaction_accounts(store, normalized)
         summary = store.import_bradesco_transactions(normalized)
         return {"status": "imported", "count": len(normalized), "files": imported_files, **summary}
 
@@ -1153,9 +1147,7 @@ def create_app(
     async def import_csv_files(files: list[UploadFile] = File(...)):
         if not files:
             raise HTTPException(status_code=400, detail="Envie pelo menos um CSV")
-        normalized: list[Transaction] = []
-        imported_files: list[str] = []
-        issues: list[dict[str, Any]] = []
+        import_files: list[CSVImportFile] = []
         for upload in files:
             filename = Path(upload.filename or "").name
             if not filename.lower().endswith(".csv"):
@@ -1163,27 +1155,20 @@ def create_app(
             content = await upload.read()
             if not content:
                 raise HTTPException(status_code=422, detail=f"{filename} está vazio")
-            with NamedTemporaryFile(suffix=".csv") as temporary:
-                temporary.write(content)
-                temporary.flush()
-                try:
-                    result = parse_csv(
-                        temporary.name,
-                        source_name=filename,
-                        document_id=f"csv-upload:{hashlib.sha256(content).hexdigest()}",
-                    )
-                except Exception as exc:
-                    raise HTTPException(status_code=422, detail=f"Falha ao ler {filename}: {exc}") from exc
-            normalized.extend(
-                normalize_transaction(record, source="csv", account_id=str(record.get("account_id") or "csv"))
-                for record in result.records
-            )
-            issues.extend({"file": filename, **issue} for issue in result.issues)
-            imported_files.append(filename)
-        normalized = transaction_rule_application_service.apply(normalized)
-        persist_transaction_accounts(normalized)
-        store.upsert_many(normalized)
-        return {"status": "imported", "count": len(normalized), "files": imported_files, "issues": issues}
+            import_files.append(CSVImportFile(filename, content))
+        try:
+            summary = csv_import_service.import_files(import_files)
+        except CSVImportDocumentError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Falha ao ler {exc.filename}: {exc}",
+            ) from exc
+        return {
+            "status": "imported",
+            "count": summary.count,
+            "files": summary.files,
+            "issues": summary.issues,
+        }
 
     @app.post("/api/transactions/{transaction_id}/category")
     def update_category(transaction_id: str, request: CategoryUpdate):

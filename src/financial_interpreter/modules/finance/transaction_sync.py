@@ -3,8 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from ...domain import Transaction
 from ...normalization import normalize_transaction
+from .account_persistence import persist_transaction_accounts
 from .ports import TransactionSyncRepository
 from .rule_application import TransactionRuleApplicationService
 
@@ -72,7 +72,7 @@ class TransactionSyncService:
                 for raw in result.records
             ]
         )
-        self._persist_transaction_accounts(normalized)
+        persist_transaction_accounts(self.repository, normalized)
         for account in getattr(result, "accounts", []):
             self.repository.save_account(account)
         if active_mode == "api":
@@ -96,18 +96,3 @@ class TransactionSyncService:
             message=f"{result.message}{fallback_message}".strip(),
             source=active_mode,
         )
-
-    def _persist_transaction_accounts(self, transactions: list[Transaction]) -> None:
-        known = {str(item["account_id"]) for item in self.repository.list_accounts()}
-        for transaction in transactions:
-            if transaction.account_id in known:
-                continue
-            self.repository.save_account(
-                {
-                    "account_id": transaction.account_id,
-                    "source": transaction.source,
-                    "api_name": transaction.account_id,
-                    "currency": transaction.currency,
-                }
-            )
-            known.add(transaction.account_id)
