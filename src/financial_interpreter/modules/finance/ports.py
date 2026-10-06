@@ -35,6 +35,16 @@ class TransactionRuleRepository(Protocol):
     def list_exclusion_rules(self) -> list[ExclusionRule]: ...
 
 
+class ClassificationRuleManagementRepository(Protocol):
+    """Persistent operations required to create and change classification rules."""
+
+    def list_rules(self) -> list[ClassificationRule]: ...
+
+    def save_rule(self, rule: ClassificationRule) -> None: ...
+
+    def delete_rule(self, rule_id: str) -> bool: ...
+
+
 class TransactionRuleReapplicationRepository(Protocol):
     """Transactions that can be evaluated again after a rule set changes."""
 

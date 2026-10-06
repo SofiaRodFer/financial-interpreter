@@ -14,7 +14,6 @@ from .category_catalog import load_category_catalog
 from .category_suggestions import suggest_categories
 from .classification_rules import (
     MATCH_TYPES,
-    ClassificationRule,
     ExclusionRule,
     RuleCondition,
 )
@@ -44,6 +43,11 @@ from .modules.finance.classification import (
     TransactionsNotFound,
 )
 from .modules.finance.rule_application import TransactionRuleApplicationService
+from .modules.finance.rule_management import (
+    ClassificationRuleManagementService,
+    ClassificationRuleNotFound,
+    InvalidClassificationRule,
+)
 from .modules.finance.rule_reapplication import TransactionRuleReapplicationService
 from .modules.finance.transaction_listing import TransactionListingService
 from .normalization import normalize_transaction
@@ -269,6 +273,11 @@ def create_app(
     transaction_rule_reapplication_service = TransactionRuleReapplicationService(
         store,
         transaction_rule_application_service,
+    )
+    classification_rule_management_service = ClassificationRuleManagementService(
+        store,
+        category_catalog,
+        transaction_rule_reapplication_service,
     )
     store.exclude_system_autotransfers()
     store.exclude_system_card_bill_payments()
@@ -861,75 +870,50 @@ def create_app(
         if not name:
             raise HTTPException(status_code=400, detail="Informe o nome da regra")
         conditions = rule_conditions_from_request(request)
-        if not classification_path_is_valid(
-            request.expense_category,
-            request.transaction_category,
-            request.transaction_subcategory,
-        ):
-            raise HTTPException(status_code=400, detail="Classificação fora do catálogo")
-        existing_rule = next(
-            (
-                item
-                for item in store.list_rules()
-                if item.enabled
-                and item.conditions == conditions
-                and item.expense_category == request.expense_category
-                and item.transaction_category == request.transaction_category
-                and item.transaction_subcategory == request.transaction_subcategory
-            ),
-            None,
-        )
-        if existing_rule is not None:
-            affected = transaction_rule_reapplication_service.reapply_all()
-            return {"rule": existing_rule.__dict__, "affected": affected, "created": False}
-        rule = ClassificationRule.create(
-            name=name,
-            match_type=conditions[0].match_type,
-            pattern=conditions[0].pattern,
-            expense_category=request.expense_category,
-            transaction_category=request.transaction_category,
-            transaction_subcategory=request.transaction_subcategory,
-            conditions=conditions,
-        )
-        store.save_rule(rule)
-        affected = transaction_rule_reapplication_service.reapply_all()
-        return {"rule": rule.__dict__, "affected": affected, "created": True}
+        try:
+            change = classification_rule_management_service.create(
+                name=name,
+                conditions=conditions,
+                expense_category=request.expense_category,
+                transaction_category=request.transaction_category,
+                transaction_subcategory=request.transaction_subcategory,
+            )
+        except (InvalidClassificationPath, InvalidClassificationRule) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {
+            "rule": change.rule.__dict__,
+            "affected": change.affected,
+            "created": change.created,
+        }
 
     @app.put("/api/classification-rules/{rule_id}")
     def update_classification_rule(rule_id: str, request: RuleRequest):
-        previous = next((item for item in store.list_rules() if item.id == rule_id), None)
+        previous = classification_rule_management_service.get(rule_id)
         if previous is None:
             raise HTTPException(status_code=404, detail="Regra não encontrada")
         name = request.name.strip()
         if not name:
             raise HTTPException(status_code=400, detail="Informe o nome da regra")
         conditions = rule_conditions_from_request(request)
-        if not classification_path_is_valid(
-            request.expense_category,
-            request.transaction_category,
-            request.transaction_subcategory,
-        ):
-            raise HTTPException(status_code=400, detail="Classificação fora do catálogo")
-        rule = ClassificationRule(
-            id=previous.id,
-            name=name,
-            match_type=conditions[0].match_type,
-            pattern=conditions[0].pattern,
-            expense_category=request.expense_category,
-            transaction_category=request.transaction_category,
-            transaction_subcategory=request.transaction_subcategory,
-            enabled=previous.enabled,
-            conditions=conditions,
-        )
-        store.save_rule(rule)
-        affected = transaction_rule_reapplication_service.reapply_all()
-        return {"rule": rule.__dict__, "affected": affected, "updated": True}
+        try:
+            change = classification_rule_management_service.update(
+                previous,
+                name=name,
+                conditions=conditions,
+                expense_category=request.expense_category,
+                transaction_category=request.transaction_category,
+                transaction_subcategory=request.transaction_subcategory,
+            )
+        except (InvalidClassificationPath, InvalidClassificationRule) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"rule": change.rule.__dict__, "affected": change.affected, "updated": True}
 
     @app.delete("/api/classification-rules/{rule_id}")
     def delete_classification_rule(rule_id: str):
-        if not store.delete_rule(rule_id):
-            raise HTTPException(status_code=404, detail="Regra não encontrada")
-        affected = transaction_rule_reapplication_service.reapply_all()
+        try:
+            affected = classification_rule_management_service.delete(rule_id)
+        except ClassificationRuleNotFound as exc:
+            raise HTTPException(status_code=404, detail="Regra não encontrada") from exc
         return {"status": "deleted", "affected": affected}
 
     @app.get("/api/exclusion-rules")
