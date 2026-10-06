@@ -2,7 +2,7 @@ import hashlib
 import json
 import threading
 from dataclasses import is_dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
@@ -63,6 +63,7 @@ from .modules.finance.rule_management import (
     InvalidClassificationRule,
 )
 from .modules.finance.rule_reapplication import TransactionRuleReapplicationService
+from .modules.finance.sheet_export import TransactionSheetExportService
 from .modules.finance.transaction_listing import TransactionListingService
 from .modules.finance.transaction_sync import TransactionSyncService
 from .normalization import normalize_transaction
@@ -1343,68 +1344,17 @@ def create_app(
         store.upsert_many([updated, *children])
         return {"items": [_serialize(updated), *[_serialize(child) for child in children]]}
 
-    def selected_for_export(request: ExportRequest) -> list[Transaction]:
-        items = store.list(include_replaced=True)
-        by_id = {item.id: item for item in items}
-
-        requested_ids = set(request.transaction_ids or [])
-        related_ids: set[str] = set()
-        for transaction_id in requested_ids:
-            item = by_id.get(transaction_id)
-            if item is None:
-                continue
-            if item.parent_id:
-                related_ids.add(item.parent_id)
-            child_ids = item.raw.get("children", [])
-            if isinstance(child_ids, list):
-                related_ids.update(str(child_id) for child_id in child_ids)
-            related_ids.update(
-                child.id for child in items if child.parent_id == item.id
-            )
-
-        sync_ids = requested_ids | related_ids
-        return [
-            item
-            for item in items
-            if (not requested_ids or item.id in sync_ids)
-        ]
-
-    def prepare_export(request: ExportRequest) -> list[Transaction]:
-        candidates = selected_for_export(request)
-        account_aliases = {
-            item["account_id"]: item["alias"]
-            for item in store.list_accounts()
-            if item.get("alias")
-        }
-        export_timestamp = datetime.now(UTC).isoformat()
-        prepared: list[Transaction] = []
-        for item in candidates:
-            raw = dict(item.raw)
-            account_alias = account_aliases.get(item.account_id)
-            if account_alias:
-                raw["_account_alias"] = account_alias
-            else:
-                raw.pop("_account_alias", None)
-            prepared_item = replace(item, raw=raw)
-            export_hash = GoogleSheetsClient.export_hash(prepared_item)
-            prepared.append(
-                replace(
-                    prepared_item,
-                    exported_at=item.exported_at if item.export_hash == export_hash else export_timestamp,
-                    export_hash=export_hash,
-                )
-            )
-        return prepared
-
     @app.post("/api/export/preview")
     def export_preview(request: ExportRequest):
         if sheets_client is None:
             raise HTTPException(
                 status_code=503,
                 detail="Google Sheets ainda não está configurado. Defina GOOGLE_SHEETS_ID.",
-            )
+        )
         try:
-            summary = sheets_client.preview_transactions(prepare_export(request))
+            summary = TransactionSheetExportService(store, sheets_client).preview(
+                request.transaction_ids
+            )
         except Exception as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {"status": "preview", **summary}
@@ -1416,16 +1366,12 @@ def create_app(
                 status_code=503,
                 detail="Google Sheets ainda não está configurado. Defina GOOGLE_SHEETS_ID.",
             )
-        prepared = prepare_export(request)
         try:
-            summary = sheets_client.sync_transactions(prepared)
+            summary = TransactionSheetExportService(store, sheets_client).export(
+                request.transaction_ids
+            )
         except Exception as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
-        changes = summary.get("changes", {})
-        synced_ids = set(changes.get("inserted", []) + changes.get("updated", []) + changes.get("unchanged", []))
-        for item in prepared:
-            if item.id in synced_ids:
-                store.upsert(item)
         return {"status": "exported", **summary}
 
     from .modules.documents.drive_routes import create_drive_test_router

@@ -103,3 +103,23 @@ class BradescoTransactionImportRepository(AccountPersistenceRepository, Protocol
         self,
         transactions: Iterable[Transaction],
     ) -> dict[str, Any]: ...
+
+
+class TransactionSheetExportRepository(Protocol):
+    """Local transaction and alias state needed by Google Sheets export."""
+
+    def list(self, *, include_replaced: bool = False) -> list[Transaction]: ...
+
+    def list_accounts(self) -> list[dict[str, Any]]: ...
+
+    def upsert(self, transaction: Transaction, *, preserve_local: bool = True) -> None: ...
+
+
+class GoogleSheetsTransactionGateway(Protocol):
+    """Google Sheets operations used by the transaction export use case."""
+
+    def export_hash(self, transaction: Transaction) -> str: ...
+
+    def preview_transactions(self, transactions: Iterable[Transaction]) -> dict[str, Any]: ...
+
+    def sync_transactions(self, transactions: Iterable[Transaction]) -> dict[str, Any]: ...
