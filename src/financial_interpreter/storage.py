@@ -140,6 +140,8 @@ class TransactionStore:
                     purchase_date TEXT,
                     exported_at TEXT,
                     export_hash TEXT,
+                    source_deleted_at TEXT,
+                    source_deletion_event_id TEXT,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
@@ -231,6 +233,8 @@ class TransactionStore:
                 "export_hash",
                 "original_amount",
                 "original_currency",
+                "source_deleted_at",
+                "source_deletion_event_id",
             ):
                 if column not in columns:
                     connection.execute(f"ALTER TABLE transactions ADD COLUMN {column} TEXT")
@@ -662,6 +666,8 @@ class TransactionStore:
             "purchase_date",
             "exported_at",
             "export_hash",
+            "source_deleted_at",
+            "source_deletion_event_id",
         }
         if columns >= migration_columns:
             return
@@ -742,14 +748,14 @@ class TransactionStore:
                     receiver_name, merchant_name, merchant_business_name,
                     merchant_cnpj, merchant_category, installment_number,
                     total_installments, total_amount, purchase_date, exported_at,
-                    export_hash
+                    export_hash, source_deleted_at, source_deletion_event_id
                 ) VALUES (
                     ?, ?, ?, ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?
                 )
                 ON CONFLICT(id) DO UPDATE SET
                     source=excluded.source,
@@ -795,6 +801,8 @@ class TransactionStore:
                     purchase_date=excluded.purchase_date,
                     exported_at=excluded.exported_at,
                     export_hash=excluded.export_hash,
+                    source_deleted_at=excluded.source_deleted_at,
+                    source_deletion_event_id=excluded.source_deletion_event_id,
                     updated_at=CURRENT_TIMESTAMP
                 """,
                 (
@@ -842,8 +850,46 @@ class TransactionStore:
                     transaction.purchase_date,
                     transaction.exported_at,
                     transaction.export_hash,
+                    transaction.source_deleted_at,
+                    transaction.source_deletion_event_id,
                 ),
             )
+
+    def mark_pluggy_transactions_deleted(
+        self,
+        external_ids: Iterable[str],
+        event_id: str,
+    ) -> int:
+        """Marks Pluggy rows absent after a successful current-state lookup."""
+        normalized_ids = tuple(
+            dict.fromkeys(
+                value for raw_id in external_ids if (value := str(raw_id).strip())
+            )
+        )
+        if not event_id.strip():
+            raise ValueError("Informe o ID do evento de exclusão")
+        if not normalized_ids:
+            return 0
+
+        changed = 0
+        with self._connect() as connection:
+            for offset in range(0, len(normalized_ids), 500):
+                batch = normalized_ids[offset : offset + 500]
+                placeholders = ", ".join("?" for _ in batch)
+                cursor = connection.execute(
+                    f"""
+                    UPDATE transactions
+                    SET source_deleted_at = CURRENT_TIMESTAMP,
+                        source_deletion_event_id = ?,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE source = 'pluggy_api'
+                      AND external_id IN ({placeholders})
+                      AND source_deleted_at IS NULL
+                    """,
+                    (event_id.strip(), *batch),
+                )
+                changed += cursor.rowcount
+        return changed
 
     def upsert_many(self, transactions: Iterable[Transaction]) -> None:
         for transaction in transactions:
@@ -1166,6 +1212,7 @@ class TransactionStore:
         end: date | None = None,
         *,
         include_replaced: bool = False,
+        include_source_deleted: bool = False,
     ) -> list[Transaction]:
         clauses: list[str] = []
         params: list[str] = []
@@ -1177,6 +1224,8 @@ class TransactionStore:
             params.append(end.isoformat())
         if not include_replaced:
             clauses.append("status != 'replaced'")
+        if not include_source_deleted:
+            clauses.append("source_deleted_at IS NULL")
         query = "SELECT * FROM transactions"
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
@@ -1235,6 +1284,8 @@ class TransactionStore:
             purchase_date=row["purchase_date"],
             exported_at=row["exported_at"],
             export_hash=row["export_hash"],
+            source_deleted_at=row["source_deleted_at"],
+            source_deletion_event_id=row["source_deletion_event_id"],
         )
 
     def list_rules(self) -> list[ClassificationRule]:

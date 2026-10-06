@@ -197,6 +197,8 @@ def _serialize(
         "purchase_date": transaction.purchase_date,
         "exported_at": transaction.exported_at,
         "export_hash": transaction.export_hash,
+        "source_deleted_at": transaction.source_deleted_at,
+        "source_deletion_event_id": transaction.source_deletion_event_id,
         "exportable": transaction.exportable,
         "sheet_sync_status": _sheet_sync_status(transaction, account_alias),
     }

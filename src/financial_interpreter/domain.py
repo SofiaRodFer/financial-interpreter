@@ -3,12 +3,12 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
-from typing import Any, Iterable
+from datetime import UTC, date, datetime
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 from uuid import uuid4
-
 
 CENT = Decimal("0.01")
 
@@ -71,6 +71,8 @@ class Transaction:
     purchase_date: str | None = None
     exported_at: str | None = None
     export_hash: str | None = None
+    source_deleted_at: str | None = None
+    source_deletion_event_id: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "amount", money(self.amount))
@@ -106,6 +108,7 @@ class Transaction:
             and bool(self.expense_category)
             and bool(self.transaction_category)
             and bool(self.transaction_subcategory)
+            and self.source_deleted_at is None
             and normalize_description(self.category or "") != "AUTOTRANSFERENCIA"
         )
 
@@ -125,13 +128,13 @@ def transaction_fingerprint(transaction: Transaction) -> str:
 
 
 def _temporal_order_key(transaction: Transaction) -> tuple[date, datetime, str]:
-    timestamp = datetime.min.replace(tzinfo=timezone.utc)
+    timestamp = datetime.min.replace(tzinfo=UTC)
     if transaction.occurred_at:
         try:
             parsed = datetime.fromisoformat(transaction.occurred_at.replace("Z", "+00:00"))
             if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=timezone.utc)
-            timestamp = parsed.astimezone(timezone.utc)
+                parsed = parsed.replace(tzinfo=UTC)
+            timestamp = parsed.astimezone(UTC)
         except (OverflowError, ValueError):
             pass
     return transaction.occurred_on, timestamp, transaction.id

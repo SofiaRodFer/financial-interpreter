@@ -21,7 +21,18 @@ class TransactionQueryRepository(Protocol):
         end: date | None = None,
         *,
         include_replaced: bool = False,
+        include_source_deleted: bool = False,
     ) -> list[Transaction]: ...
+
+
+class TransactionSourcePresenceRepository(Protocol):
+    """Records provider-side absence without changing financial lifecycle state."""
+
+    def mark_pluggy_transactions_deleted(
+        self,
+        external_ids: Iterable[str],
+        event_id: str,
+    ) -> int: ...
 
 
 class TransactionListingRepository(TransactionQueryRepository, Protocol):
@@ -43,7 +54,12 @@ class TransactionDetailRepository(Protocol):
 
     def get(self, transaction_id: str) -> Transaction | None: ...
 
-    def list(self, *, include_replaced: bool = False) -> list[Transaction]: ...
+    def list(
+        self,
+        *,
+        include_replaced: bool = False,
+        include_source_deleted: bool = False,
+    ) -> list[Transaction]: ...
 
     def list_accounts(self) -> list[dict[str, Any]]: ...
 
@@ -175,7 +191,12 @@ class BradescoTransactionImportRepository(AccountPersistenceRepository, Protocol
 class TransactionSheetExportRepository(Protocol):
     """Local transaction and alias state needed by Google Sheets export."""
 
-    def list(self, *, include_replaced: bool = False) -> list[Transaction]: ...
+    def list(
+        self,
+        *,
+        include_replaced: bool = False,
+        include_source_deleted: bool = False,
+    ) -> list[Transaction]: ...
 
     def list_accounts(self) -> list[dict[str, Any]]: ...
 
