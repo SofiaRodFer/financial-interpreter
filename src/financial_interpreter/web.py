@@ -84,6 +84,11 @@ from .modules.finance.transaction_lifecycle import (
 )
 from .modules.finance.transaction_listing import TransactionListingService
 from .modules.finance.transaction_sync import TransactionSyncService
+from .modules.finance.transaction_tags import (
+    TransactionTagService,
+    TransactionTagsNotFound,
+    TransactionTagsValidationError,
+)
 from .secrets import MacOSKeychain, SecretStore
 from .sheet_history import parse_xlsx
 from .storage import TransactionStore
@@ -326,6 +331,7 @@ def create_app(
     )
     transaction_lifecycle_service = TransactionLifecycleService(store)
     transaction_composition_service = TransactionCompositionService(store)
+    transaction_tag_service = TransactionTagService(store)
     store.exclude_system_autotransfers()
     store.exclude_system_card_bill_payments()
     keychain = secret_store if secret_store is not None else MacOSKeychain()
@@ -845,7 +851,7 @@ def create_app(
             account_alias=account.get("alias") if account else _NO_ALIAS_OVERRIDE,
         )
         transaction_payload["raw"] = item.raw
-        transaction_payload["tags"] = store.list_tags(item.id)
+        transaction_payload["tags"] = transaction_tag_service.list(item.id)
         return {
             "transaction": transaction_payload,
             "account": account,
@@ -859,10 +865,10 @@ def create_app(
     @app.put("/api/transactions/{transaction_id}/tags")
     def update_transaction_tags(transaction_id: str, request: TagsRequest):
         try:
-            tags = store.set_tags(transaction_id, request.tags)
-        except KeyError as exc:
+            tags = transaction_tag_service.replace(transaction_id, request.tags)
+        except TransactionTagsNotFound as exc:
             raise HTTPException(status_code=404, detail="Transação não encontrada") from exc
-        except ValueError as exc:
+        except TransactionTagsValidationError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"tags": tags}
 

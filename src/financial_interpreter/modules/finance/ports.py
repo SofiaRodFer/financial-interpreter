@@ -48,6 +48,14 @@ class TransactionCompositionRepository(Protocol):
     def upsert_many(self, transactions: Iterable[Transaction]) -> None: ...
 
 
+class TransactionTagRepository(Protocol):
+    """Reads and replaces user tags attached to a transaction."""
+
+    def list_tags(self, transaction_id: str) -> list[str]: ...
+
+    def set_tags(self, transaction_id: str, tags: Iterable[str]) -> list[str]: ...
+
+
 class ManualTransactionRepository(AccountPersistenceRepository, Protocol):
     """Persistence required to create a user-entered transaction."""
 
