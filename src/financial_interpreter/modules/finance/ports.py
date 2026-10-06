@@ -31,6 +31,14 @@ class TransactionClassificationRepository(Protocol):
     def upsert(self, transaction: Transaction, *, preserve_local: bool = True) -> None: ...
 
 
+class TransactionLifecycleRepository(Protocol):
+    """Read and write operations for explicit exclude/restore decisions."""
+
+    def get(self, transaction_id: str) -> Transaction | None: ...
+
+    def upsert(self, transaction: Transaction, *, preserve_local: bool = True) -> None: ...
+
+
 class TransactionRuleRepository(Protocol):
     """Rule reads required when new or existing transactions are evaluated."""
 

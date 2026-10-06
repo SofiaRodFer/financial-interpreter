@@ -68,6 +68,10 @@ from .modules.finance.sheet_reconciliation import (
     HistoricalSheetReconciliationService,
     HistoryWorkbookError,
 )
+from .modules.finance.transaction_lifecycle import (
+    TransactionLifecycleNotFound,
+    TransactionLifecycleService,
+)
 from .modules.finance.transaction_listing import TransactionListingService
 from .modules.finance.transaction_sync import TransactionSyncService
 from .normalization import normalize_transaction
@@ -311,6 +315,7 @@ def create_app(
         store,
         transaction_rule_reapplication_service,
     )
+    transaction_lifecycle_service = TransactionLifecycleService(store)
     store.exclude_system_autotransfers()
     store.exclude_system_card_bill_payments()
     keychain = secret_store if secret_store is not None else MacOSKeychain()
@@ -1281,30 +1286,18 @@ def create_app(
 
     @app.post("/api/transactions/{transaction_id}/exclude")
     def exclude(transaction_id: str):
-        item = store.get(transaction_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail="Transação não encontrada")
-        updated = replace(
-            item,
-            excluded=True,
-            status="excluded",
-            classification_origin="manual",
-        )
-        store.upsert(updated, preserve_local=False)
+        try:
+            updated = transaction_lifecycle_service.exclude(transaction_id)
+        except TransactionLifecycleNotFound as exc:
+            raise HTTPException(status_code=404, detail="Transação não encontrada") from exc
         return _serialize(updated)
 
     @app.post("/api/transactions/{transaction_id}/restore")
     def restore(transaction_id: str):
-        item = store.get(transaction_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail="Transação não encontrada")
-        updated = replace(
-            item,
-            excluded=False,
-            status="pending",
-            classification_origin="manual",
-        )
-        store.upsert(updated, preserve_local=False)
+        try:
+            updated = transaction_lifecycle_service.restore(transaction_id)
+        except TransactionLifecycleNotFound as exc:
+            raise HTTPException(status_code=404, detail="Transação não encontrada") from exc
         return _serialize(updated)
 
     @app.post("/api/transactions/join")
