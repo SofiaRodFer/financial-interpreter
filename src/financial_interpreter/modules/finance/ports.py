@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import date
+from pathlib import Path
 from typing import Any, Protocol
 
 from ...classification_rules import ClassificationRule, ExclusionRule
@@ -139,3 +140,16 @@ class GoogleSheetsHistoryReader(Protocol):
     """Reads and parses the configured historical worksheet."""
 
     def read_history(self, *, worksheet: str, year: int) -> HistoryParseResult: ...
+
+
+class HistoryWorkbookParser(Protocol):
+    """Parses an uploaded XLSX into the same historical grid representation."""
+
+    def __call__(
+        self,
+        path: str | Path,
+        *,
+        sheet_name: str,
+        year: int,
+        source_document_id: str | None = None,
+    ) -> HistoryParseResult: ...

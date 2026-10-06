@@ -4,7 +4,6 @@ import threading
 from dataclasses import is_dataclass, replace
 from datetime import date
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
 from typing import Any
 
@@ -65,12 +64,15 @@ from .modules.finance.rule_management import (
 from .modules.finance.rule_reapplication import TransactionRuleReapplicationService
 from .modules.finance.sheet_export import TransactionSheetExportService
 from .modules.finance.sheet_history_import import GoogleSheetHistoryImportService
+from .modules.finance.sheet_reconciliation import (
+    HistoricalSheetReconciliationService,
+    HistoryWorkbookError,
+)
 from .modules.finance.transaction_listing import TransactionListingService
 from .modules.finance.transaction_sync import TransactionSyncService
 from .normalization import normalize_transaction
 from .secrets import MacOSKeychain, SecretStore
 from .sheet_history import parse_xlsx
-from .sheet_reconciliation import reconcile_history
 from .storage import TransactionStore
 
 _NO_ALIAS_OVERRIDE = object()
@@ -724,23 +726,18 @@ def create_app(
         content = await file.read()
         if not content:
             raise HTTPException(status_code=422, detail=f"{filename or 'A planilha'} está vazia")
-        document_id = f"reconciliation-upload:{hashlib.sha256(content).hexdigest()}"
-        with NamedTemporaryFile(suffix=".xlsx") as temporary:
-            temporary.write(content)
-            temporary.flush()
-            try:
-                history = parse_xlsx(
-                    temporary.name,
-                    sheet_name=worksheet,
-                    year=year,
-                    source_document_id=document_id,
-                )
-            except Exception as exc:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"Não foi possível interpretar {filename}: {exc}",
-                ) from exc
-        result = reconcile_history(history, store.list())
+        try:
+            result = HistoricalSheetReconciliationService(store, parse_xlsx).reconcile_upload(
+                content=content,
+                filename=filename,
+                worksheet=worksheet,
+                year=year,
+            )
+        except HistoryWorkbookError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Não foi possível interpretar {exc.filename}: {exc}",
+            ) from exc
         return {
             "status": "reconciled",
             "filename": filename,
