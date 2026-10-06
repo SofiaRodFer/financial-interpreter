@@ -40,6 +40,14 @@ class TransactionLifecycleRepository(Protocol):
     def upsert(self, transaction: Transaction, *, preserve_local: bool = True) -> None: ...
 
 
+class TransactionCompositionRepository(Protocol):
+    """Reads and stores transactions during explicit join and split operations."""
+
+    def get(self, transaction_id: str) -> Transaction | None: ...
+
+    def upsert_many(self, transactions: Iterable[Transaction]) -> None: ...
+
+
 class ManualTransactionRepository(AccountPersistenceRepository, Protocol):
     """Persistence required to create a user-entered transaction."""
 

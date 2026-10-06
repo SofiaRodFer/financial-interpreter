@@ -27,9 +27,7 @@ from .connectors.pluggy_api import PluggyApiConfig, PluggyApiConnector
 from .domain import (
     SplitPart,
     Transaction,
-    join_transactions,
     normalize_description,
-    split_transaction,
 )
 from .manual_templates import ManualTemplate
 from .modules.finance.bradesco_import import (
@@ -74,6 +72,11 @@ from .modules.finance.sheet_history_import import GoogleSheetHistoryImportServic
 from .modules.finance.sheet_reconciliation import (
     HistoricalSheetReconciliationService,
     HistoryWorkbookError,
+)
+from .modules.finance.transaction_composition import (
+    TransactionCompositionNotFound,
+    TransactionCompositionService,
+    TransactionCompositionValidationError,
 )
 from .modules.finance.transaction_lifecycle import (
     TransactionLifecycleNotFound,
@@ -322,6 +325,7 @@ def create_app(
         transaction_rule_reapplication_service,
     )
     transaction_lifecycle_service = TransactionLifecycleService(store)
+    transaction_composition_service = TransactionCompositionService(store)
     store.exclude_system_autotransfers()
     store.exclude_system_card_bill_payments()
     keychain = secret_store if secret_store is not None else MacOSKeychain()
@@ -1279,40 +1283,42 @@ def create_app(
 
     @app.post("/api/transactions/join")
     def join(request: JoinRequest):
-        items = [store.get(item_id) for item_id in request.transaction_ids]
-        if any(item is None for item in items):
-            raise HTTPException(status_code=404, detail="Uma ou mais transações não foram encontradas")
         try:
-            consolidated, children = join_transactions(
-                [item for item in items if item is not None],
+            consolidated, _children = transaction_composition_service.join(
+                request.transaction_ids,
                 description=request.description,
                 category=request.category,
                 reporting_amount=request.reporting_amount,
                 reporting_currency=request.reporting_currency,
             )
-        except ValueError as exc:
+        except TransactionCompositionNotFound as exc:
+            raise HTTPException(
+                status_code=404,
+                detail="Uma ou mais transações não foram encontradas",
+            ) from exc
+        except TransactionCompositionValidationError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        store.upsert_many([*children, consolidated])
         return {"transaction": _serialize(consolidated)}
 
     @app.post("/api/transactions/{transaction_id}/split")
     def split(transaction_id: str, request: SplitRequest):
-        item = store.get(transaction_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail="Transação não encontrada")
-        try:
-            parts = tuple(
-                SplitPart(
-                    description=str(part.get("description") or ""),
-                    amount=str(part.get("amount") or "0"),
-                    category=part.get("category"),
-                )
-                for part in request.parts
+        parts = tuple(
+            SplitPart(
+                description=str(part.get("description") or ""),
+                amount=str(part.get("amount") or "0"),
+                category=part.get("category"),
             )
-            updated, children = split_transaction(item, parts)
-        except ValueError as exc:
+            for part in request.parts
+        )
+        try:
+            updated, children = transaction_composition_service.split(transaction_id, parts)
+        except TransactionCompositionNotFound as exc:
+            raise HTTPException(
+                status_code=404,
+                detail="Transação não encontrada",
+            ) from exc
+        except TransactionCompositionValidationError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        store.upsert_many([updated, *children])
         return {"items": [_serialize(updated), *[_serialize(child) for child in children]]}
 
     @app.post("/api/export/preview")
