@@ -41,6 +41,7 @@ from .manual_templates import ManualTemplate
 from .modules.finance.classification import (
     InvalidClassificationPath,
     TransactionClassificationService,
+    TransactionClassificationStageService,
     TransactionNotFound,
     TransactionsNotFound,
 )
@@ -260,6 +261,10 @@ def create_app(
         store,
         category_catalog,
     )
+    transaction_classification_stage_service = TransactionClassificationStageService(
+        store,
+        category_catalog,
+    )
     store.exclude_system_autotransfers()
     store.exclude_system_card_bill_payments()
     keychain = secret_store if secret_store is not None else MacOSKeychain()
@@ -384,13 +389,6 @@ def create_app(
         if any(item.match_type not in MATCH_TYPES for item in conditions):
             raise HTTPException(status_code=400, detail="Tipo de correspondência inválido")
         return conditions
-
-    def expenses_for(transaction_category: str) -> list[str]:
-        return [
-            expense
-            for expense, groups in category_catalog.items()
-            if transaction_category in groups
-        ]
 
     def apply_rules(transactions: list[Transaction]) -> list[Transaction]:
         classification_rules = store.list_rules()
@@ -1298,58 +1296,50 @@ def create_app(
 
     @app.post("/api/transactions/{transaction_id}/classification/transaction-category")
     def classify_transaction_category(transaction_id: str, request: ClassificationStageRequest):
-        item = store.get(transaction_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail="Transação não encontrada")
-        matching_expenses = expenses_for(request.value)
-        if not matching_expenses:
-            raise HTTPException(status_code=400, detail="Categoria de transação fora do catálogo")
-        updated = replace(
-            item,
-            category=None,
-            transaction_category=request.value,
-            expense_category=matching_expenses[0] if len(matching_expenses) == 1 else None,
-            transaction_subcategory=None,
-            classification_origin="manual",
-        )
-        store.upsert(updated, preserve_local=False)
+        try:
+            updated = transaction_classification_stage_service.set_transaction_category(
+                transaction_id,
+                request.value,
+            )
+        except TransactionNotFound as exc:
+            raise HTTPException(
+                status_code=404,
+                detail="Transação não encontrada",
+            ) from exc
+        except InvalidClassificationPath as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return _serialize(updated)
 
     @app.post("/api/transactions/{transaction_id}/classification/expense-category")
     def classify_expense_category(transaction_id: str, request: ClassificationStageRequest):
-        item = store.get(transaction_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail="Transação não encontrada")
-        if not item.transaction_category or request.value not in expenses_for(item.transaction_category):
-            raise HTTPException(status_code=400, detail="Categoria de despesa incompatível")
-        updated = replace(
-            item,
-            category=None,
-            expense_category=request.value,
-            transaction_subcategory=None,
-            classification_origin="manual",
-        )
-        store.upsert(updated, preserve_local=False)
+        try:
+            updated = transaction_classification_stage_service.set_expense_category(
+                transaction_id,
+                request.value,
+            )
+        except TransactionNotFound as exc:
+            raise HTTPException(
+                status_code=404,
+                detail="Transação não encontrada",
+            ) from exc
+        except InvalidClassificationPath as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return _serialize(updated)
 
     @app.post("/api/transactions/{transaction_id}/classification/subcategory")
     def classify_transaction_subcategory(transaction_id: str, request: ClassificationStageRequest):
-        item = store.get(transaction_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail="Transação não encontrada")
-        if not item.expense_category or not item.transaction_category or not classification_path_is_valid(
-            item.expense_category,
-            item.transaction_category,
-            request.value,
-        ):
-            raise HTTPException(status_code=400, detail="Subcategoria incompatível")
-        updated = replace(
-            item,
-            category=request.value,
-            transaction_subcategory=request.value,
-            classification_origin="manual",
-        )
-        store.upsert(updated, preserve_local=False)
+        try:
+            updated = transaction_classification_stage_service.set_subcategory(
+                transaction_id,
+                request.value,
+            )
+        except TransactionNotFound as exc:
+            raise HTTPException(
+                status_code=404,
+                detail="Transação não encontrada",
+            ) from exc
+        except InvalidClassificationPath as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return _serialize(updated)
 
     @app.post("/api/transactions/{transaction_id}/exclude")
