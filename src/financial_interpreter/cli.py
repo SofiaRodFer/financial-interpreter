@@ -21,6 +21,7 @@ def main() -> None:
         choices=[
             "init",
             "init-documents",
+            "migrate-documents",
             "setup-meu-pluggy",
             "import-sheet-history",
             "import-csv",
@@ -36,6 +37,23 @@ def main() -> None:
     )
     parser.add_argument(
         "--output", help="Arquivo JSON de saída; por padrão imprime no terminal"
+    )
+    parser.add_argument(
+        "--source-db", help="SQLite legado explícito para migrate-documents"
+    )
+    parser.add_argument(
+        "--target-db", help="SQLite documental separado para migrate-documents"
+    )
+    parser.add_argument(
+        "--source-documents-root", help="Biblioteca de blobs atual (opcional)"
+    )
+    parser.add_argument(
+        "--target-documents-root", help="Biblioteca de blobs de destino (opcional)"
+    )
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Aplica migrate-documents; sem isso, apenas valida e mostra a prévia",
     )
     args = parser.parse_args()
     if args.command == "import-csv":
@@ -65,6 +83,26 @@ def main() -> None:
             )
         else:
             print(serialized)
+    elif args.command == "migrate-documents":
+        if not args.source_db or not args.target_db:
+            parser.error("migrate-documents exige --source-db e --target-db explícitos")
+        from .infrastructure.document_data_migration import migrate_document_data
+
+        result = migrate_document_data(
+            args.source_db,
+            args.target_db,
+            source_documents_root=args.source_documents_root,
+            target_documents_root=args.target_documents_root,
+            apply=args.apply,
+        )
+        action = "Cópia concluída" if result.applied else "Prévia validada"
+        if result.already_copied:
+            action = "Destino já contém a cópia reconciliada"
+        print(f"{action}; {result.blob_count} arquivo(s) original(is) íntegro(s).")
+        print(
+            "Tabelas documentais: "
+            + ", ".join(f"{name}={count}" for name, count in result.table_counts.items())
+        )
     elif args.command == "init":
         settings = Settings.from_env()
         TransactionStore(settings.database_path)

@@ -157,35 +157,40 @@ class DocumentsDatabase:
             applied[version] = (str(row["name"]), str(row["sha256"]))
         return applied
 
+    def validate_migration_history(self, connection: sqlite3.Connection) -> list[int]:
+        """Confere checksums e versões sem modificar o banco informado."""
+        migrations = self.migration_files()
+        expected = {
+            version: (path.name, hashlib.sha256(contents).hexdigest())
+            for version, path, contents in migrations
+        }
+        applied = self._applied(connection)
+        for version, recorded in applied.items():
+            if version not in expected:
+                raise MigrationError(
+                    f"O banco tem migração documental sem arquivo correspondente: {version}"
+                )
+            if recorded != expected[version]:
+                raise MigrationChecksumError(
+                    f"A migração aplicada {version} não corresponde ao arquivo"
+                )
+        applied_versions = sorted(applied)
+        if applied_versions != list(range(1, len(applied_versions) + 1)):
+            raise MigrationError("O histórico documental contém um salto de versão")
+        return applied_versions
+
     def apply_migrations(self) -> list[int]:
         """Aplica pendências transacionalmente depois de validar o baseline.
 
         A função é intencionalmente explícita; import e construção do objeto
         nunca a chamam. Backups anteriores permanecem disponíveis se falhar.
         """
-        migrations = self.migration_files()
-        expected = {
-            version: (path.name, hashlib.sha256(contents).hexdigest(), contents)
-            for version, path, contents in migrations
-        }
-
         # A conexão cria o arquivo SQLite apenas se ele ainda não existir. Se
         # houver schema financeiro legado, sua existência permanece intacta.
         with closing(self.connect()) as initial_connection:
+            self.validate_migration_history(initial_connection)
             applied = self._applied(initial_connection)
-
-        for version, (name, checksum, _contents) in expected.items():
-            recorded = applied.get(version)
-            if recorded is not None and recorded != (name, checksum):
-                raise MigrationChecksumError(
-                    f"A migração aplicada {version} foi alterada; restaure o arquivo original "
-                    "ou crie uma nova migração corretiva"
-                )
-        unknown_versions = sorted(set(applied) - set(expected))
-        if unknown_versions:
-            raise MigrationError(
-                f"O banco tem migrações documentais sem arquivo correspondente: {unknown_versions}"
-            )
+        migrations = self.migration_files()
         pending = [entry for entry in migrations if entry[0] not in applied]
         if not pending:
             return []
@@ -198,12 +203,7 @@ class DocumentsDatabase:
                 # Outro processo pode ter aplicado uma versão entre a consulta
                 # inicial e a aquisição do lock exclusivo.
                 applied = self._applied(connection)
-                unknown_versions = sorted(set(applied) - set(expected))
-                if unknown_versions:
-                    raise MigrationError(
-                        "O histórico documental mudou durante a migração: "
-                        f"versões sem arquivo {unknown_versions}"
-                    )
+                self.validate_migration_history(connection)
                 connection.execute(
                     """
                     CREATE TABLE IF NOT EXISTS schema_migrations (
