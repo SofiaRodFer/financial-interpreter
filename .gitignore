@@ -5,9 +5,12 @@
 /data
 /backups
 /config/google-credentials.json
+/config/google-drive-test-client.json
 /config/client_secret_*.json
 /data/playwright
 .venv/
+frontend/node_modules/
+frontend/tsconfig.tsbuildinfo
 graphify-out/
 /build/
 /dist/

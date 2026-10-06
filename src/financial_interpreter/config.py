@@ -17,6 +17,7 @@ SECRET_SETTING_KEYS = {
 @dataclass(frozen=True)
 class Settings:
     database_path: Path = Path("data/financial_interpreter.sqlite3")
+    documents_database_path: Path | None = None
     meu_pluggy_url: str = "https://meu.pluggy.ai/overview"
     meu_pluggy_login_method: str = "code"
     meu_pluggy_user_key: str = "meu-pluggy-email"
@@ -26,6 +27,8 @@ class Settings:
     playwright_user_data_dir: Path = Path("data/playwright/meu-pluggy")
     playwright_headless: bool = True
     google_credentials_file: Path = Path("config/google-credentials.json")
+    google_account_email: str | None = None
+    google_drive_test_client_file: Path = Path("config/google-drive-test-client.json")
     google_sheets_id: str | None = None
     google_worksheet: str = "Transacoes"
     historical_worksheet: str = "Listas de itens"
@@ -34,6 +37,7 @@ class Settings:
     pluggy_client_id: str | None = None
     pluggy_client_secret: str | None = None
     pluggy_item_ids: tuple[str, ...] = ()
+    documents_root: Path | None = None
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -46,6 +50,16 @@ class Settings:
             worksheet = cls.google_worksheet
         return cls(
             database_path=Path(os.getenv("FINANCIAL_DATABASE_PATH", str(cls.database_path))),
+            documents_database_path=(
+                Path(os.environ["FINANCIAL_DOCUMENT_DATABASE_PATH"])
+                if os.getenv("FINANCIAL_DOCUMENT_DATABASE_PATH")
+                else None
+            ),
+            documents_root=(
+                Path(os.environ["FINANCIAL_DOCUMENTS_PATH"])
+                if os.getenv("FINANCIAL_DOCUMENTS_PATH")
+                else None
+            ),
             meu_pluggy_url=os.getenv("MEU_PLUGGY_URL", cls.meu_pluggy_url),
             meu_pluggy_login_method=os.getenv(
                 "MEU_PLUGGY_LOGIN_METHOD", cls.meu_pluggy_login_method
@@ -62,6 +76,13 @@ class Settings:
             playwright_headless=os.getenv("PLAYWRIGHT_HEADLESS", "true").lower() in {"1", "true", "yes"},
             google_credentials_file=Path(
                 os.getenv("GOOGLE_CREDENTIALS_FILE", str(cls.google_credentials_file))
+            ),
+            google_account_email=os.getenv("GOOGLE_ACCOUNT_EMAIL") or None,
+            google_drive_test_client_file=Path(
+                os.getenv(
+                    "GOOGLE_DRIVE_TEST_CLIENT_FILE",
+                    str(cls.google_drive_test_client_file),
+                )
             ),
             google_sheets_id=os.getenv("GOOGLE_SHEETS_ID") or None,
             google_worksheet=worksheet,
@@ -91,7 +112,9 @@ class Settings:
             if name not in valid_fields or value is None:
                 continue
             current = getattr(self, name)
-            if isinstance(current, bool):
+            if name in {"documents_root", "documents_database_path"}:
+                values[name] = Path(value).expanduser() if value.strip() else None
+            elif isinstance(current, bool):
                 values[name] = value.lower() in {"1", "true", "yes", "on"}
             elif isinstance(current, Path):
                 values[name] = Path(value)

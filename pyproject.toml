@@ -27,6 +27,10 @@ dev = [
 desktop = [
   "pywebview>=5.4,<6",
   "pyinstaller>=6,<7",
+  "pyobjc-framework-Vision>=12.2,<13; sys_platform == 'darwin'",
+]
+ocr-macos = [
+  "pyobjc-framework-Vision>=12.2,<13; sys_platform == 'darwin'",
 ]
 
 [project.scripts]
@@ -35,6 +39,14 @@ financial-interpreter-desktop = "financial_interpreter.desktop:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+financial_interpreter = [
+  "infrastructure/migrations/*.sql",
+  "static/theme.css",
+  "static/documents/*",
+  "static/documents/**/*",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

@@ -8,6 +8,7 @@ from .config import Settings
 from .connectors.meu_pluggy import MeuPluggyBrowserConnector, MeuPluggyConfig
 from .csv_import import dumps_result as dumps_csv_result
 from .csv_import import parse_csv
+from .infrastructure import build_document_infrastructure
 from .secrets import MacOSKeychain
 from .sheet_history import dumps_result, parse_xlsx
 from .storage import TransactionStore
@@ -17,8 +18,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Interpretador financeiro local")
     parser.add_argument(
         "command",
-        choices=["init", "setup-meu-pluggy", "import-sheet-history", "import-csv"],
-        help="Inicializa o banco ou configura a sessão do Meu Pluggy",
+        choices=[
+            "init",
+            "init-documents",
+            "setup-meu-pluggy",
+            "import-sheet-history",
+            "import-csv",
+        ],
+        help="Inicializa bancos locais ou configura a sessão do Meu Pluggy",
     )
     parser.add_argument("--file", help="Arquivo XLSX para importar o histórico")
     parser.add_argument(
@@ -62,6 +69,16 @@ def main() -> None:
         settings = Settings.from_env()
         TransactionStore(settings.database_path)
         print(f"Banco inicializado em {settings.database_path}")
+    elif args.command == "init-documents":
+        settings = Settings.from_env()
+        documents = build_document_infrastructure(settings)
+        applied = documents.initialize_schema()
+        if applied:
+            versions = ", ".join(str(version) for version in applied)
+            print(f"Migrações documentais aplicadas: {versions}")
+        else:
+            print("O schema documental já está atualizado")
+        print(f"Biblioteca local configurada em {documents.documents_root}")
     elif args.command == "setup-meu-pluggy":
         settings = Settings.from_env()
         email = settings.meu_pluggy_email
