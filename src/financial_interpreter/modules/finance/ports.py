@@ -24,6 +24,16 @@ class TransactionQueryRepository(Protocol):
     ) -> list[Transaction]: ...
 
 
+class TransactionDetailRepository(Protocol):
+    """Reads the joined financial context needed to render a transaction detail."""
+
+    def get(self, transaction_id: str) -> Transaction | None: ...
+
+    def list(self, *, include_replaced: bool = False) -> list[Transaction]: ...
+
+    def list_accounts(self) -> list[dict[str, Any]]: ...
+
+
 class TransactionClassificationRepository(Protocol):
     """Read and write operations required by explicit manual classification."""
 

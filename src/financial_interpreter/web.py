@@ -10,7 +10,6 @@ from typing import Any
 from .analysis import analyze_periods
 from .bradesco import BradescoPDFParser
 from .category_catalog import load_category_catalog
-from .category_suggestions import suggest_categories
 from .classification_rules import (
     MATCH_TYPES,
     RuleCondition,
@@ -77,6 +76,10 @@ from .modules.finance.transaction_composition import (
     TransactionCompositionNotFound,
     TransactionCompositionService,
     TransactionCompositionValidationError,
+)
+from .modules.finance.transaction_detail import (
+    TransactionDetailNotFound,
+    TransactionDetailService,
 )
 from .modules.finance.transaction_lifecycle import (
     TransactionLifecycleNotFound,
@@ -332,6 +335,11 @@ def create_app(
     transaction_lifecycle_service = TransactionLifecycleService(store)
     transaction_composition_service = TransactionCompositionService(store)
     transaction_tag_service = TransactionTagService(store)
+    transaction_detail_service = TransactionDetailService(
+        store,
+        category_catalog,
+        transaction_tag_service,
+    )
     store.exclude_system_autotransfers()
     store.exclude_system_card_bill_payments()
     keychain = secret_store if secret_store is not None else MacOSKeychain()
@@ -836,29 +844,24 @@ def create_app(
 
     @app.get("/api/transactions/{transaction_id}")
     def transaction_detail(transaction_id: str):
-        item = store.get(transaction_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail="Transação não encontrada")
-        all_items = store.list(include_replaced=True)
-        account = next(
-            (account for account in store.list_accounts() if account["account_id"] == item.account_id),
-            None,
-        )
-        parent = store.get(item.parent_id) if item.parent_id else None
-        children = [candidate for candidate in all_items if candidate.parent_id == item.id]
+        try:
+            detail = transaction_detail_service.get(transaction_id)
+        except TransactionDetailNotFound as exc:
+            raise HTTPException(status_code=404, detail="Transação não encontrada") from exc
+        item = detail.transaction
         transaction_payload = _serialize(
             item,
-            account_alias=account.get("alias") if account else _NO_ALIAS_OVERRIDE,
+            account_alias=detail.account.get("alias") if detail.account else _NO_ALIAS_OVERRIDE,
         )
         transaction_payload["raw"] = item.raw
-        transaction_payload["tags"] = transaction_tag_service.list(item.id)
+        transaction_payload["tags"] = detail.tags
         return {
             "transaction": transaction_payload,
-            "account": account,
-            "suggestions": suggest_categories(item, all_items, category_catalog),
+            "account": detail.account,
+            "suggestions": detail.suggestions,
             "related": {
-                "parent": _serialize(parent) if parent else None,
-                "children": [_serialize(child) for child in children],
+                "parent": _serialize(detail.parent) if detail.parent else None,
+                "children": [_serialize(child) for child in detail.children],
             },
         }
 
