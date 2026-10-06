@@ -14,7 +14,6 @@ from .category_catalog import load_category_catalog
 from .category_suggestions import suggest_categories
 from .classification_rules import (
     MATCH_TYPES,
-    ExclusionRule,
     RuleCondition,
 )
 from .config import SECRET_SETTING_KEYS, Settings
@@ -41,6 +40,11 @@ from .modules.finance.classification import (
     TransactionClassificationStageService,
     TransactionNotFound,
     TransactionsNotFound,
+)
+from .modules.finance.exclusion_rule_management import (
+    ExclusionRuleManagementService,
+    ExclusionRuleNotFound,
+    InvalidExclusionRule,
 )
 from .modules.finance.rule_application import TransactionRuleApplicationService
 from .modules.finance.rule_management import (
@@ -277,6 +281,10 @@ def create_app(
     classification_rule_management_service = ClassificationRuleManagementService(
         store,
         category_catalog,
+        transaction_rule_reapplication_service,
+    )
+    exclusion_rule_management_service = ExclusionRuleManagementService(
+        store,
         transaction_rule_reapplication_service,
     )
     store.exclude_system_autotransfers()
@@ -919,7 +927,7 @@ def create_app(
     @app.get("/api/exclusion-rules")
     def exclusion_rules():
         return {
-            "items": [rule.__dict__ for rule in store.list_exclusion_rules()],
+            "items": [rule.__dict__ for rule in exclusion_rule_management_service.list()],
             "system_items": [
                 {
                     "id": "system-self-transfer",
@@ -929,7 +937,9 @@ def create_app(
             ],
         }
 
-    def create_exclusion_rule_from_request(request: ExclusionRuleRequest) -> ExclusionRule:
+    def exclusion_rule_payload(
+        request: ExclusionRuleRequest,
+    ) -> tuple[str, tuple[RuleCondition, ...]]:
         name = request.name.strip()
         if not name:
             raise HTTPException(status_code=400, detail="Informe o nome da regra")
@@ -940,41 +950,40 @@ def create_app(
         )
         if not conditions:
             raise HTTPException(status_code=400, detail="Adicione ao menos uma condição válida")
-        return ExclusionRule.create(
-            name=name,
-            match_type=conditions[0].match_type,
-            pattern=conditions[0].pattern,
-            conditions=conditions,
-        )
+        return name, conditions
 
     @app.post("/api/exclusion-rules")
     def create_exclusion_rule(request: ExclusionRuleRequest):
-        rule = create_exclusion_rule_from_request(request)
-        store.save_exclusion_rule(rule)
-        return {"rule": rule.__dict__, "affected": transaction_rule_reapplication_service.reapply_all()}
+        name, conditions = exclusion_rule_payload(request)
+        try:
+            change = exclusion_rule_management_service.create(name=name, conditions=conditions)
+        except InvalidExclusionRule as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"rule": change.rule.__dict__, "affected": change.affected}
 
     @app.put("/api/exclusion-rules/{rule_id}")
     def update_exclusion_rule(rule_id: str, request: ExclusionRuleRequest):
-        previous = next((item for item in store.list_exclusion_rules() if item.id == rule_id), None)
+        previous = exclusion_rule_management_service.get(rule_id)
         if previous is None:
             raise HTTPException(status_code=404, detail="Regra não encontrada")
-        created = create_exclusion_rule_from_request(request)
-        rule = ExclusionRule(
-            id=previous.id,
-            name=created.name,
-            match_type=created.match_type,
-            pattern=created.pattern,
-            enabled=previous.enabled,
-            conditions=created.conditions,
-        )
-        store.save_exclusion_rule(rule)
-        return {"rule": rule.__dict__, "affected": transaction_rule_reapplication_service.reapply_all()}
+        name, conditions = exclusion_rule_payload(request)
+        try:
+            change = exclusion_rule_management_service.update(
+                previous,
+                name=name,
+                conditions=conditions,
+            )
+        except InvalidExclusionRule as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"rule": change.rule.__dict__, "affected": change.affected}
 
     @app.delete("/api/exclusion-rules/{rule_id}")
     def delete_exclusion_rule(rule_id: str):
-        if not store.delete_exclusion_rule(rule_id):
-            raise HTTPException(status_code=404, detail="Regra não encontrada")
-        return {"status": "deleted", "affected": transaction_rule_reapplication_service.reapply_all()}
+        try:
+            affected = exclusion_rule_management_service.delete(rule_id)
+        except ExclusionRuleNotFound as exc:
+            raise HTTPException(status_code=404, detail="Regra não encontrada") from exc
+        return {"status": "deleted", "affected": affected}
 
     @app.get("/api/manual-templates")
     def manual_templates():
@@ -1311,7 +1320,12 @@ def create_app(
         item = store.get(transaction_id)
         if item is None:
             raise HTTPException(status_code=404, detail="Transação não encontrada")
-        updated = replace(item, excluded=True, status="excluded")
+        updated = replace(
+            item,
+            excluded=True,
+            status="excluded",
+            classification_origin="manual",
+        )
         store.upsert(updated, preserve_local=False)
         return _serialize(updated)
 
@@ -1324,12 +1338,7 @@ def create_app(
             item,
             excluded=False,
             status="pending",
-            classification_origin=(
-                "manual"
-                if item.classification_origin == "system"
-                and normalize_description(item.category or "") == "AUTOTRANSFERENCIA"
-                else item.classification_origin
-            ),
+            classification_origin="manual",
         )
         store.upsert(updated, preserve_local=False)
         return _serialize(updated)

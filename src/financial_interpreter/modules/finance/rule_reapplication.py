@@ -22,6 +22,9 @@ class TransactionRuleReapplicationService:
                 continue
             updated = self.rule_application.apply([transaction])[0]
             if updated != transaction:
-                self.repository.upsert(updated)
+                self.repository.upsert(
+                    updated,
+                    preserve_local=transaction.classification_origin != "exclusion_rule",
+                )
                 changed += 1
         return changed
