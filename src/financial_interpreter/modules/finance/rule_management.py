@@ -36,11 +36,11 @@ class ClassificationRuleManagementService:
         self.category_catalog = category_catalog
         self.reapplication = reapplication
 
+    def list(self) -> list[ClassificationRule]:
+        return self.repository.list_rules()
+
     def get(self, rule_id: str) -> ClassificationRule | None:
-        return next(
-            (rule for rule in self.repository.list_rules() if rule.id == rule_id),
-            None,
-        )
+        return next((rule for rule in self.list() if rule.id == rule_id), None)
 
     def create(
         self,

@@ -831,6 +831,16 @@ class WebTests(unittest.TestCase):
                     transaction_subcategory="Supermercado",
                 )
             )
+            list_rules_endpoint = next(
+                route.endpoint
+                for route in app.routes
+                if getattr(route, "path", None) == "/api/classification-rules"
+                and "GET" in (route.methods or set())
+            )
+            self.assertEqual(
+                list_rules_endpoint()["items"],
+                [created["rule"]],
+            )
             duplicate = endpoints["/api/classification-rules"](
                 SimpleNamespace(
                     name="Supermercado novamente",

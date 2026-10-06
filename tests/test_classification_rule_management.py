@@ -59,6 +59,7 @@ def test_create_duplicate_update_and_delete_use_the_sqlite_repository(tmp_path):
     assert created.rule.name == "Mercado"
     assert created.affected == 1
     assert store.get("tx-rule").classification_origin == "rule"
+    assert rules.list() == [created.rule]
 
     duplicate = rules.create(
         name="Outro nome",
@@ -87,6 +88,7 @@ def test_create_duplicate_update_and_delete_use_the_sqlite_repository(tmp_path):
     assert store.get("tx-rule").category is None
 
     assert rules.delete(created.rule.id) == 0
+    assert rules.list() == []
     assert store.list_rules() == []
     with pytest.raises(ClassificationRuleNotFound):
         rules.delete(created.rule.id)

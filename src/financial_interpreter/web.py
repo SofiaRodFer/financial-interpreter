@@ -804,7 +804,11 @@ def create_app(
 
     @app.get("/api/classification-rules")
     def classification_rules():
-        return {"items": [rule.__dict__ for rule in store.list_rules()]}
+        return {
+            "items": [
+                rule.__dict__ for rule in classification_rule_management_service.list()
+            ]
+        }
 
     @app.post("/api/classification-rules")
     def create_classification_rule(request: RuleRequest):
