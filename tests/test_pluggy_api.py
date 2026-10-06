@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import unittest
@@ -6,11 +7,14 @@ from decimal import Decimal
 from email.message import Message
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
+from urllib.request import Request
+from uuid import UUID
 
 from financial_interpreter.connectors.pluggy_api import (
     PluggyApiConfig,
     PluggyApiConnector,
     PluggyApiError,
+    _PluggyRedirectHandler,
 )
 
 
@@ -31,22 +35,166 @@ def http_error(status: int, *, retry_after: str | None = None) -> HTTPError:
     )
 
 
-def connector() -> PluggyApiConnector:
+def connector(
+    *, item_ids: tuple[str, ...] = (), api_url: str = "https://api.pluggy.ai"
+) -> PluggyApiConnector:
     return PluggyApiConnector(
         PluggyApiConfig(
-            api_url="https://api.pluggy.ai",
+            api_url=api_url,
             client_id="test-client",
             client_secret="test-secret",
-            item_ids=(),
+            item_ids=item_ids,
         )
     )
 
 
 class PluggyApiTests(unittest.TestCase):
+    def test_transaction_id_queries_split_into_maximum_batches_of_500(self):
+        pluggy = connector(item_ids=("item-1",))
+        transaction_ids = [str(UUID(int=index + 1)) for index in range(501)]
+        transaction_ids.append(transaction_ids[0])
+        account = {"id": "account-1", "type": "BANK"}
+
+        with (
+            patch.object(pluggy, "_authenticate", return_value="test-api-key"),
+            patch.object(pluggy, "_list_accounts", return_value=[account]),
+            patch.object(pluggy, "_request", return_value={"results": []}) as request,
+        ):
+            records = asyncio.run(
+                pluggy.fetch_transactions_by_ids(
+                    item_id="item-1",
+                    account_id="account-1",
+                    transaction_ids=transaction_ids,
+                )
+            )
+
+        self.assertEqual(records, [])
+        self.assertEqual(request.call_count, 2)
+        batches = [
+            call.kwargs["params"]["ids"].split(",") for call in request.call_args_list
+        ]
+        self.assertEqual([len(batch) for batch in batches], [500, 1])
+        self.assertEqual(batches[0][0], str(UUID(int=1)))
+        self.assertEqual(batches[1][0], str(UUID(int=501)))
+        for call in request.call_args_list:
+            self.assertEqual(call.args[:2], ("GET", "/v2/transactions"))
+            self.assertEqual(call.kwargs["params"]["accountId"], "account-1")
+            self.assertNotIn("createdAtFrom", call.kwargs["params"])
+
+    def test_created_since_query_normalizes_timestamp_and_keeps_filter_when_paging(
+        self,
+    ):
+        pluggy = connector(item_ids=("item-1",))
+        account = {"id": "account-1", "type": "BANK"}
+        first = {
+            "id": str(UUID(int=1001)),
+            "accountId": "account-1",
+            "date": "2026-10-01T12:00:00.000Z",
+            "createdAt": "2026-10-01T12:01:00.000Z",
+            "description": "Conta sintética",
+            "amount": "12.34",
+            "type": "DEBIT",
+        }
+        second = {**first, "id": str(UUID(int=1002))}
+
+        with (
+            patch.object(pluggy, "_authenticate", return_value="test-api-key"),
+            patch.object(pluggy, "_list_accounts", return_value=[account]),
+            patch.object(
+                pluggy,
+                "_request",
+                side_effect=[
+                    {
+                        "results": [first],
+                        "next": "?accountId=account-1&after=cursor%2Bvalue",
+                    },
+                    {"results": [second], "next": None},
+                ],
+            ) as request,
+        ):
+            records = asyncio.run(
+                pluggy.fetch_transactions_created_since(
+                    item_id="item-1",
+                    account_id="account-1",
+                    created_at_from="2026-10-01T01:00:00-03:00",
+                )
+            )
+
+        self.assertEqual(len(records), 2)
+        self.assertEqual(
+            [record["external_id"] for record in records],
+            [f"pluggy-api:{first['id']}", f"pluggy-api:{second['id']}"],
+        )
+        self.assertEqual(request.call_count, 2)
+        first_params = request.call_args_list[0].kwargs["params"]
+        second_params = request.call_args_list[1].kwargs["params"]
+        self.assertEqual(first_params["createdAtFrom"], "2026-10-01T04:00:00.000Z")
+        self.assertEqual(second_params["createdAtFrom"], first_params["createdAtFrom"])
+        self.assertEqual(second_params["after"], "cursor+value")
+        self.assertNotIn("ids", first_params)
+        self.assertNotIn("ids", second_params)
+
+    def test_incremental_queries_require_configured_item_and_valid_filters(self):
+        pluggy = connector(item_ids=("item-1",))
+        with patch.object(pluggy, "_authenticate") as authenticate:
+            with self.assertRaisesRegex(PluggyApiError, "não está configurado"):
+                asyncio.run(
+                    pluggy.fetch_transactions_by_ids(
+                        item_id="other-item",
+                        account_id="account-1",
+                        transaction_ids=[str(UUID(int=1))],
+                    )
+                )
+            with self.assertRaisesRegex(PluggyApiError, "fuso horário"):
+                asyncio.run(
+                    pluggy.fetch_transactions_created_since(
+                        item_id="item-1",
+                        account_id="account-1",
+                        created_at_from="2026-10-01T12:00:00",
+                    )
+                )
+            with self.assertRaisesRegex(PluggyApiError, "ID inválido"):
+                asyncio.run(
+                    pluggy.fetch_transactions_by_ids(
+                        item_id="item-1",
+                        account_id="account-1",
+                        transaction_ids=["not-a-uuid"],
+                    )
+                )
+        authenticate.assert_not_called()
+
+    def test_pluggy_base_url_and_redirect_handler_enforce_host_allowlist(self):
+        invalid = connector(api_url="https://api.pluggy.ai.attacker.example")
+        with patch("financial_interpreter.connectors.pluggy_api._open_url") as open_url:
+            with self.assertRaisesRegex(PluggyApiError, "allowlist HTTPS"):
+                invalid._request("GET", "/accounts")
+        open_url.assert_not_called()
+
+        handler = _PluggyRedirectHandler()
+        request = Request("https://api.pluggy.ai/v2/transactions")
+        allowed = handler.redirect_request(
+            request,
+            None,
+            302,
+            "Found",
+            {},
+            "https://api.pluggy.ai/v2/transactions?after=cursor",
+        )
+        denied = handler.redirect_request(
+            request,
+            None,
+            302,
+            "Found",
+            {},
+            "https://attacker.example/collect",
+        )
+        self.assertIsNotNone(allowed)
+        self.assertIsNone(denied)
+
     def test_retries_transient_server_error_with_bounded_backoff(self):
         with (
             patch(
-                "financial_interpreter.connectors.pluggy_api.urlopen",
+                "financial_interpreter.connectors.pluggy_api._open_url",
                 side_effect=[http_error(503), response({"results": []})],
             ) as open_url,
             patch("financial_interpreter.connectors.pluggy_api.time.sleep") as sleep,
@@ -60,7 +208,7 @@ class PluggyApiTests(unittest.TestCase):
     def test_honors_numeric_retry_after_for_rate_limit(self):
         with (
             patch(
-                "financial_interpreter.connectors.pluggy_api.urlopen",
+                "financial_interpreter.connectors.pluggy_api._open_url",
                 side_effect=[
                     http_error(429, retry_after="2"),
                     response({"results": []}),
@@ -76,7 +224,7 @@ class PluggyApiTests(unittest.TestCase):
     def test_honors_http_date_retry_after(self):
         with (
             patch(
-                "financial_interpreter.connectors.pluggy_api.urlopen",
+                "financial_interpreter.connectors.pluggy_api._open_url",
                 side_effect=[
                     http_error(503, retry_after="Wed, 21 Oct 2015 07:28:00 GMT"),
                     response({"results": []}),
@@ -92,7 +240,7 @@ class PluggyApiTests(unittest.TestCase):
     def test_retries_transient_transport_error(self):
         with (
             patch(
-                "financial_interpreter.connectors.pluggy_api.urlopen",
+                "financial_interpreter.connectors.pluggy_api._open_url",
                 side_effect=[URLError("temporary test failure"), response({"ok": True})],
             ) as open_url,
             patch("financial_interpreter.connectors.pluggy_api.time.sleep") as sleep,
@@ -106,7 +254,7 @@ class PluggyApiTests(unittest.TestCase):
     def test_retries_timeout_before_reporting_failure(self):
         with (
             patch(
-                "financial_interpreter.connectors.pluggy_api.urlopen",
+                "financial_interpreter.connectors.pluggy_api._open_url",
                 side_effect=[TimeoutError("temporary test timeout"), response({"ok": True})],
             ) as open_url,
             patch("financial_interpreter.connectors.pluggy_api.time.sleep") as sleep,
@@ -120,7 +268,7 @@ class PluggyApiTests(unittest.TestCase):
     def test_does_not_retry_permanent_client_error(self):
         with (
             patch(
-                "financial_interpreter.connectors.pluggy_api.urlopen",
+                "financial_interpreter.connectors.pluggy_api._open_url",
                 side_effect=http_error(400),
             ) as open_url,
             patch("financial_interpreter.connectors.pluggy_api.time.sleep") as sleep,
@@ -134,7 +282,7 @@ class PluggyApiTests(unittest.TestCase):
     def test_respects_retry_after_longer_than_local_wait_budget(self):
         with (
             patch(
-                "financial_interpreter.connectors.pluggy_api.urlopen",
+                "financial_interpreter.connectors.pluggy_api._open_url",
                 side_effect=http_error(429, retry_after="30"),
             ) as open_url,
             patch("financial_interpreter.connectors.pluggy_api.time.sleep") as sleep,
@@ -148,7 +296,7 @@ class PluggyApiTests(unittest.TestCase):
     def test_caps_transient_retries_at_three_total_attempts(self):
         with (
             patch(
-                "financial_interpreter.connectors.pluggy_api.urlopen",
+                "financial_interpreter.connectors.pluggy_api._open_url",
                 side_effect=[http_error(503), http_error(503), http_error(503)],
             ) as open_url,
             patch("financial_interpreter.connectors.pluggy_api.time.sleep") as sleep,

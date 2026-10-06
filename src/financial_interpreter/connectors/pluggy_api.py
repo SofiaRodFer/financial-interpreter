@@ -11,7 +11,8 @@ from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import UUID
 
 from ..normalization import LOCAL_TIMEZONE
 
@@ -21,6 +22,36 @@ _REQUEST_RETRY_BASE_SECONDS = 0.5
 _REQUEST_RETRY_MAX_SECONDS = 2.0
 _REQUEST_RETRY_AFTER_MAX_SECONDS = 10.0
 _RETRYABLE_HTTP_STATUSES = {408, 425, 429, 500, 502, 503, 504}
+_PLUGGY_API_HOST = "api.pluggy.ai"
+_MAX_TRANSACTION_IDS_PER_REQUEST = 500
+
+
+def _is_allowed_pluggy_url(value: str) -> bool:
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme == "https"
+        and parsed.hostname == _PLUGGY_API_HOST
+        and port in {None, 443}
+        and parsed.username is None
+        and parsed.password is None
+    )
+
+
+class _PluggyRedirectHandler(HTTPRedirectHandler):
+    """Follow redirects only when the destination stays on Pluggy's API host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _is_allowed_pluggy_url(newurl):
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_url(request: Request, *, timeout: float):
+    return build_opener(_PluggyRedirectHandler()).open(request, timeout=timeout)
 
 
 class PluggyApiError(RuntimeError):
@@ -69,6 +100,36 @@ class PluggyApiConnector:
     async def test_connection(self) -> dict[str, str]:
         await asyncio.to_thread(self._authenticate)
         return {"status": "ok", "message": "Credenciais aceitas pela API do Pluggy"}
+
+    async def fetch_transactions_by_ids(
+        self,
+        *,
+        item_id: str,
+        account_id: str,
+        transaction_ids: list[str] | tuple[str, ...],
+    ) -> list[dict[str, Any]]:
+        """Fetches current versions of specific transactions for a configured Item."""
+        return await asyncio.to_thread(
+            self._fetch_transactions_by_ids,
+            item_id,
+            account_id,
+            tuple(transaction_ids),
+        )
+
+    async def fetch_transactions_created_since(
+        self,
+        *,
+        item_id: str,
+        account_id: str,
+        created_at_from: str,
+    ) -> list[dict[str, Any]]:
+        """Fetches transactions created since a timestamp without accepting a URL."""
+        return await asyncio.to_thread(
+            self._fetch_transactions_created_since,
+            item_id,
+            account_id,
+            created_at_from,
+        )
 
     def _collect(
         self,
@@ -127,9 +188,28 @@ class PluggyApiConnector:
         if not account_id:
             return []
         account_type = str(account.get("type") or "BANK").upper()
-        params: dict[str, Any] = {
-            "accountId": account_id,
-        }
+        return self._list_transaction_pages(
+            api_key,
+            item_id,
+            account,
+            account_type,
+            {"accountId": account_id},
+        )
+
+    def _list_transaction_pages(
+        self,
+        api_key: str,
+        item_id: str,
+        account: dict[str, Any],
+        account_type: str,
+        initial_params: dict[str, Any],
+        *,
+        requested_ids: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        account_id = str(account.get("id") or account.get("accountId") or "")
+        if not account_id:
+            raise PluggyApiError("A conta Pluggy não tem um identificador")
+        params = dict(initial_params)
         records: list[dict[str, Any]] = []
         seen_cursors: set[str] = set()
         while True:
@@ -140,7 +220,15 @@ class PluggyApiConnector:
                 api_key=api_key,
             )
             for transaction in self._results(payload):
-                record = self._transaction_record(transaction, item_id, account, account_type)
+                transaction_id = str(transaction.get("id") or "")
+                transaction_account_id = str(transaction.get("accountId") or account_id)
+                if transaction_account_id != account_id:
+                    continue
+                if requested_ids is not None and transaction_id not in requested_ids:
+                    continue
+                record = self._transaction_record(
+                    transaction, item_id, account, account_type
+                )
                 if record:
                     records.append(record)
             next_cursor = payload.get("next")
@@ -148,10 +236,133 @@ class PluggyApiConnector:
                 break
             next_cursor = str(next_cursor)
             if next_cursor in seen_cursors:
-                raise PluggyApiError("A paginação de transações do Pluggy entrou em loop")
+                raise PluggyApiError(
+                    "A paginação de transações do Pluggy entrou em loop"
+                )
             seen_cursors.add(next_cursor)
-            params = self._next_params(next_cursor, account_id)
+            next_params = self._next_params(next_cursor, account_id)
+            if str(next_params.get("accountId") or account_id) != account_id:
+                raise PluggyApiError("A paginação do Pluggy apontou para outra conta")
+            after = next_params.get("after")
+            if not after:
+                raise PluggyApiError(
+                    "A paginação do Pluggy não retornou um cursor válido"
+                )
+            params = {**initial_params, "after": after}
         return records
+
+    def _fetch_transactions_by_ids(
+        self,
+        item_id: str,
+        account_id: str,
+        transaction_ids: tuple[str, ...],
+    ) -> list[dict[str, Any]]:
+        normalized_ids = self._normalize_transaction_ids(transaction_ids)
+        if not normalized_ids:
+            return []
+        account_id = account_id.strip()
+        api_key, account = self._query_context(item_id, account_id)
+        account_type = str(account.get("type") or "BANK").upper()
+        records: list[dict[str, Any]] = []
+        for offset in range(0, len(normalized_ids), _MAX_TRANSACTION_IDS_PER_REQUEST):
+            batch = normalized_ids[offset : offset + _MAX_TRANSACTION_IDS_PER_REQUEST]
+            records.extend(
+                self._list_transaction_pages(
+                    api_key,
+                    item_id,
+                    account,
+                    account_type,
+                    {
+                        "accountId": account_id,
+                        "ids": ",".join(batch),
+                        "pageSize": min(max(self.config.page_size, 1), 500),
+                    },
+                    requested_ids=set(batch),
+                )
+            )
+        return records
+
+    def _fetch_transactions_created_since(
+        self,
+        item_id: str,
+        account_id: str,
+        created_at_from: str,
+    ) -> list[dict[str, Any]]:
+        normalized_timestamp = self._normalize_created_at_from(created_at_from)
+        account_id = account_id.strip()
+        api_key, account = self._query_context(item_id, account_id)
+        return self._list_transaction_pages(
+            api_key,
+            item_id,
+            account,
+            str(account.get("type") or "BANK").upper(),
+            {
+                "accountId": account_id,
+                "createdAtFrom": normalized_timestamp,
+                "pageSize": min(max(self.config.page_size, 1), 500),
+            },
+        )
+
+    def _query_context(
+        self,
+        item_id: str,
+        account_id: str,
+    ) -> tuple[str, dict[str, Any]]:
+        normalized_item_id = item_id.strip()
+        normalized_account_id = account_id.strip()
+        configured_items = {
+            value.strip() for value in self.config.item_ids if value.strip()
+        }
+        if not normalized_item_id or normalized_item_id not in configured_items:
+            raise PluggyApiError("O Item informado não está configurado neste conector")
+        if not normalized_account_id:
+            raise PluggyApiError("Informe uma conta Pluggy válida")
+        api_key = self._authenticate()
+        account = next(
+            (
+                candidate
+                for candidate in self._list_accounts(api_key, normalized_item_id)
+                if str(candidate.get("id") or candidate.get("accountId") or "")
+                == normalized_account_id
+            ),
+            None,
+        )
+        if account is None:
+            raise PluggyApiError("A conta informada não pertence ao Item configurado")
+        return api_key, account
+
+    @staticmethod
+    def _normalize_transaction_ids(transaction_ids: tuple[str, ...]) -> tuple[str, ...]:
+        normalized: list[str] = []
+        seen: set[str] = set()
+        for raw_id in transaction_ids:
+            value = str(raw_id).strip()
+            if not value:
+                continue
+            try:
+                value = str(UUID(value))
+            except (TypeError, ValueError, AttributeError) as exc:
+                raise PluggyApiError(
+                    "A consulta de transações recebeu um ID inválido"
+                ) from exc
+            if value not in seen:
+                seen.add(value)
+                normalized.append(value)
+        return tuple(normalized)
+
+    @staticmethod
+    def _normalize_created_at_from(value: str) -> str:
+        try:
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise PluggyApiError("A data createdAtFrom do Pluggy é inválida") from exc
+        if parsed.tzinfo is None:
+            raise PluggyApiError("createdAtFrom precisa informar fuso horário")
+        return (
+            parsed.astimezone(UTC)
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z")
+        )
 
     def _list_investments(self, api_key: str, item_id: str) -> list[dict[str, Any]]:
         page = 1
@@ -454,7 +665,16 @@ class PluggyApiConnector:
         body: dict[str, Any] | None = None,
         api_key: str | None = None,
     ) -> dict[str, Any]:
-        url = f"{self.config.api_url.rstrip('/')}/{path.lstrip('/')}"
+        api_root = self.config.api_url.strip()
+        parsed_root = urlsplit(api_root)
+        if (
+            not _is_allowed_pluggy_url(api_root)
+            or parsed_root.path not in {"", "/"}
+            or parsed_root.query
+            or parsed_root.fragment
+        ):
+            raise PluggyApiError("A URL base da API Pluggy não está na allowlist HTTPS")
+        url = f"https://{_PLUGGY_API_HOST}/{path.lstrip('/')}"
         if params:
             url = f"{url}?{urlencode(params, doseq=True)}"
         headers = {"Accept": "application/json"}
@@ -467,7 +687,7 @@ class PluggyApiConnector:
         request = Request(url, data=data, headers=headers, method=method)
         for attempt in range(_REQUEST_MAX_ATTEMPTS):
             try:
-                with urlopen(request, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
+                with _open_url(request, timeout=_REQUEST_TIMEOUT_SECONDS) as response:
                     payload = json.load(response)
                 break
             except HTTPError as exc:
