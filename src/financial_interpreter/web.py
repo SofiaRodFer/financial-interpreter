@@ -13,7 +13,7 @@ from .classification_rules import (
     MATCH_TYPES,
     RuleCondition,
 )
-from .config import SECRET_SETTING_KEYS, Settings
+from .config import Settings
 from .connectors.google_sheets import GoogleSheetsClient, GoogleSheetsConfig
 from .connectors.meu_pluggy import (
     InteractiveAuthenticationRequired,
@@ -92,6 +92,11 @@ from .modules.finance.transaction_tags import (
     TransactionTagService,
     TransactionTagsNotFound,
     TransactionTagsValidationError,
+)
+from .modules.settings_management import (
+    SettingsManagementService,
+    UnallowedSecret,
+    UnallowedSetting,
 )
 from .secrets import MacOSKeychain, SecretStore
 from .sheet_history import parse_xlsx
@@ -346,16 +351,8 @@ def create_app(
     store.exclude_system_autotransfers()
     store.exclude_system_card_bill_payments()
     keychain = secret_store if secret_store is not None else MacOSKeychain()
-    stored_settings = store.list_settings()
-    non_secret_overrides = {
-        key: item["value"]
-        for key, item in stored_settings.items()
-        if not item["is_secret"] and item["value"] is not None
-    }
-    if hasattr(base_settings, "with_overrides"):
-        settings = base_settings.with_overrides(non_secret_overrides)
-    else:  # Compatibilidade com objetos usados por integrações antigas.
-        settings = base_settings
+    settings_management_service = SettingsManagementService(store, keychain, base_settings)
+    settings = settings_management_service.effective_settings
 
     from .infrastructure import build_document_infrastructure
     from .modules.documents.repository import DocumentRepository
@@ -385,9 +382,7 @@ def create_app(
         )
 
     def secret_value(field_name: str) -> str | None:
-        key = SECRET_SETTING_KEYS.get(field_name)
-        stored = keychain.get(key) if key else None
-        return stored or getattr(settings, field_name, None)
+        return settings_management_service.secret_value(field_name)
 
     def classification_path_is_valid(
         expense_category: str,
@@ -552,104 +547,28 @@ def create_app(
             raise HTTPException(status_code=503, detail="A interface documental ainda não foi compilada")
         return FileResponse(page, media_type="text/html")
 
-    setting_fields = (
-        "google_sheets_id",
-        "google_credentials_file",
-        "google_drive_test_client_file",
-        "google_worksheet",
-        "historical_worksheet",
-        "historical_year",
-        "pluggy_api_url",
-        "pluggy_client_id",
-        "pluggy_item_ids",
-        "meu_pluggy_url",
-        "meu_pluggy_login_method",
-        "playwright_user_data_dir",
-        "playwright_headless",
-    )
-
-    def setting_value(value: Any) -> str | None:
-        if value is None:
-            return None
-        if isinstance(value, tuple):
-            return ",".join(str(item) for item in value)
-        return str(value)
-
-    def settings_payload() -> dict[str, Any]:
-        current_stored = store.list_settings()
-        default_settings = Settings()
-        items: list[dict[str, Any]] = []
-        for key in (*setting_fields, *SECRET_SETTING_KEYS):
-            secret_key = SECRET_SETTING_KEYS.get(key)
-            override_configured = bool(
-                secret_key and keychain.get(secret_key)
-            ) or key in current_stored
-            if secret_key:
-                env_value = getattr(base_settings, key, None)
-                configured_value = secret_value(key)
-                items.append(
-                    {
-                        "key": key,
-                        "value": None,
-                        "masked_value": "••••••••" if configured_value else None,
-                        "secret": True,
-                        "configured": bool(configured_value),
-                        "source": "override" if secret_key and keychain.get(secret_key) else (
-                            "env" if env_value else "default"
-                        ),
-                        "env_configured": bool(env_value),
-                        "override_configured": override_configured,
-                    }
-                )
-                continue
-            configured_value = getattr(settings, key, getattr(default_settings, key, None))
-            env_value = getattr(base_settings, key, getattr(default_settings, key, None))
-            items.append(
-                {
-                    "key": key,
-                    "value": setting_value(configured_value),
-                    "secret": False,
-                    "configured": configured_value is not None and configured_value != "",
-                    "source": "override" if key in current_stored else (
-                        "env" if configured_value != getattr(default_settings, key, None) else "default"
-                    ),
-                    "env_configured": env_value is not None and env_value != "",
-                    "override_configured": key in current_stored,
-                }
-            )
-        return {"items": items}
-
     @app.get("/api/settings")
     def get_settings():
-        return settings_payload()
+        return settings_management_service.payload()
 
     @app.put("/api/settings")
     def update_settings(request: SettingsUpdate):
         nonlocal settings
-        for key, value in (request.values or {}).items():
-            if key not in setting_fields:
-                raise HTTPException(status_code=400, detail=f"Configuração não permitida: {key}")
-            store.set_setting(key, value.strip() if isinstance(value, str) and value.strip() else None)
-        for key, value in (request.secrets or {}).items():
-            secret_key = SECRET_SETTING_KEYS.get(key)
-            if not secret_key:
-                raise HTTPException(status_code=400, detail=f"Segredo não permitido: {key}")
-            if value and value.strip():
-                keychain.set(secret_key, value.strip())
-                store.set_setting(key, "[keychain]", is_secret=True)
-            else:
-                keychain.delete(secret_key)
-                store.set_setting(key, None)
-        if hasattr(base_settings, "with_overrides"):
-            settings = base_settings.with_overrides(
-                {
-                    key: item["value"]
-                    for key, item in store.list_settings().items()
-                    if not item["is_secret"] and item["value"] is not None
-                }
+        try:
+            settings = settings_management_service.update(
+                request.values or {},
+                request.secrets or {},
             )
+        except UnallowedSetting as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Configuração não permitida: {exc}",
+            ) from exc
+        except UnallowedSecret as exc:
+            raise HTTPException(status_code=400, detail=f"Segredo não permitido: {exc}") from exc
+        if settings_management_service.supports_overrides:
             configure_integrations()
-        return settings_payload()
+        return settings_management_service.payload()
 
     @app.get("/api/accounts")
     def accounts():
