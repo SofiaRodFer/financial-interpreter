@@ -102,6 +102,11 @@ from .modules.settings_management import (
     UnallowedSecret,
     UnallowedSetting,
 )
+from .modules.sheets_reauthorization import (
+    GoogleSheetsNotConfigured,
+    GoogleSheetsReauthorizationFailed,
+    GoogleSheetsReauthorizationService,
+)
 from .secrets import MacOSKeychain, SecretStore
 from .sheet_history import parse_xlsx
 from .storage import TransactionStore
@@ -357,6 +362,7 @@ def create_app(
     keychain = secret_store if secret_store is not None else MacOSKeychain()
     settings_management_service = SettingsManagementService(store, keychain, base_settings)
     settings_connection_test_service = SettingsConnectionTestService()
+    google_sheets_reauthorization_service = GoogleSheetsReauthorizationService()
     settings = settings_management_service.effective_settings
 
     from .infrastructure import build_document_infrastructure
@@ -623,14 +629,12 @@ def create_app(
 
     @app.post("/api/settings/google/reauthorize")
     def reauthorize_google():
-        if sheets_client is None:
-            raise HTTPException(status_code=503, detail="Google Sheets ainda não está configurado")
         try:
-            sheets_client.reauthorize()
-            metadata = sheets_client.test_connection()
-        except Exception as exc:
+            return google_sheets_reauthorization_service.reauthorize(sheets_client)
+        except GoogleSheetsNotConfigured as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except GoogleSheetsReauthorizationFailed as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
-        return {"status": "reauthorized", "spreadsheet": metadata.get("properties", {}).get("title")}
 
     @app.post("/api/import/google-sheet-history")
     def import_google_sheet_history(request: HistoryImportRequest):

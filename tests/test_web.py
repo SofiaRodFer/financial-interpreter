@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from fastapi import UploadFile
+from fastapi import HTTPException, UploadFile
 
 from financial_interpreter.bradesco import BradescoPDFParser
 from financial_interpreter.config import Settings
@@ -110,6 +110,56 @@ class GuardBrowserConnector:
 
 
 class WebTests(unittest.TestCase):
+    def test_google_sheets_reauthorization_keeps_success_and_http_errors(self):
+        class ReauthorizableSheets:
+            def __init__(self, *, error=None):
+                self.error = error
+                self.calls = []
+
+            def reauthorize(self):
+                self.calls.append("reauthorize")
+                if self.error:
+                    raise self.error
+
+            def test_connection(self):
+                self.calls.append("test_connection")
+                return {"properties": {"title": "Planilha sintética"}}
+
+        def endpoint_for(directory, sheets_client):
+            settings = self.settings(directory)
+            store = TransactionStore(settings.database_path)
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = isolated_app(
+                    store=store,
+                    sheets_client=sheets_client,
+                    pluggy_connector=object(),
+                )
+            return next(
+                route.endpoint
+                for route in app.routes
+                if getattr(route, "path", None) == "/api/settings/google/reauthorize"
+            )
+
+        with TemporaryDirectory() as directory:
+            client = ReauthorizableSheets()
+            result = endpoint_for(directory, client)()
+            self.assertEqual(
+                result,
+                {"status": "reauthorized", "spreadsheet": "Planilha sintética"},
+            )
+            self.assertEqual(client.calls, ["reauthorize", "test_connection"])
+
+        with TemporaryDirectory() as directory:
+            with self.assertRaises(HTTPException) as missing:
+                endpoint_for(directory, None)()
+            self.assertEqual(missing.exception.status_code, 503)
+
+        with TemporaryDirectory() as directory:
+            client = ReauthorizableSheets(error=RuntimeError("synthetic OAuth failure"))
+            with self.assertRaises(HTTPException) as failure:
+                endpoint_for(directory, client)()
+            self.assertEqual(failure.exception.status_code, 502)
+
     def test_app_composes_document_routes_against_configured_separate_database(self):
         with TemporaryDirectory() as directory:
             financial_path = Path(directory) / "financial.sqlite3"
