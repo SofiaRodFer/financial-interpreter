@@ -1,8 +1,8 @@
 import hashlib
-import json
 import threading
 from dataclasses import is_dataclass, replace
 from datetime import date
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -25,7 +25,6 @@ from .connectors.pluggy_api import PluggyApiConfig, PluggyApiConnector
 from .domain import (
     SplitPart,
     Transaction,
-    normalize_description,
 )
 from .manual_templates import ManualTemplate
 from .modules.finance.account_alias import AccountAliasService
@@ -34,6 +33,7 @@ from .modules.finance.bradesco_import import (
     BradescoImportFile,
     BradescoImportService,
 )
+from .modules.finance.category_path import resolve_manual_category_path
 from .modules.finance.classification import (
     InvalidClassificationPath,
     TransactionClassificationService,
@@ -402,37 +402,10 @@ def create_app(
     def secret_value(field_name: str) -> str | None:
         return settings_management_service.secret_value(field_name)
 
-    def classification_path_is_valid(
-        expense_category: str,
-        transaction_category: str,
-        transaction_subcategory: str,
-    ) -> bool:
-        subcategories = category_catalog.get(expense_category, {}).get(transaction_category)
-        return subcategories is not None and transaction_subcategory in subcategories
-
-    def manual_category_path(value: str | None) -> tuple[str, str, str] | None:
-        """Lê o caminho completo atual e os valores legados de templates."""
-        if not value or not value.strip():
-            return None
-        raw_value = value.strip()
-        try:
-            decoded = json.loads(raw_value)
-        except json.JSONDecodeError:
-            decoded = None
-        if (
-            isinstance(decoded, list)
-            and len(decoded) == 3
-            and all(isinstance(part, str) for part in decoded)
-            and classification_path_is_valid(*decoded)
-        ):
-            return tuple(decoded)
-        normalized_value = normalize_description(raw_value)
-        for expense, groups in category_catalog.items():
-            for transaction_category, subcategories in groups.items():
-                for subcategory in subcategories:
-                    if normalize_description(subcategory) == normalized_value:
-                        return expense, transaction_category, subcategory
-        return None
+    manual_category_path = partial(
+        resolve_manual_category_path,
+        category_catalog,
+    )
 
     manual_transaction_service = ManualTransactionService(
         store,
