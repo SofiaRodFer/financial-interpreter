@@ -580,11 +580,13 @@ function renderAnalysis() {
   $("#analysisExpenseTotal").textContent = amount(summary.expense_total);
   $("#analysisIncomeTotal").textContent = amount(summary.income_total);
   $("#analysisNetTotal").textContent = amount(summary.net_total);
-  $("#analysisAverageExpense").textContent = amount(summary.average_expense);
+  $("#analysisAverageExpense").textContent = amount(summary.average_daily_expense);
+  $("#analysisAverageBasis").textContent = `Total gasto ÷ ${current.period.days} ${current.period.days === 1 ? "dia" : "dias"} do período`;
   renderAnalysisDelta("#analysisExpenseDelta", summary.expense_total, comparisonSummary?.expense_total, "expense");
   renderAnalysisDelta("#analysisIncomeDelta", summary.income_total, comparisonSummary?.income_total, "income");
   renderAnalysisDelta("#analysisNetDelta", summary.net_total, comparisonSummary?.net_total, "net");
-  renderAnalysisDelta("#analysisAverageDelta", summary.average_expense, comparisonSummary?.average_expense, "expense");
+  renderAnalysisDelta("#analysisAverageDelta", summary.average_daily_expense, comparisonSummary?.average_daily_expense, "expense");
+  if (!state.analysisCompare || !comparisonSummary) $("#analysisAverageDelta").textContent = "Inclui dias sem gastos";
 
   const planning = current.planning;
   $("#analysisForecastExpenses").textContent = amount(planning.forecast_expenses);

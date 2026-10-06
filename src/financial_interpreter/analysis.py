@@ -373,7 +373,7 @@ def _snapshot(transactions: Iterable[Transaction], start: date, end: date) -> di
             "consumption_expense_total": _money(consumption_expenses),
             "income_total": _money(income),
             "net_total": _money(income - expenses),
-            "average_expense": _money(expenses / max(1, sum(item.amount < 0 for item in items))),
+            "average_daily_expense": _money(expenses / Decimal(days)),
             "classified_expense_total": _money(
                 sum(
                     (

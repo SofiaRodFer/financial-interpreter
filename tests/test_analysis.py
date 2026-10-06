@@ -34,6 +34,46 @@ def transaction(
 
 
 class AnalysisTests(unittest.TestCase):
+    def test_daily_average_includes_days_without_expenses_and_ignores_excluded_items(self):
+        result = analyze_periods(
+            [
+                transaction("expense", date(2026, 9, 5), "-11790.88", "Compras"),
+                transaction("income", date(2026, 9, 5), "15060.93", "Receita"),
+                transaction("ignored", date(2026, 9, 6), "-1000", "Desconsiderada", excluded=True),
+                transaction("transfer", date(2026, 9, 7), "-1000", "Transferência", category="autotransfer"),
+            ],
+            start=date(2026, 9, 1),
+            end=date(2026, 9, 30),
+        )["current"]
+
+        self.assertEqual(result["period"]["days"], 30)
+        self.assertEqual(result["summary"]["average_daily_expense"], "393.03")
+
+    def test_daily_average_handles_single_day_and_empty_period(self):
+        for items, expected in [
+            ([transaction("expense", date(2026, 9, 5), "-75", "Compra")], "75.00"),
+            ([], "0.00"),
+        ]:
+            with self.subTest(expected=expected):
+                result = analyze_periods(items, start=date(2026, 9, 5), end=date(2026, 9, 5))["current"]
+                self.assertEqual(result["period"]["days"], 1)
+                self.assertEqual(result["summary"]["average_daily_expense"], expected)
+
+    def test_daily_comparison_uses_each_period_length(self):
+        result = analyze_periods(
+            [
+                transaction("current", date(2026, 9, 10), "-300", "Atual"),
+                transaction("previous", date(2026, 8, 10), "-310", "Anterior"),
+            ],
+            start=date(2026, 9, 1),
+            end=date(2026, 9, 30),
+            compare_start=date(2026, 8, 1),
+            compare_end=date(2026, 8, 31),
+        )
+
+        self.assertEqual(result["current"]["summary"]["average_daily_expense"], "10.00")
+        self.assertEqual(result["comparison"]["summary"]["average_daily_expense"], "10.00")
+
     def test_snapshot_excludes_transfers_and_groups_expenses(self):
         result = analyze_periods(
             [
