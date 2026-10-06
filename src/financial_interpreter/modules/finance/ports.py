@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import date
-from typing import Protocol
+from typing import Any, Protocol
 
 from ...classification_rules import ClassificationRule, ExclusionRule
 from ...domain import Transaction
@@ -61,3 +62,32 @@ class TransactionRuleReapplicationRepository(Protocol):
     def list(self) -> list[Transaction]: ...
 
     def upsert(self, transaction: Transaction, *, preserve_local: bool = True) -> None: ...
+
+
+class TransactionSyncRepository(Protocol):
+    """Persistence effects needed after collecting a provider transaction batch."""
+
+    def list_accounts(self) -> list[dict[str, Any]]: ...
+
+    def save_account(self, account: dict[str, Any]) -> None: ...
+
+    def save_investment_snapshots(
+        self,
+        investments: Iterable[dict[str, Any]],
+        *,
+        account_investments: Iterable[dict[str, Any]] | None = None,
+        account_item_ids: Iterable[str] | None = None,
+    ) -> None: ...
+
+    def delete_source(self, source: str) -> int: ...
+
+    def upsert_many(self, transactions: Iterable[Transaction]) -> None: ...
+
+    def upsert_many_fallback(
+        self,
+        transactions: Iterable[Transaction],
+        *,
+        primary_sources: tuple[str, ...] = (),
+    ) -> None: ...
+
+    def exclude_system_card_bill_payments(self) -> int: ...

@@ -54,6 +54,7 @@ from .modules.finance.rule_management import (
 )
 from .modules.finance.rule_reapplication import TransactionRuleReapplicationService
 from .modules.finance.transaction_listing import TransactionListingService
+from .modules.finance.transaction_sync import TransactionSyncService
 from .normalization import normalize_transaction
 from .secrets import MacOSKeychain, SecretStore
 from .sheet_history import parse_xlsx
@@ -1065,53 +1066,20 @@ def create_app(
     async def sync():
         if pluggy_connector is None:
             return {"status": "not_configured", "message": "Nenhuma fonte Pluggy está configurada"}
-        active_mode = pluggy_mode
-        fallback_message = ""
         try:
-            try:
-                result = await pluggy_connector.sync()
-            except Exception as primary_error:
-                if browser_fallback is None or pluggy_mode != "api":
-                    raise
-                try:
-                    result = await browser_fallback.sync()
-                    active_mode = "browser"
-                    fallback_message = " API oficial indisponível; dados obtidos pelo Meu Pluggy de fallback."
-                except Exception as fallback_error:
-                    raise fallback_error from primary_error
-            normalized = transaction_rule_application_service.apply([
-                normalize_transaction(
-                    raw,
-                    source=str(
-                        raw.get("source")
-                        or ("pluggy_api" if active_mode == "api" else "meu_pluggy")
-                    ),
-                    account_id=str(raw.get("account_id") or "unknown"),
-                )
-                for raw in result.records
-            ])
-            persist_transaction_accounts(normalized)
-            for account in getattr(result, "accounts", []):
-                store.save_account(account)
-            if active_mode == "api":
-                store.save_investment_snapshots(
-                    getattr(result, "investments", []),
-                    account_investments=getattr(result, "account_investments", None),
-                    account_item_ids=getattr(result, "account_item_ids", None),
-                )
-                # A API oficial é a única fonte canônica quando responde com
-                # sucesso. Não misture registros antigos do Playwright, pois
-                # eles podem ser cópias com data/descrição diferentes.
-                store.delete_source("meu_pluggy")
-                store.upsert_many(normalized)
-            else:
-                store.upsert_many_fallback(normalized, primary_sources=("pluggy_api",))
-            store.exclude_system_card_bill_payments()
+            summary = await TransactionSyncService(
+                store,
+                transaction_rule_application_service,
+            ).sync(
+                pluggy_connector,
+                mode=pluggy_mode or "injected",
+                fallback=browser_fallback,
+            )
             return {
-                "status": result.status,
-                "count": len(normalized),
-                "message": f"{result.message}{fallback_message}".strip(),
-                "source": active_mode,
+                "status": summary.status,
+                "count": summary.count,
+                "message": summary.message,
+                "source": summary.source,
             }
         except InteractiveAuthenticationRequired as exc:
             raise HTTPException(status_code=428, detail=str(exc)) from exc
