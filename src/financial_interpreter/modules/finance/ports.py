@@ -39,6 +39,12 @@ class TransactionLifecycleRepository(Protocol):
     def upsert(self, transaction: Transaction, *, preserve_local: bool = True) -> None: ...
 
 
+class ManualTransactionRepository(AccountPersistenceRepository, Protocol):
+    """Persistence required to create a user-entered transaction."""
+
+    def upsert(self, transaction: Transaction, *, preserve_local: bool = True) -> None: ...
+
+
 class TransactionRuleRepository(Protocol):
     """Rule reads required when new or existing transactions are evaluated."""
 

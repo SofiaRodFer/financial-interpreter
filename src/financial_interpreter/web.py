@@ -32,7 +32,6 @@ from .domain import (
     split_transaction,
 )
 from .manual_templates import ManualTemplate
-from .modules.finance.account_persistence import persist_transaction_accounts
 from .modules.finance.bradesco_import import (
     BradescoImportDocumentError,
     BradescoImportFile,
@@ -55,6 +54,10 @@ from .modules.finance.exclusion_rule_management import (
     ExclusionRuleNotFound,
     InvalidExclusionRule,
 )
+from .modules.finance.manual_transaction import (
+    ManualTransactionService,
+    ManualTransactionValidationError,
+)
 from .modules.finance.rule_application import TransactionRuleApplicationService
 from .modules.finance.rule_management import (
     ClassificationRuleManagementService,
@@ -74,7 +77,6 @@ from .modules.finance.transaction_lifecycle import (
 )
 from .modules.finance.transaction_listing import TransactionListingService
 from .modules.finance.transaction_sync import TransactionSyncService
-from .normalization import normalize_transaction
 from .secrets import MacOSKeychain, SecretStore
 from .sheet_history import parse_xlsx
 from .storage import TransactionStore
@@ -393,6 +395,12 @@ def create_app(
                     if normalize_description(subcategory) == normalized_value:
                         return expense, transaction_category, subcategory
         return None
+
+    manual_transaction_service = ManualTransactionService(
+        store,
+        transaction_rule_application_service,
+        manual_category_path,
+    )
 
     def repair_legacy_manual_classifications() -> int:
         """Completa lançamentos criados quando templates salvavam só a folha."""
@@ -1032,45 +1040,17 @@ def create_app(
 
     @app.post("/api/transactions/manual")
     def create_manual_transaction(request: ManualTransactionRequest):
-        description = request.description.strip()
-        account_id = request.account_id.strip() or "manual"
-        direction = request.direction.strip().lower()
-        if not description:
-            raise HTTPException(status_code=400, detail="Informe uma descrição")
-        if direction not in {"debit", "credit"}:
-            raise HTTPException(status_code=400, detail="Tipo de lançamento inválido")
-        path = manual_category_path(request.category)
-        if request.category and request.category.strip() and path is None:
-            raise HTTPException(status_code=400, detail="Categoria manual inválida")
         try:
-            transaction = normalize_transaction(
-                {
-                    "date": request.date.isoformat(),
-                    "description": description,
-                    "amount": request.amount,
-                    "direction": direction,
-                    "account_id": account_id,
-                    "category": request.category.strip() if request.category and request.category.strip() else None,
-                    "kind": "manual",
-                },
-                source="manual",
-                account_id=account_id,
+            transaction = manual_transaction_service.create(
+                occurred_on=request.date,
+                description=request.description,
+                amount=request.amount,
+                direction=request.direction,
+                account_id=request.account_id,
+                category=request.category,
             )
-        except (TypeError, ValueError, ArithmeticError) as exc:
-            raise HTTPException(status_code=400, detail=f"Valor inválido: {exc}") from exc
-        if path:
-            transaction = replace(
-                transaction,
-                source_category=None,
-                category=path[2],
-                expense_category=path[0],
-                transaction_category=path[1],
-                transaction_subcategory=path[2],
-                classification_origin="manual",
-            )
-        transaction = transaction_rule_application_service.apply([transaction])[0]
-        persist_transaction_accounts(store, [transaction])
-        store.upsert(transaction)
+        except ManualTransactionValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return _serialize(transaction)
 
     @app.post("/api/sync")
