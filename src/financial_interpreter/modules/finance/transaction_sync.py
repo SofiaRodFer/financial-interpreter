@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from ...domain import Transaction
 from ...normalization import normalize_transaction
 from .account_persistence import persist_transaction_accounts
 from .ports import TransactionSyncRepository
@@ -38,6 +39,16 @@ class TransactionSyncService:
         self.repository = repository
         self.rule_application = rule_application
 
+    def apply_incremental_api_records(self, records: list[dict[str, Any]]) -> int:
+        """Applies a fetched Pluggy batch without global full-sync side effects."""
+        if not records:
+            return 0
+        normalized = self._normalize_records(records, "api")
+        persist_transaction_accounts(self.repository, normalized)
+        self.repository.upsert_many(normalized)
+        self.repository.exclude_system_card_bill_payments()
+        return len(normalized)
+
     async def sync(
         self,
         primary: TransactionSyncConnector,
@@ -59,19 +70,7 @@ class TransactionSyncService:
             except Exception as fallback_error:
                 raise fallback_error from primary_error
 
-        normalized = self.rule_application.apply(
-            [
-                normalize_transaction(
-                    raw,
-                    source=str(
-                        raw.get("source")
-                        or ("pluggy_api" if active_mode == "api" else "meu_pluggy")
-                    ),
-                    account_id=str(raw.get("account_id") or "unknown"),
-                )
-                for raw in result.records
-            ]
-        )
+        normalized = self._normalize_records(result.records, active_mode)
         persist_transaction_accounts(self.repository, normalized)
         for account in getattr(result, "accounts", []):
             self.repository.save_account(account)
@@ -95,4 +94,21 @@ class TransactionSyncService:
             count=len(normalized),
             message=f"{result.message}{fallback_message}".strip(),
             source=active_mode,
+        )
+
+    def _normalize_records(
+        self,
+        records: list[dict[str, Any]],
+        mode: str,
+    ) -> list[Transaction]:
+        fallback_source = "pluggy_api" if mode == "api" else "meu_pluggy"
+        return self.rule_application.apply(
+            [
+                normalize_transaction(
+                    raw,
+                    source=str(raw.get("source") or fallback_source),
+                    account_id=str(raw.get("account_id") or "unknown"),
+                )
+                for raw in records
+            ]
         )

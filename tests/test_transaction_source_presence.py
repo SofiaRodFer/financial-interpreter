@@ -40,7 +40,7 @@ def pluggy_transaction(external_id: str) -> Transaction:
         occurred_on=date(2026, 9, 4),
         description="Compra sintética",
         amount=Decimal("-35.00"),
-        external_id=external_id,
+        external_id=f"pluggy-api:{external_id}",
         classification_origin="manual",
         expense_category="Despesas variáveis",
         transaction_category="Alimentação",

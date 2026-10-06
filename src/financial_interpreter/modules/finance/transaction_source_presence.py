@@ -20,14 +20,19 @@ class TransactionSourcePresenceService:
     ) -> int:
         if not event_id.strip():
             raise ValueError("Informe o ID do evento de exclusão")
-        candidates = {
-            value for item in external_ids if (value := str(item).strip())
-        }
-        currently_present = {
-            value for item in currently_present_ids if (value := str(item).strip())
-        }
+        candidates = self._pluggy_external_ids(external_ids)
+        currently_present = self._pluggy_external_ids(currently_present_ids)
         confirmed_missing = candidates - currently_present
         return self.repository.mark_pluggy_transactions_deleted(
             sorted(confirmed_missing),
             event_id.strip(),
         )
+
+    @staticmethod
+    def _pluggy_external_ids(values: Iterable[str]) -> set[str]:
+        prefix = "pluggy-api:"
+        return {
+            value if value.startswith(prefix) else f"{prefix}{value}"
+            for item in values
+            if (value := str(item).strip())
+        }
