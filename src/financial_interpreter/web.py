@@ -34,6 +34,11 @@ from .domain import (
 )
 from .manual_templates import ManualTemplate
 from .modules.finance.account_persistence import persist_transaction_accounts
+from .modules.finance.bradesco_import import (
+    BradescoImportDocumentError,
+    BradescoImportFile,
+    BradescoImportService,
+)
 from .modules.finance.classification import (
     InvalidClassificationPath,
     TransactionClassificationService,
@@ -283,6 +288,11 @@ def create_app(
     csv_import_service = TransactionCSVImportService(
         store,
         transaction_rule_application_service,
+    )
+    bradesco_import_service = BradescoImportService(
+        store,
+        transaction_rule_application_service,
+        BradescoPDFParser(),
     )
     transaction_rule_reapplication_service = TransactionRuleReapplicationService(
         store,
@@ -1085,21 +1095,22 @@ def create_app(
         pdfs = sorted(Path("docs-local").glob("*.pdf"))
         if not pdfs:
             return {"status": "not_found", "count": 0, "message": "Nenhum PDF do Bradesco foi encontrado em docs-local"}
-        parser = BradescoPDFParser()
-        normalized: list[Transaction] = []
-        for pdf in pdfs:
-            try:
-                raw_records = parser.parse(pdf, password=password or None)
-            except Exception as exc:
-                raise HTTPException(status_code=422, detail=f"Falha ao ler {pdf.name}: {exc}") from exc
-            normalized.extend(
-                normalize_transaction(record, source="bradesco_pdf", account_id="bradesco-card")
-                for record in raw_records
+        try:
+            summary = bradesco_import_service.import_files(
+                [BradescoImportFile(pdf.name, path=pdf) for pdf in pdfs],
+                password=password,
             )
-        normalized = transaction_rule_application_service.apply(normalized)
-        persist_transaction_accounts(store, normalized)
-        summary = store.import_bradesco_transactions(normalized)
-        return {"status": "imported", "count": len(normalized), "files": [pdf.name for pdf in pdfs], **summary}
+        except BradescoImportDocumentError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Falha ao ler {exc.filename}: {exc}",
+            ) from exc
+        return {
+            "status": "imported",
+            "count": summary.count,
+            "files": summary.files,
+            **summary.persistence,
+        }
 
     @app.post("/api/import/bradesco/files")
     async def import_bradesco_files(
@@ -1108,9 +1119,7 @@ def create_app(
     ):
         if not files:
             raise HTTPException(status_code=400, detail="Envie pelo menos um PDF")
-        parser = BradescoPDFParser()
-        normalized: list[Transaction] = []
-        imported_files: list[str] = []
+        import_files: list[BradescoImportFile] = []
         for upload in files:
             filename = Path(upload.filename or "").name
             if not filename.lower().endswith(".pdf"):
@@ -1119,29 +1128,29 @@ def create_app(
             if not content:
                 raise HTTPException(status_code=422, detail=f"{filename} está vazio")
             document_id = f"bradesco-upload:{hashlib.sha256(content).hexdigest()}"
-            with NamedTemporaryFile(suffix=".pdf") as temporary:
-                temporary.write(content)
-                temporary.flush()
-                try:
-                    raw_records = parser.parse(
-                        temporary.name,
-                        source_name=filename,
-                        document_id=document_id,
-                        password=password or None,
-                    )
-                except Exception as exc:
-                    raise HTTPException(status_code=422, detail=f"Falha ao ler {filename}: {exc}") from exc
-            for record in raw_records:
-                record.setdefault("raw", {})["uploaded_filename"] = filename
-            normalized.extend(
-                normalize_transaction(record, source="bradesco_pdf", account_id="bradesco-card")
-                for record in raw_records
+            import_files.append(
+                BradescoImportFile(
+                    filename,
+                    content=content,
+                    document_id=document_id,
+                )
             )
-            imported_files.append(filename)
-        normalized = transaction_rule_application_service.apply(normalized)
-        persist_transaction_accounts(store, normalized)
-        summary = store.import_bradesco_transactions(normalized)
-        return {"status": "imported", "count": len(normalized), "files": imported_files, **summary}
+        try:
+            summary = bradesco_import_service.import_files(
+                import_files,
+                password=password,
+            )
+        except BradescoImportDocumentError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Falha ao ler {exc.filename}: {exc}",
+            ) from exc
+        return {
+            "status": "imported",
+            "count": summary.count,
+            "files": summary.files,
+            **summary.persistence,
+        }
 
     @app.post("/api/import/csv/files")
     async def import_csv_files(files: list[UploadFile] = File(...)):

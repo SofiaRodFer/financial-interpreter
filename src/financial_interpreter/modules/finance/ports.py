@@ -94,3 +94,12 @@ class CSVTransactionImportRepository(AccountPersistenceRepository, Protocol):
     """Persistence required by the CSV transaction import use case."""
 
     def upsert_many(self, transactions: Iterable[Transaction]) -> None: ...
+
+
+class BradescoTransactionImportRepository(AccountPersistenceRepository, Protocol):
+    """Persistence required to import and reconcile Bradesco statement rows."""
+
+    def import_bradesco_transactions(
+        self,
+        transactions: Iterable[Transaction],
+    ) -> dict[str, Any]: ...
