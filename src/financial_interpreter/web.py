@@ -93,6 +93,10 @@ from .modules.finance.transaction_tags import (
     TransactionTagsNotFound,
     TransactionTagsValidationError,
 )
+from .modules.settings_connections import (
+    InvalidConnectionSelection,
+    SettingsConnectionTestService,
+)
 from .modules.settings_management import (
     SettingsManagementService,
     UnallowedSecret,
@@ -352,6 +356,7 @@ def create_app(
     store.exclude_system_card_bill_payments()
     keychain = secret_store if secret_store is not None else MacOSKeychain()
     settings_management_service = SettingsManagementService(store, keychain, base_settings)
+    settings_connection_test_service = SettingsConnectionTestService()
     settings = settings_management_service.effective_settings
 
     from .infrastructure import build_document_infrastructure
@@ -604,37 +609,17 @@ def create_app(
 
     @app.post("/api/settings/test")
     async def test_connections(request: ConnectionTestRequest):
-        if request.service not in {"all", "google", "pluggy"}:
-            raise HTTPException(status_code=400, detail="Serviço de conexão inválido")
-        results: list[dict[str, Any]] = []
-        if request.service in {"all", "google"}:
-            if sheets_client is None:
-                results.append({"service": "google", "status": "not_configured", "message": "Google Sheets não configurado"})
-            else:
-                try:
-                    metadata = sheets_client.test_connection()
-                    results.append({
-                        "service": "google",
-                        "status": "ok",
-                        "message": f"Planilha acessível: {metadata.get('properties', {}).get('title', 'sem título')}",
-                    })
-                except Exception as exc:
-                    results.append({"service": "google", "status": "error", "message": str(exc)})
-        if request.service in {"all", "pluggy"}:
-            if pluggy_connector is None:
-                results.append({"service": "pluggy", "status": "not_configured", "message": "Pluggy não configurado"})
-            elif hasattr(pluggy_connector, "test_connection"):
-                try:
-                    result = await pluggy_connector.test_connection()
-                    results.append({"service": "pluggy", **result})
-                except Exception as exc:
-                    results.append({"service": "pluggy", "status": "error", "message": str(exc)})
-            else:
-                results.append({"service": "pluggy", "status": "ok", "message": "Fonte Pluggy configurada"})
-        return {
-            "status": "ok" if all(item["status"] != "error" for item in results) else "error",
-            "items": results,
-        }
+        try:
+            return await settings_connection_test_service.test(
+                request.service,
+                google=sheets_client,
+                pluggy=pluggy_connector,
+            )
+        except InvalidConnectionSelection as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="Serviço de conexão inválido",
+            ) from exc
 
     @app.post("/api/settings/google/reauthorize")
     def reauthorize_google():
