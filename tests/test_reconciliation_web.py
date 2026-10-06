@@ -12,6 +12,7 @@ from starlette.datastructures import UploadFile
 
 from financial_interpreter.config import Settings
 from financial_interpreter.domain import Transaction
+from financial_interpreter.secrets import MemorySecretStore
 from financial_interpreter.storage import TransactionStore
 from financial_interpreter.web import create_app
 
@@ -76,7 +77,11 @@ class ReconciliationWebTests(unittest.TestCase):
                     )
                 )
             with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
-                app = create_app(store=store, pluggy_connector=object())
+                app = create_app(
+                    store=store,
+                    pluggy_connector=object(),
+                    secret_store=MemorySecretStore(),
+                )
             endpoint = next(
                 route.endpoint
                 for route in app.routes

@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Interpretador Financeiro</title>
+    <link rel="stylesheet" href="/static/theme.css" />
     <link rel="stylesheet" href="/static/styles.css?v=20260904-3" />
   </head>
   <body>
@@ -48,6 +49,7 @@
         <button class="tab-button" data-view-tab="classification" type="button">Categorizar</button>
           <button class="tab-button" data-view-tab="rules" type="button">Regras</button>
           <button class="tab-button" data-view-tab="manual" type="button">Lançamento manual</button>
+          <a class="tab-button" href="/documents/">Documentos</a>
           <button class="tab-button" data-view-tab="settings" type="button">Configurações</button>
       </nav>
 
@@ -514,6 +516,8 @@
               <label class="field-label">Aba do histórico <input data-setting="historical_worksheet" type="text" placeholder="Listas de itens" /></label>
               <label class="field-label">Ano do histórico <input data-setting="historical_year" type="number" min="2000" max="2100" /></label>
               <label class="field-label">Arquivo OAuth <input data-setting="google_credentials_file" type="text" placeholder="config/google-credentials.json" /></label>
+              <label class="field-label">Cliente OAuth Desktop do Drive de teste <input data-setting="google_drive_test_client_file" type="text" placeholder="config/google-drive-test-client.json" /></label>
+              <small class="muted">Use uma conta Google dedicada. Esse arquivo OAuth Desktop fica somente neste Mac e não deve ser enviado ao Git.</small>
             </section>
             <section class="settings-group">
               <div class="form-section-heading"><span>Pluggy API</span><small>Fonte principal</small></div>

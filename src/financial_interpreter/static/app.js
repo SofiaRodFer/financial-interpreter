@@ -501,7 +501,7 @@ function renderAnalysisDelta(selector, currentValue, comparisonValue, kind) {
 }
 
 function colorForChart(index) {
-  return ["#16795a", "#4ba47f", "#83c29d", "#d3a348", "#d47f65", "#6f8bb8", "#a876a8", "#7c8c84"][index % 8];
+  return `var(--color-chart-series-${(index % 8) + 1})`;
 }
 
 function comparisonRowsByName(rows) {

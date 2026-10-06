@@ -1,15 +1,17 @@
 import hashlib
 import json
-from dataclasses import replace
+import threading
+from dataclasses import is_dataclass, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from types import SimpleNamespace
 from typing import Any
 
 from .analysis import analyze_periods
 from .bradesco import BradescoPDFParser
-from .category_suggestions import suggest_categories
 from .category_catalog import load_category_catalog
+from .category_suggestions import suggest_categories
 from .classification_rules import (
     MATCH_TYPES,
     ClassificationRule,
@@ -28,16 +30,47 @@ from .connectors.meu_pluggy import (
 from .connectors.meu_pluggy_collector import MeuPluggyPageCollector
 from .connectors.pluggy_api import PluggyApiConfig, PluggyApiConnector
 from .csv_import import parse_csv
-from .domain import SplitPart, Transaction, join_transactions, normalize_description, split_transaction
+from .domain import (
+    SplitPart,
+    Transaction,
+    join_transactions,
+    normalize_description,
+    split_transaction,
+)
 from .manual_templates import ManualTemplate
+from .modules.finance.classification import (
+    InvalidClassificationPath,
+    TransactionClassificationService,
+    TransactionNotFound,
+    TransactionsNotFound,
+)
+from .modules.finance.transaction_listing import TransactionListingService
 from .normalization import normalize_transaction
-from .secrets import MacOSKeychain
+from .secrets import MacOSKeychain, SecretStore
 from .sheet_history import parse_xlsx
 from .sheet_reconciliation import reconcile_history
 from .storage import TransactionStore
 
-
 _NO_ALIAS_OVERRIDE = object()
+
+
+class _LazyASGIApp:
+    """Build the configured app on first ASGI request, not during module import."""
+
+    def __init__(self, factory: Any) -> None:
+        self._factory = factory
+        self._app: Any | None = None
+        self._lock = threading.Lock()
+
+    def _get_app(self) -> Any:
+        if self._app is None:
+            with self._lock:
+                if self._app is None:
+                    self._app = self._factory()
+        return self._app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        await self._get_app()(scope, receive, send)
 
 
 def _sheet_sync_status(transaction: Transaction, account_alias: object = _NO_ALIAS_OVERRIDE) -> str:
@@ -126,6 +159,10 @@ def create_app(
     store: TransactionStore | None = None,
     pluggy_connector: Any | None = None,
     sheets_client: GoogleSheetsClient | None = None,
+    document_service: Any | None = None,
+    drive_test_service: Any | None = None,
+    secret_store: SecretStore | None = None,
+    transaction_listing_service: TransactionListingService | None = None,
 ):
     try:
         from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
@@ -217,9 +254,15 @@ def create_app(
     base_settings = Settings.from_env()
     category_catalog = load_category_catalog()
     store = store or TransactionStore(base_settings.database_path)
+    if transaction_listing_service is None:
+        transaction_listing_service = TransactionListingService(store, category_catalog)
+    transaction_classification_service = TransactionClassificationService(
+        store,
+        category_catalog,
+    )
     store.exclude_system_autotransfers()
     store.exclude_system_card_bill_payments()
-    keychain = MacOSKeychain()
+    keychain = secret_store if secret_store is not None else MacOSKeychain()
     stored_settings = store.list_settings()
     non_secret_overrides = {
         key: item["value"]
@@ -230,6 +273,33 @@ def create_app(
         settings = base_settings.with_overrides(non_secret_overrides)
     else:  # Compatibilidade com objetos usados por integrações antigas.
         settings = base_settings
+
+    from .infrastructure import build_document_infrastructure
+    from .modules.documents.repository import DocumentRepository
+    from .modules.documents.service import DocumentService
+
+    configured_documents_database = (
+        getattr(settings, "documents_database_path", None) or store.path
+    )
+    if is_dataclass(settings):
+        document_settings = replace(
+            settings,
+            database_path=store.path,
+            documents_database_path=configured_documents_database,
+        )
+    else:
+        # Compatibilidade com Settings simples injetados por integrações antigas.
+        document_settings = SimpleNamespace(
+            database_path=store.path,
+            documents_database_path=configured_documents_database,
+            documents_root=getattr(settings, "documents_root", None),
+        )
+    document_infrastructure = build_document_infrastructure(document_settings)
+    if document_service is None:
+        document_service = DocumentService(
+            DocumentRepository(document_infrastructure.database),
+            document_infrastructure.blobs,
+        )
 
     def secret_value(field_name: str) -> str | None:
         key = SECRET_SETTING_KEYS.get(field_name)
@@ -429,9 +499,18 @@ def create_app(
     static_dir = Path(__file__).with_name("static")
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
+    @app.get("/documents", include_in_schema=False)
+    @app.get("/documents/", include_in_schema=False)
+    def documents_page():
+        page = static_dir / "documents" / "index.html"
+        if not page.is_file():
+            raise HTTPException(status_code=503, detail="A interface documental ainda não foi compilada")
+        return FileResponse(page, media_type="text/html")
+
     setting_fields = (
         "google_sheets_id",
         "google_credentials_file",
+        "google_drive_test_client_file",
         "google_worksheet",
         "historical_worksheet",
         "historical_year",
@@ -704,27 +783,22 @@ def create_app(
         end: date | None = Query(default=None),
         include_suggestions: bool = Query(default=True),
     ):
-        # Suggestion calculation compares each displayed item with the complete
-        # history. Local actions can refresh their status without recalculating it.
-        history = store.list() if include_suggestions else []
         account_aliases = {
             account["account_id"]: account.get("alias")
             for account in store.list_accounts()
         }
         items = []
-        for item in store.list(start, end):
-            if item.status in {"consolidated", "split"}:
-                continue
+        for entry in transaction_listing_service.list_transactions(
+            start,
+            end,
+            include_suggestions=include_suggestions,
+        ):
+            item = entry.transaction
             serialized = _serialize(
                 item,
                 account_alias=account_aliases.get(item.account_id, _NO_ALIAS_OVERRIDE),
             )
-            if include_suggestions and item.classification_origin not in {"manual", "rule", "system"}:
-                serialized["smart_suggestions"] = suggest_categories(
-                    item, history, category_catalog, limit=1
-                )
-            else:
-                serialized["smart_suggestions"] = []
+            serialized["smart_suggestions"] = entry.smart_suggestions
             items.append(serialized)
         return {"items": items}
 
@@ -1188,64 +1262,39 @@ def create_app(
 
     @app.post("/api/transactions/{transaction_id}/classification")
     def classify_transaction(transaction_id: str, request: ClassificationRequest):
-        item = store.get(transaction_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail="Transação não encontrada")
-        if not classification_path_is_valid(
-            request.expense_category,
-            request.transaction_category,
-            request.transaction_subcategory,
-        ):
-            raise HTTPException(status_code=400, detail="Classificação fora do catálogo")
-        updated = replace(
-            item,
-            category=request.transaction_subcategory,
-            expense_category=request.expense_category,
-            transaction_category=request.transaction_category,
-            transaction_subcategory=request.transaction_subcategory,
-            classification_origin="manual",
-        )
-        store.upsert(updated, preserve_local=False)
+        try:
+            updated = transaction_classification_service.classify(
+                transaction_id,
+                request.expense_category,
+                request.transaction_category,
+                request.transaction_subcategory,
+            )
+        except TransactionNotFound as exc:
+            raise HTTPException(
+                status_code=404,
+                detail="Transação não encontrada",
+            ) from exc
+        except InvalidClassificationPath as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return _serialize(updated)
 
     @app.post("/api/transactions/classification/batch")
     def classify_transactions_batch(request: BatchClassificationRequest):
-        transaction_ids = list(dict.fromkeys(request.transaction_ids))
-        if not transaction_ids:
-            raise HTTPException(status_code=400, detail="Selecione ao menos uma transação")
-        if not classification_path_is_valid(
-            request.expense_category,
-            request.transaction_category,
-            request.transaction_subcategory,
-        ):
-            raise HTTPException(status_code=400, detail="Classificação fora do catálogo")
-
-        items = [store.get(transaction_id) for transaction_id in transaction_ids]
-        missing = [
-            transaction_id
-            for transaction_id, item in zip(transaction_ids, items, strict=True)
-            if item is None
-        ]
-        if missing:
+        try:
+            updated_items = transaction_classification_service.classify_many(
+                request.transaction_ids,
+                request.expense_category,
+                request.transaction_category,
+                request.transaction_subcategory,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except TransactionsNotFound as exc:
             raise HTTPException(
                 status_code=404,
-                detail=f"Transações não encontradas: {', '.join(missing)}",
-            )
-
-        updated_items = []
-        for item in items:
-            assert item is not None
-            updated = replace(
-                item,
-                category=request.transaction_subcategory,
-                expense_category=request.expense_category,
-                transaction_category=request.transaction_category,
-                transaction_subcategory=request.transaction_subcategory,
-                classification_origin="manual",
-            )
-            store.upsert(updated, preserve_local=False)
-            updated_items.append(_serialize(updated))
-        return {"count": len(updated_items), "items": updated_items}
+                detail=f"Transações não encontradas: {', '.join(exc.transaction_ids)}",
+            ) from exc
+        return {"count": len(updated_items), "items": [_serialize(item) for item in updated_items]}
 
     @app.post("/api/transactions/{transaction_id}/classification/transaction-category")
     def classify_transaction_category(transaction_id: str, request: ClassificationStageRequest):
@@ -1454,7 +1503,32 @@ def create_app(
                 store.upsert(item)
         return {"status": "exported", **summary}
 
+    from .modules.documents.drive_routes import create_drive_test_router
+    from .modules.documents.drive_test_service import DriveTestService
+    from .modules.documents.routes import create_documents_router
+    from .modules.documents.rules_routes import create_rules_router
+    from .modules.documents.rules_service import RuleService
+    documents_database = document_infrastructure.database
+    document_rules = RuleService(documents_database, document_service)
+    if drive_test_service is None:
+        drive_test_service = DriveTestService(
+            documents_database,
+            keychain,
+            lambda: getattr(
+                settings,
+                "google_drive_test_client_file",
+                base_settings.google_drive_test_client_file,
+            ),
+            expected_email=lambda: getattr(settings, "google_account_email", None),
+        )
+
+    # Montar por último preserva a ordem de introspecção das rotas antigas;
+    # versões recentes do FastAPI mantêm APIRouter como um item composto.
+    app.include_router(create_rules_router(document_rules))
+    app.include_router(create_documents_router(document_service, document_rules))
+    app.include_router(create_drive_test_router(drive_test_service))
+
     return app
 
 
-app = create_app()
+app = _LazyASGIApp(create_app)

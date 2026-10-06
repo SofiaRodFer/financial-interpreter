@@ -10,6 +10,7 @@ O Interpretador Financeiro reduz o trabalho manual de importar extratos e preenc
 | --- | --- |
 | Sincronização | API oficial da Pluggy como prioridade; Meu Pluggy via Playwright apenas como fallback. |
 | Importação | PDFs de fatura do Bradesco, inclusive protegidos por senha, e extratos CSV. Reprocessamentos são idempotentes. |
+| Documentos | Acervo local de PDFs, fotos e XML fiscal, com leitura/OCR local, revisão e regras por exemplo. Contas podem ter perfis locais por rótulo; sugestões exigem revisão. O Google Drive ainda não está conectado. |
 | Revisão | Busca por descrição, filtros de período, ordenação, desconsideração, junção e separação de transações. |
 | Classificação | Fluxo guiado, visualização em árvore, regras pessoais, sugestões locais explicáveis e tags. |
 | Regras | Busca, edição e múltiplas condições alternativas: basta uma condição corresponder para a regra ser aplicada. |
@@ -57,12 +58,22 @@ cd financial-interpreter
 
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e '.[dev]'
+python -m pip install -e '.[dev,ocr-macos]'
 playwright install chromium
+
+cd frontend
+npm ci
+npm run build
+cd ..
 
 cp .env.example .env
 financial-interpreter init
+financial-interpreter init-documents
 ```
+
+`init-documents` é separado da inicialização financeira: feche o app antes de executá-lo. Ele faz backup do SQLite existente e acrescenta somente as tabelas documentais.
+
+Para instalações novas ou depois de uma migração documental validada, `FINANCIAL_DOCUMENT_DATABASE_PATH` pode apontar o domínio documental para outro SQLite. Vazio, mantém o caminho compartilhado legado para não ocultar documentos já registrados; não altere essa variável em uma instalação existente antes de migrar e reconciliar as tabelas documentais.
 
 Abra o arquivo `.env` e preencha somente as integrações que pretende usar. O arquivo é ignorado pelo Git.
 
@@ -86,6 +97,8 @@ python -m pip install -e '.[desktop]'
 ```
 
 O comando cria `Financial Interpreter.app` na raiz do projeto. Arraste-o para a Dock. O aplicativo continua usando o banco, o `.env` e o Keychain locais.
+
+A interface nova de documentos é compilada a partir de `frontend/` durante o build do app. Node.js/npm são necessários na máquina de desenvolvimento/build, não na máquina que executa o aplicativo empacotado. O extra `ocr-macos` instala a ponte local para o framework Vision; o build desktop também a inclui automaticamente no macOS.
 
 Cada abertura do aplicativo usa um servidor local isolado, para não reutilizar um servidor de desenvolvimento antigo. A porta fixa `FINANCIAL_INTERPRETER_PORT` é reservada para uso explícito em desenvolvimento.
 

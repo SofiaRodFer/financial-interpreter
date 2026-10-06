@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import io
+import sqlite3
 import unittest
 from dataclasses import dataclass, replace
 from datetime import date
@@ -19,11 +20,17 @@ from financial_interpreter.connectors.google_sheets import (
     GoogleSheetsConfig,
 )
 from financial_interpreter.domain import Transaction
+from financial_interpreter.infrastructure.database import DocumentsDatabase
 from financial_interpreter.normalization import normalize_transaction
 from financial_interpreter.secrets import MemorySecretStore
 from financial_interpreter.storage import TransactionStore
-from financial_interpreter.web import create_app
+from financial_interpreter.web import _LazyASGIApp, create_app
 from tests.test_google_sheets import FakeService
+
+
+def isolated_app(**kwargs):
+    kwargs.setdefault("secret_store", MemorySecretStore())
+    return create_app(**kwargs)
 
 
 @dataclass
@@ -31,6 +38,27 @@ class FakeResult:
     status: str
     records: list[dict]
     message: str = ""
+
+
+class WebApplicationTests(unittest.TestCase):
+    def test_asgi_entrypoint_defers_composition_until_first_request(self):
+        calls = []
+        received_scopes = []
+
+        class Recorder:
+            async def __call__(self, scope, _receive, _send):
+                received_scopes.append(scope)
+
+        def factory():
+            calls.append("created")
+            return Recorder()
+
+        application = _LazyASGIApp(factory)
+        self.assertEqual(calls, [])
+        asyncio.run(application({"type": "http"}, None, None))
+        asyncio.run(application({"type": "http"}, None, None))
+        self.assertEqual(calls, ["created"])
+        self.assertEqual(len(received_scopes), 2)
 
 
 class FailingApiConnector:
@@ -82,6 +110,34 @@ class GuardBrowserConnector:
 
 
 class WebTests(unittest.TestCase):
+    def test_app_composes_document_routes_against_configured_separate_database(self):
+        with TemporaryDirectory() as directory:
+            financial_path = Path(directory) / "financial.sqlite3"
+            documents_path = Path(directory) / "documents.sqlite3"
+            settings = Settings(
+                database_path=financial_path,
+                documents_database_path=documents_path,
+            )
+            store = TransactionStore(financial_path)
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = isolated_app(store=store, pluggy_connector=object())
+
+            self.assertIn("/api/documents/status", app.openapi()["paths"])
+            DocumentsDatabase(documents_path).apply_migrations()
+
+            with sqlite3.connect(financial_path) as financial:
+                self.assertIsNone(
+                    financial.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_blobs'"
+                    ).fetchone()
+                )
+            with sqlite3.connect(documents_path) as documents:
+                self.assertIsNotNone(
+                    documents.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_blobs'"
+                    ).fetchone()
+                )
+
     def test_uploaded_bradesco_reimport_corrects_same_id_and_updates_existing_sheet_row(self):
         content = b"same-pdf-content"
         document_id = f"bradesco-upload:{hashlib.sha256(content).hexdigest()}"
@@ -110,7 +166,7 @@ class WebTests(unittest.TestCase):
             sheets = GoogleSheetsClient(MemorySecretStore(), GoogleSheetsConfig("test", Path("unused.json")))
             sheets._service = FakeService(rows)
             with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
-                app = create_app(store=store, sheets_client=sheets, pluggy_connector=object())
+                app = isolated_app(store=store, sheets_client=sheets, pluggy_connector=object())
             endpoints = {route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")}
             export = SimpleNamespace(transaction_ids=[legacy.id])
             self.assertEqual(endpoints["/api/export"](export)["inserted"], 1)
@@ -150,7 +206,7 @@ class WebTests(unittest.TestCase):
                           installment_number=None, total_installments=None, status="excluded", excluded=True)
             store.upsert(old)
             with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
-                app = create_app(store=store, pluggy_connector=object())
+                app = isolated_app(store=store, pluggy_connector=object())
             endpoint = next(route.endpoint for route in app.routes if getattr(route, "path", None)=="/api/import/bradesco")
             with patch("financial_interpreter.web.Path.glob", return_value=[Path("docs-local/fatura-2026.pdf")]), \
                  patch("financial_interpreter.web.BradescoPDFParser.parse", return_value=records):
@@ -174,7 +230,7 @@ class WebTests(unittest.TestCase):
             sheets = GoogleSheetsClient(MemorySecretStore(), GoogleSheetsConfig("test", Path("unused.json")))
             sheets._service = FakeService(rows)
             with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
-                app = create_app(store=store, sheets_client=sheets, pluggy_connector=object())
+                app = isolated_app(store=store, sheets_client=sheets, pluggy_connector=object())
             endpoints = {route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")}
             request = SimpleNamespace(transaction_ids=[item.id])
             review = endpoints["/api/transactions"](start=None, end=None, include_suggestions=False)
@@ -225,7 +281,7 @@ class WebTests(unittest.TestCase):
             sheets = GoogleSheetsClient(MemorySecretStore(), GoogleSheetsConfig("test", Path("unused.json")))
             sheets._service = FakeService(rows)
             with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
-                app = create_app(store=store, sheets_client=sheets, pluggy_connector=object())
+                app = isolated_app(store=store, sheets_client=sheets, pluggy_connector=object())
             endpoints = {route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")}
 
             result = endpoints["/api/export"](SimpleNamespace(transaction_ids=[item.id]))
@@ -262,7 +318,7 @@ class WebTests(unittest.TestCase):
                 ]
             )
             with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
-                app = create_app(store=store, pluggy_connector=object())
+                app = isolated_app(store=store, pluggy_connector=object())
             endpoint = next(
                 route.endpoint
                 for route in app.routes
@@ -308,7 +364,7 @@ class WebTests(unittest.TestCase):
                 ]
             )
             with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
-                app = create_app(store=store, pluggy_connector=object())
+                app = isolated_app(store=store, pluggy_connector=object())
             endpoint = next(
                 route.endpoint
                 for route in app.routes
@@ -360,7 +416,7 @@ class WebTests(unittest.TestCase):
             )
             store.upsert_many([known, target])
             with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
-                app = create_app(store=store, pluggy_connector=object())
+                app = isolated_app(store=store, pluggy_connector=object())
             endpoints = {
                 (route.path, method): route.endpoint
                 for route in app.routes
@@ -419,7 +475,7 @@ class WebTests(unittest.TestCase):
             ]
             store.upsert_many([joined, *originals])
             with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
-                app = create_app(store=store, pluggy_connector=object())
+                app = isolated_app(store=store, pluggy_connector=object())
             endpoint = next(
                 route.endpoint
                 for route in app.routes
@@ -480,7 +536,7 @@ class WebTests(unittest.TestCase):
             ]
             store.upsert_many(items)
             with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
-                app = create_app(store=store, pluggy_connector=object())
+                app = isolated_app(store=store, pluggy_connector=object())
             endpoint = next(
                 route.endpoint
                 for route in app.routes
@@ -511,14 +567,16 @@ class WebTests(unittest.TestCase):
                 ]
             )
             with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
-                app = create_app(store=store, pluggy_connector=object())
+                app = isolated_app(store=store, pluggy_connector=object())
             endpoint = next(
                 route.endpoint
                 for route in app.routes
                 if getattr(route, "path", None) == "/api/transactions"
             )
 
-            with patch("financial_interpreter.web.suggest_categories") as suggest:
+            with patch(
+                "financial_interpreter.modules.finance.transaction_listing.suggest_categories"
+            ) as suggest:
                 result = endpoint(start=None, end=None, include_suggestions=False)
 
             suggest.assert_not_called()
@@ -556,7 +614,7 @@ class WebTests(unittest.TestCase):
             )
 
             with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
-                create_app(store=store, pluggy_connector=object())
+                isolated_app(store=store, pluggy_connector=object())
 
             benefit = store.get("legacy-benefit")
             market = store.get("legacy-market")
@@ -574,10 +632,12 @@ class WebTests(unittest.TestCase):
             base = Settings(database_path=Path(directory) / "db.sqlite3", google_sheets_id="from-env")
             store = TransactionStore(base.database_path)
             keychain = MemorySecretStore()
-            with patch("financial_interpreter.web.Settings.from_env", return_value=base), patch(
-                "financial_interpreter.web.MacOSKeychain", return_value=keychain
-            ):
-                app = create_app(store=store, pluggy_connector=object())
+            with patch("financial_interpreter.web.Settings.from_env", return_value=base):
+                app = create_app(
+                    store=store,
+                    pluggy_connector=object(),
+                    secret_store=keychain,
+                )
             endpoints = {
                 (route.path, method): route.endpoint
                 for route in app.routes
@@ -586,7 +646,10 @@ class WebTests(unittest.TestCase):
             }
             endpoints[("/api/settings", "PUT")](
                 SimpleNamespace(
-                    values={"google_sheets_id": "from-ui"},
+                    values={
+                        "google_sheets_id": "from-ui",
+                        "google_drive_test_client_file": f"{directory}/drive-client.json",
+                    },
                     secrets={"pluggy_client_secret": "secret-from-ui"},
                 )
             )
@@ -594,8 +657,42 @@ class WebTests(unittest.TestCase):
             by_key = {item["key"]: item for item in settings["items"]}
             self.assertEqual(by_key["google_sheets_id"]["value"], "from-ui")
             self.assertEqual(by_key["google_sheets_id"]["source"], "override")
+            self.assertEqual(
+                by_key["google_drive_test_client_file"]["value"],
+                f"{directory}/drive-client.json",
+            )
+            self.assertEqual(by_key["google_drive_test_client_file"]["source"], "override")
             self.assertEqual(by_key["pluggy_client_secret"]["masked_value"], "••••••••")
             self.assertEqual(keychain.get("pluggy-client-secret"), "secret-from-ui")
+
+    def test_create_app_uses_injected_secret_store_without_platform_keychain(self):
+        with TemporaryDirectory() as directory:
+            settings = Settings(database_path=Path(directory) / "db.sqlite3")
+            store = TransactionStore(settings.database_path)
+            secrets = MemorySecretStore()
+            secrets.set("pluggy-client-secret", "synthetic-secret")
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings), patch(
+                "financial_interpreter.web.MacOSKeychain",
+                side_effect=AssertionError("injected app must not instantiate the platform keychain"),
+            ):
+                app = create_app(
+                    store=store,
+                    pluggy_connector=object(),
+                    secret_store=secrets,
+                )
+
+            settings_endpoint = next(
+                route.endpoint
+                for route in app.routes
+                if getattr(route, "path", None) == "/api/settings"
+                and "GET" in (route.methods or ())
+            )
+            payload = settings_endpoint()
+            pluggy_secret = next(
+                item for item in payload["items"] if item["key"] == "pluggy_client_secret"
+            )
+            self.assertEqual(pluggy_secret["masked_value"], "••••••••")
+            self.assertEqual(pluggy_secret["source"], "override")
 
     @staticmethod
     def settings(directory: str):
@@ -648,7 +745,7 @@ class WebTests(unittest.TestCase):
                 )
             )
             with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
-                app = create_app(store=store, pluggy_connector=object())
+                app = isolated_app(store=store, pluggy_connector=object())
             endpoints = {
                 route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")
             }
@@ -720,7 +817,7 @@ class WebTests(unittest.TestCase):
             settings = self.settings(directory)
             store = TransactionStore(settings.database_path)
             with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
-                app = create_app(store=store, pluggy_connector=object())
+                app = isolated_app(store=store, pluggy_connector=object())
             endpoints = {
                 (route.path, method): route.endpoint
                 for route in app.routes
@@ -795,7 +892,7 @@ class WebTests(unittest.TestCase):
             ), patch(
                 "financial_interpreter.web.MeuPluggyBrowserConnector", return_value=WorkingBrowserConnector()
             ):
-                app = create_app(store=TransactionStore(settings.database_path))
+                app = isolated_app(store=TransactionStore(settings.database_path))
                 route = next(route for route in app.routes if route.path == "/api/sync")
                 result = asyncio.run(route.endpoint())
 
@@ -847,7 +944,7 @@ class WebTests(unittest.TestCase):
             ), patch(
                 "financial_interpreter.web.MeuPluggyBrowserConnector", return_value=browser
             ), patch("financial_interpreter.web.MacOSKeychain", return_value=keychain):
-                app = create_app(store=store)
+                app = isolated_app(store=store)
                 route = next(route for route in app.routes if route.path == "/api/sync")
                 result = asyncio.run(route.endpoint())
 
