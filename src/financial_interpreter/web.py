@@ -81,6 +81,7 @@ from .modules.finance.transaction_detail import (
     TransactionDetailNotFound,
     TransactionDetailService,
 )
+from .modules.finance.transaction_health import TransactionHealthService
 from .modules.finance.transaction_lifecycle import (
     TransactionLifecycleNotFound,
     TransactionLifecycleService,
@@ -341,6 +342,7 @@ def create_app(
         transaction_tag_service,
     )
     transaction_analysis_service = TransactionAnalysisService(store)
+    transaction_health_service = TransactionHealthService(store)
     store.exclude_system_autotransfers()
     store.exclude_system_card_bill_payments()
     keychain = secret_store if secret_store is not None else MacOSKeychain()
@@ -800,12 +802,12 @@ def create_app(
 
     @app.get("/api/health")
     def health():
-        transactions = store.list()
+        metrics = transaction_health_service.summarize()
         return {
             "status": "ok",
-            "transactions": len(transactions),
-            "pending": sum(item.status == "pending" for item in transactions),
-            "exportable": sum(item.exportable for item in transactions),
+            "transactions": metrics.transaction_count,
+            "pending": metrics.pending_count,
+            "exportable": metrics.exportable_count,
             "pluggy_configured": pluggy_was_injected or bool(
                 api_configured
                 or (
