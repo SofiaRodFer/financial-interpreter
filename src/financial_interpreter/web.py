@@ -51,6 +51,9 @@ from .modules.finance.exclusion_rule_management import (
     ExclusionRuleNotFound,
     InvalidExclusionRule,
 )
+from .modules.finance.legacy_classification_repair import (
+    LegacyManualClassificationRepairService,
+)
 from .modules.finance.manual_template_management import (
     ManualTemplateManagementService,
     ManualTemplateValidationError,
@@ -438,34 +441,7 @@ def create_app(
     )
     manual_template_service = ManualTemplateManagementService(store)
 
-    def repair_legacy_manual_classifications() -> int:
-        """Completa lançamentos criados quando templates salvavam só a folha."""
-        changed = 0
-        for item in store.list(include_replaced=True):
-            if (
-                item.source != "manual"
-                or not item.category
-                or (item.expense_category and item.transaction_category and item.transaction_subcategory)
-            ):
-                continue
-            path = manual_category_path(item.category)
-            if path is None:
-                continue
-            store.upsert(
-                replace(
-                    item,
-                    category=path[2],
-                    expense_category=path[0],
-                    transaction_category=path[1],
-                    transaction_subcategory=path[2],
-                    classification_origin="manual",
-                ),
-                preserve_local=False,
-            )
-            changed += 1
-        return changed
-
-    repair_legacy_manual_classifications()
+    LegacyManualClassificationRepairService(store, manual_category_path).repair()
 
     def rule_conditions_from_request(request: RuleRequest) -> tuple[RuleCondition, ...]:
         raw_conditions = getattr(request, "conditions", None) or [
