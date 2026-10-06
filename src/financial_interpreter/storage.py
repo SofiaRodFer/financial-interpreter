@@ -455,6 +455,63 @@ class TransactionStore:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_transaction_tags_tag ON transaction_tags(tag)"
             )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS pluggy_webhook_events (
+                    id TEXT PRIMARY KEY,
+                    provider TEXT NOT NULL CHECK (provider = 'pluggy'),
+                    application_id TEXT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    payload_hash TEXT NOT NULL,
+                    item_id TEXT,
+                    account_id TEXT,
+                    created_at_from TEXT,
+                    transaction_ids_json TEXT NOT NULL DEFAULT '[]',
+                    status TEXT NOT NULL CHECK (status IN (
+                        'pending','processing','retry','processed','ignored','dead'
+                    )),
+                    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+                    available_at TEXT NOT NULL,
+                    lease_owner TEXT,
+                    lease_expires_at TEXT,
+                    received_at TEXT NOT NULL,
+                    processed_at TEXT,
+                    last_error TEXT,
+                    UNIQUE (provider, application_id, event_id)
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_pluggy_webhook_events_ready
+                ON pluggy_webhook_events(status, available_at, lease_expires_at)
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS pluggy_webhook_attempts (
+                    id TEXT PRIMARY KEY,
+                    event_row_id TEXT NOT NULL
+                        REFERENCES pluggy_webhook_events(id) ON DELETE RESTRICT,
+                    attempt_no INTEGER NOT NULL CHECK (attempt_no > 0),
+                    worker_id TEXT NOT NULL,
+                    claimed_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    outcome TEXT NOT NULL CHECK (outcome IN (
+                        'running','succeeded','retry_wait','dead','lease_expired'
+                    )),
+                    error_code TEXT,
+                    UNIQUE (event_row_id, attempt_no)
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_pluggy_webhook_attempts_event
+                ON pluggy_webhook_attempts(event_row_id, attempt_no)
+                """
+            )
 
         self._backfill_consolidated_temporal_data()
 
@@ -629,6 +686,9 @@ class TransactionStore:
                 ).fetchone()
                 if not table:
                     return
+                inbox_table = connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pluggy_webhook_events'"
+                ).fetchone()
                 columns = {
                     row[1]
                     for row in connection.execute("PRAGMA table_info(transactions)").fetchall()
@@ -669,7 +729,7 @@ class TransactionStore:
             "source_deleted_at",
             "source_deletion_event_id",
         }
-        if columns >= migration_columns:
+        if columns >= migration_columns and inbox_table:
             return
         backup_path = self.path.with_name(f"{self.path.name}.pre-migration.bak")
         if not backup_path.exists():
