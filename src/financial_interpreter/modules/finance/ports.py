@@ -24,6 +24,14 @@ class TransactionQueryRepository(Protocol):
     ) -> list[Transaction]: ...
 
 
+class TransactionAnalysisRepository(Protocol):
+    """Financial history and snapshots required by the analysis use case."""
+
+    def list(self) -> list[Transaction]: ...
+
+    def list_investment_snapshots(self) -> list[dict[str, Any]]: ...
+
+
 class TransactionDetailRepository(Protocol):
     """Reads the joined financial context needed to render a transaction detail."""
 

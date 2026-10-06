@@ -7,7 +7,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from .analysis import analyze_periods
 from .bradesco import BradescoPDFParser
 from .category_catalog import load_category_catalog
 from .classification_rules import (
@@ -72,6 +71,7 @@ from .modules.finance.sheet_reconciliation import (
     HistoricalSheetReconciliationService,
     HistoryWorkbookError,
 )
+from .modules.finance.transaction_analysis import TransactionAnalysisService
 from .modules.finance.transaction_composition import (
     TransactionCompositionNotFound,
     TransactionCompositionService,
@@ -340,6 +340,7 @@ def create_app(
         category_catalog,
         transaction_tag_service,
     )
+    transaction_analysis_service = TransactionAnalysisService(store)
     store.exclude_system_autotransfers()
     store.exclude_system_card_bill_payments()
     keychain = secret_store if secret_store is not None else MacOSKeychain()
@@ -882,22 +883,12 @@ def create_app(
         compare_start: date | None = Query(default=None),
         compare_end: date | None = Query(default=None),
     ):
-        items = store.list()
-        if not items:
-            today = date.today()
-            start = start or today
-            end = end or start
-        else:
-            start = start or min(item.occurred_on for item in items)
-            end = end or max(item.occurred_on for item in items)
         try:
-            return analyze_periods(
-                items,
+            return transaction_analysis_service.analyze(
                 start=start,
                 end=end,
                 compare_start=compare_start,
                 compare_end=compare_end,
-                investment_snapshots=store.list_investment_snapshots(),
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
