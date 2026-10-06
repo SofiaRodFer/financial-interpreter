@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Protocol
 
+from ...classification_rules import ClassificationRule, ExclusionRule
 from ...domain import Transaction
 
 
@@ -24,3 +25,11 @@ class TransactionClassificationRepository(Protocol):
     def get(self, transaction_id: str) -> Transaction | None: ...
 
     def upsert(self, transaction: Transaction, *, preserve_local: bool = True) -> None: ...
+
+
+class TransactionRuleRepository(Protocol):
+    """Rule reads required when new or existing transactions are evaluated."""
+
+    def list_rules(self) -> list[ClassificationRule]: ...
+
+    def list_exclusion_rules(self) -> list[ExclusionRule]: ...

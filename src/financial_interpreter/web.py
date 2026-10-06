@@ -17,8 +17,6 @@ from .classification_rules import (
     ClassificationRule,
     ExclusionRule,
     RuleCondition,
-    apply_classification_rules,
-    apply_exclusion_rules,
 )
 from .config import SECRET_SETTING_KEYS, Settings
 from .connectors.google_sheets import GoogleSheetsClient, GoogleSheetsConfig
@@ -45,6 +43,7 @@ from .modules.finance.classification import (
     TransactionNotFound,
     TransactionsNotFound,
 )
+from .modules.finance.rule_application import TransactionRuleApplicationService
 from .modules.finance.transaction_listing import TransactionListingService
 from .normalization import normalize_transaction
 from .secrets import MacOSKeychain, SecretStore
@@ -265,6 +264,7 @@ def create_app(
         store,
         category_catalog,
     )
+    transaction_rule_application_service = TransactionRuleApplicationService(store)
     store.exclude_system_autotransfers()
     store.exclude_system_card_bill_payments()
     keychain = secret_store if secret_store is not None else MacOSKeychain()
@@ -390,19 +390,6 @@ def create_app(
             raise HTTPException(status_code=400, detail="Tipo de correspondência inválido")
         return conditions
 
-    def apply_rules(transactions: list[Transaction]) -> list[Transaction]:
-        classification_rules = store.list_rules()
-        exclusion_rules = store.list_exclusion_rules()
-        applied: list[Transaction] = []
-        for transaction in transactions:
-            excluded = apply_exclusion_rules(transaction, exclusion_rules)
-            applied.append(
-                excluded
-                if excluded.classification_origin == "exclusion_rule"
-                else apply_classification_rules(excluded, classification_rules)
-            )
-        return applied
-
     def persist_transaction_accounts(transactions: list[Transaction]) -> None:
         known = {item["account_id"] for item in store.list_accounts()}
         for transaction in transactions:
@@ -423,7 +410,7 @@ def create_app(
         for transaction in store.list():
             if transaction.classification_origin in {"manual", "system"}:
                 continue
-            updated = apply_rules([transaction])[0]
+            updated = transaction_rule_application_service.apply([transaction])[0]
             if updated != transaction:
                 store.upsert(updated)
                 changed += 1
@@ -1081,7 +1068,7 @@ def create_app(
                 transaction_subcategory=path[2],
                 classification_origin="manual",
             )
-        transaction = apply_rules([transaction])[0]
+        transaction = transaction_rule_application_service.apply([transaction])[0]
         persist_transaction_accounts([transaction])
         store.upsert(transaction)
         return _serialize(transaction)
@@ -1104,7 +1091,7 @@ def create_app(
                     fallback_message = " API oficial indisponível; dados obtidos pelo Meu Pluggy de fallback."
                 except Exception as fallback_error:
                     raise fallback_error from primary_error
-            normalized = apply_rules([
+            normalized = transaction_rule_application_service.apply([
                 normalize_transaction(
                     raw,
                     source=str(
@@ -1159,7 +1146,7 @@ def create_app(
                 normalize_transaction(record, source="bradesco_pdf", account_id="bradesco-card")
                 for record in raw_records
             )
-        normalized = apply_rules(normalized)
+        normalized = transaction_rule_application_service.apply(normalized)
         persist_transaction_accounts(normalized)
         summary = store.import_bradesco_transactions(normalized)
         return {"status": "imported", "count": len(normalized), "files": [pdf.name for pdf in pdfs], **summary}
@@ -1201,7 +1188,7 @@ def create_app(
                 for record in raw_records
             )
             imported_files.append(filename)
-        normalized = apply_rules(normalized)
+        normalized = transaction_rule_application_service.apply(normalized)
         persist_transaction_accounts(normalized)
         summary = store.import_bradesco_transactions(normalized)
         return {"status": "imported", "count": len(normalized), "files": imported_files, **summary}
@@ -1237,7 +1224,7 @@ def create_app(
             )
             issues.extend({"file": filename, **issue} for issue in result.issues)
             imported_files.append(filename)
-        normalized = apply_rules(normalized)
+        normalized = transaction_rule_application_service.apply(normalized)
         persist_transaction_accounts(normalized)
         store.upsert_many(normalized)
         return {"status": "imported", "count": len(normalized), "files": imported_files, "issues": issues}
