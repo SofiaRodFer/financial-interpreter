@@ -1950,6 +1950,144 @@ def test_bradesco_upload_api_persists_only_to_authenticated_owner():
         )
 
 
+def test_postgres_sheet_export_preview_api_scopes_to_authenticated_owner():
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+
+    connection_string = _configured_dsn("FINANCE_POSTGRES_TEST_DSN")
+    if not connection_string:
+        pytest.skip("FINANCE_POSTGRES_TEST_DSN is not configured")
+
+    database = PostgresDatabase(connection_string)
+    owner_id = uuid4()
+    other_owner_id = uuid4()
+    account_id = f"fi-sheet-preview-account-{uuid4().hex}"
+    other_account_id = f"fi-sheet-preview-account-{uuid4().hex}"
+    transaction_id = f"fi-sheet-preview-{uuid4().hex}"
+    other_transaction_id = f"fi-sheet-preview-{uuid4().hex}"
+
+    class SyntheticSheets:
+        previewed: list[Transaction]
+
+        def __init__(self) -> None:
+            self.previewed = []
+
+        @staticmethod
+        def export_hash(transaction: Transaction) -> str:
+            return GoogleSheetsClient.export_hash(transaction)
+
+        def preview_transactions(self, transactions) -> dict[str, object]:
+            self.previewed = list(transactions)
+            ids = [item.id for item in self.previewed if item.exportable]
+            return {
+                "inserted": len(ids),
+                "updated": 0,
+                "unchanged": 0,
+                "failed": 0,
+                "errors": [],
+                "would_initialize": bool(ids),
+                "changes": {"inserted": ids, "updated": [], "unchanged": []},
+            }
+
+        def sync_transactions(self, transactions) -> dict[str, object]:
+            raise AssertionError("A prévia não pode gravar na planilha")
+
+    def transaction(item_id: str, item_account: str, description: str) -> Transaction:
+        return Transaction(
+            id=item_id,
+            source="manual",
+            account_id=item_account,
+            occurred_on=date(2026, 8, 31),
+            description=description,
+            amount=Decimal("-17.25"),
+            category="Despesas variáveis",
+            classification_origin="manual",
+            expense_category="Despesas variáveis",
+            transaction_category="Outros",
+            transaction_subcategory="Compras gerais",
+            kind="debit",
+        )
+
+    writer = PostgresTransactionWriteRepository(database, owner_id)
+    other_writer = PostgresTransactionWriteRepository(database, other_owner_id)
+    account_store = PostgresAccountPersistenceRepository(database, owner_id)
+    other_account_store = PostgresAccountPersistenceRepository(
+        database,
+        other_owner_id,
+    )
+    gateway = SyntheticSheets()
+    try:
+        account_store.save_account(
+            {"account_id": account_id, "source": "manual", "alias": None, "raw": {}}
+        )
+        other_account_store.save_account(
+            {
+                "account_id": other_account_id,
+                "source": "manual",
+                "alias": None,
+                "raw": {},
+            }
+        )
+        writer.upsert(transaction(transaction_id, account_id, "Owner A sintético"))
+        other_writer.upsert(
+            transaction(other_transaction_id, other_account_id, "Owner B sintético")
+        )
+
+        factory = PostgresFinanceServiceFactory(database, load_category_catalog())
+        with TemporaryDirectory() as app_data_dir:
+            settings = Settings(database_path=Path(app_data_dir) / "synthetic.sqlite3")
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = create_app(
+                    auth_verifier=object(),
+                    finance_service_factory=factory,
+                    pluggy_connector=object(),
+                    sheets_client=gateway,
+                    secret_store=MemorySecretStore(),
+                )
+            endpoint = next(
+                route.endpoint
+                for route in app.routes
+                if getattr(route, "path", None) == "/api/export/preview"
+            )
+            result = endpoint(
+                request=SimpleNamespace(transaction_ids=[]),
+                http_request=SimpleNamespace(
+                    state=SimpleNamespace(principal=AuthenticatedPrincipal(owner_id))
+                ),
+            )
+
+        assert result["status"] == "preview"
+        assert result["inserted"] == 1
+        assert [item.id for item in gateway.previewed] == [transaction_id]
+        persisted = PostgresTransactionListingRepository(database, owner_id).get(
+            transaction_id
+        )
+        assert persisted is not None
+        assert persisted.export_hash is None
+        assert persisted.exported_at is None
+    finally:
+        with database.owner_transaction(owner_id) as connection:
+            connection.execute(
+                "DELETE FROM finance.transactions WHERE owner_id = %s AND id = %s",
+                (owner_id, transaction_id),
+            )
+            connection.execute(
+                "DELETE FROM finance.accounts WHERE owner_id = %s AND account_id = %s",
+                (owner_id, account_id),
+            )
+        with database.owner_transaction(other_owner_id) as connection:
+            connection.execute(
+                "DELETE FROM finance.transactions WHERE owner_id = %s AND id = %s",
+                (other_owner_id, other_transaction_id),
+            )
+            connection.execute(
+                "DELETE FROM finance.accounts WHERE owner_id = %s AND account_id = %s",
+                (other_owner_id, other_account_id),
+            )
+
+
 def test_postgres_csv_import_is_idempotent_and_preserves_manual_classification():
     if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
         pytest.skip(

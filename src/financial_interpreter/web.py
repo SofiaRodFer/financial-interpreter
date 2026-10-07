@@ -1465,16 +1465,20 @@ def create_app(
         return {"items": [_serialize(updated), *[_serialize(child) for child in children]]}
 
     @app.post("/api/export/preview")
-    def export_preview(request: ExportRequest):
+    def export_preview(request: ExportRequest, http_request: Request):
         if sheets_client is None:
             raise HTTPException(
                 status_code=503,
                 detail="Google Sheets ainda não está configurado. Defina GOOGLE_SHEETS_ID.",
         )
-        try:
-            summary = TransactionSheetExportService(store, sheets_client).preview(
-                request.transaction_ids
+        service = TransactionSheetExportService(store, sheets_client)
+        if finance_service_factory is not None:
+            service = finance_service_factory.sheet_export_service(
+                get_authenticated_principal(http_request),
+                sheets_client,
             )
+        try:
+            summary = service.preview(request.transaction_ids)
         except Exception as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         return {"status": "preview", **summary}

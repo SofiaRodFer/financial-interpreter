@@ -382,14 +382,23 @@ class WebTests(unittest.TestCase):
                     request=SimpleNamespace(state=SimpleNamespace()),
                     files=[UploadFile(io.BytesIO(content), filename="fatura-2026.pdf")], password=None))
                 self.assertEqual((repeated["updated"], repeated["unchanged"]), (0, 1))
-            preview = endpoints["/api/export/preview"](export)
+            preview = endpoints["/api/export/preview"](
+                export,
+                http_request=local_request(),
+            )
             self.assertEqual((preview["inserted"], preview["updated"]), (0, 1))
             self.assertEqual(endpoints["/api/export"](export)["updated"], 1)
             self.assertEqual(len(rows), 2)
             self.assertEqual(rows[1][rows[0].index("id")], legacy.id)
             self.assertEqual(rows[1][rows[0].index("data")], (date(2026, 9, 5)-date(1899, 12, 30)).days)
             self.assertEqual(rows[1][rows[0].index("data_compra")], "2026-06-05")
-            self.assertEqual(endpoints["/api/export/preview"](export)["unchanged"], 1)
+            self.assertEqual(
+                endpoints["/api/export/preview"](
+                    export,
+                    http_request=local_request(),
+                )["unchanged"],
+                1,
+            )
 
     def test_local_bradesco_import_also_repairs_existing_transactions(self):
         text = "Data Descrição Valor R$\nNacionais em Reais (R$)\n05/06 LOJA(03/05) 120,00\nLançamentos Total\n"
@@ -433,7 +442,13 @@ class WebTests(unittest.TestCase):
                 request=local_request(), start=None, end=None, include_suggestions=False
             )
             self.assertEqual(review["items"][0]["sheet_sync_status"], "not_exported")
-            self.assertEqual(endpoints["/api/export/preview"](request)["inserted"], 1)
+            self.assertEqual(
+                endpoints["/api/export/preview"](
+                    request,
+                    http_request=local_request(),
+                )["inserted"],
+                1,
+            )
             self.assertEqual(rows, [])
             self.assertIsNone(store.get(item.id).exported_at)
             self.assertEqual(endpoints["/api/export"](request)["inserted"], 1)
@@ -445,14 +460,26 @@ class WebTests(unittest.TestCase):
             )
             self.assertEqual(review["items"][0]["status"], "pending")
             self.assertEqual(review["items"][0]["sheet_sync_status"], "synced")
-            self.assertEqual(endpoints["/api/export/preview"](request)["unchanged"], 1)
+            self.assertEqual(
+                endpoints["/api/export/preview"](
+                    request,
+                    http_request=local_request(),
+                )["unchanged"],
+                1,
+            )
             self.assertEqual(endpoints["/api/export"](request)["unchanged"], 1)
             store.upsert(replace(store.get(item.id), excluded=True, status="excluded"))
             review = endpoints["/api/transactions"](
                 request=local_request(), start=None, end=None, include_suggestions=False
             )
             self.assertEqual(review["items"][0]["sheet_sync_status"], "needs_update")
-            self.assertEqual(endpoints["/api/export/preview"](request)["updated"], 1)
+            self.assertEqual(
+                endpoints["/api/export/preview"](
+                    request,
+                    http_request=local_request(),
+                )["updated"],
+                1,
+            )
             self.assertEqual(endpoints["/api/export"](request)["updated"], 1)
             self.assertEqual(rows[1][rows[0].index("desconsiderada")], "sim")
             self.assertEqual(store.get(item.id).status, "excluded")
@@ -460,7 +487,13 @@ class WebTests(unittest.TestCase):
                 request=local_request(), start=None, end=None, include_suggestions=False
             )
             self.assertEqual(review["items"][0]["sheet_sync_status"], "synced")
-            self.assertEqual(endpoints["/api/export/preview"](request)["unchanged"], 1)
+            self.assertEqual(
+                endpoints["/api/export/preview"](
+                    request,
+                    http_request=local_request(),
+                )["unchanged"],
+                1,
+            )
 
     def test_export_of_derived_child_keeps_transaction_and_sheet_status_separate(self):
         with TemporaryDirectory() as directory:
