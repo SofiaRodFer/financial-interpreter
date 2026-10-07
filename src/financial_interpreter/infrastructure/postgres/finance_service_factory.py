@@ -2,12 +2,18 @@ from __future__ import annotations
 
 from ...modules.authentication import AuthenticatedPrincipal
 from ...modules.finance.account_alias import AccountAliasService
+from ...modules.finance.classification import (
+    TransactionClassificationService,
+    TransactionClassificationStageService,
+)
 from ...modules.finance.service_factory import FinanceServiceFactory
 from ...modules.finance.transaction_detail import TransactionDetailService
+from ...modules.finance.transaction_lifecycle import TransactionLifecycleService
 from ...modules.finance.transaction_listing import TransactionListingService
 from ...modules.finance.transaction_tags import TransactionTagService
 from .account_alias import PostgresAccountAliasRepository
 from .session import PostgresDatabase
+from .transaction_decisions import PostgresTransactionDecisionRepository
 from .transaction_listing import PostgresTransactionListingRepository
 from .transaction_tags import PostgresTransactionTagRepository
 
@@ -67,3 +73,38 @@ class PostgresFinanceServiceFactory(FinanceServiceFactory):
             self._database, principal.owner_id
         )
         return TransactionTagService(repository)
+
+    def classification_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> TransactionClassificationService:
+        return TransactionClassificationService(
+            PostgresTransactionDecisionRepository(
+                self._database,
+                principal.owner_id,
+            ),
+            self._category_catalog,
+        )
+
+    def classification_stage_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> TransactionClassificationStageService:
+        return TransactionClassificationStageService(
+            PostgresTransactionDecisionRepository(
+                self._database,
+                principal.owner_id,
+            ),
+            self._category_catalog,
+        )
+
+    def lifecycle_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> TransactionLifecycleService:
+        return TransactionLifecycleService(
+            PostgresTransactionDecisionRepository(
+                self._database,
+                principal.owner_id,
+            )
+        )

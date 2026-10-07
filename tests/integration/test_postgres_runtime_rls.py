@@ -16,6 +16,7 @@ import pytest
 from dotenv import dotenv_values
 from fastapi import HTTPException
 
+from financial_interpreter.category_catalog import load_category_catalog
 from financial_interpreter.classification_rules import RuleCondition
 from financial_interpreter.config import Settings
 from financial_interpreter.connectors.google_sheets import GoogleSheetsClient
@@ -469,7 +470,11 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
         )
         assert [item.id for item in all_rows] == transaction_ids[:6]
 
-        finance_service_factory = PostgresFinanceServiceFactory(database, {})
+        category_catalog = load_category_catalog()
+        finance_service_factory = PostgresFinanceServiceFactory(
+            database,
+            category_catalog,
+        )
         listed = finance_service_factory.transaction_listing(
             AuthenticatedPrincipal(OWNER_A)
         ).list_transactions(
@@ -591,6 +596,96 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
                     ),
                 )
             assert getattr(not_found.value, "status_code", None) == 404
+
+            expense_category, transaction_groups = next(iter(category_catalog.items()))
+            transaction_category, subcategories = next(iter(transaction_groups.items()))
+            subcategory = subcategories[0]
+            owner_request = SimpleNamespace(
+                state=SimpleNamespace(principal=AuthenticatedPrincipal(OWNER_A))
+            )
+            classification_endpoint = next(
+                route.endpoint
+                for route in api.routes
+                if getattr(route, "path", None)
+                == "/api/transactions/{transaction_id}/classification"
+            )
+            classified = classification_endpoint(
+                transaction_ids[0],
+                SimpleNamespace(
+                    expense_category=expense_category,
+                    transaction_category=transaction_category,
+                    transaction_subcategory=subcategory,
+                ),
+                http_request=owner_request,
+            )
+            assert classified["expense_category"] == expense_category
+            assert classified["transaction_subcategory"] == subcategory
+            assert classified["classification_origin"] == "manual"
+
+            with pytest.raises(HTTPException) as classification_not_found:
+                classification_endpoint(
+                    transaction_ids[0],
+                    SimpleNamespace(
+                        expense_category=expense_category,
+                        transaction_category=transaction_category,
+                        transaction_subcategory=subcategory,
+                    ),
+                    http_request=SimpleNamespace(
+                        state=SimpleNamespace(principal=AuthenticatedPrincipal(OWNER_B))
+                    ),
+                )
+            assert classification_not_found.value.status_code == 404
+
+            batch_endpoint = next(
+                route.endpoint
+                for route in api.routes
+                if getattr(route, "path", None)
+                == "/api/transactions/classification/batch"
+            )
+            batch_result = batch_endpoint(
+                SimpleNamespace(
+                    transaction_ids=transaction_ids[:2],
+                    expense_category=expense_category,
+                    transaction_category=transaction_category,
+                    transaction_subcategory=subcategory,
+                ),
+                http_request=owner_request,
+            )
+            assert batch_result["count"] == 2
+            assert [item["id"] for item in batch_result["items"]] == transaction_ids[:2]
+
+            stage_endpoint = next(
+                route.endpoint
+                for route in api.routes
+                if getattr(route, "path", None)
+                == "/api/transactions/{transaction_id}/classification/transaction-category"
+            )
+            staged = stage_endpoint(
+                transaction_ids[3],
+                SimpleNamespace(value=transaction_category),
+                http_request=owner_request,
+            )
+            assert staged["transaction_category"] == transaction_category
+            assert staged["classification_origin"] == "manual"
+
+            exclude_endpoint = next(
+                route.endpoint
+                for route in api.routes
+                if getattr(route, "path", None)
+                == "/api/transactions/{transaction_id}/exclude"
+            )
+            excluded = exclude_endpoint(transaction_ids[0], request=owner_request)
+            assert excluded["excluded"] is True
+            assert excluded["status"] == "excluded"
+            restore_endpoint = next(
+                route.endpoint
+                for route in api.routes
+                if getattr(route, "path", None)
+                == "/api/transactions/{transaction_id}/restore"
+            )
+            restored = restore_endpoint(transaction_ids[0], request=owner_request)
+            assert restored["excluded"] is False
+            assert restored["status"] == "pending"
 
         other_owner_repository = PostgresTransactionListingRepository(database, OWNER_B)
         assert other_owner_repository.list(date_in_range, date_in_range) == []

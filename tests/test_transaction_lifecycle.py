@@ -1,5 +1,6 @@
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -71,13 +72,20 @@ def test_exclude_restore_routes_keep_response_and_not_found_behavior(tmp_path):
         if hasattr(route, "endpoint")
     }
 
-    excluded = endpoints["/api/transactions/{transaction_id}/exclude"]("tx-1")
-    restored = endpoints["/api/transactions/{transaction_id}/restore"]("tx-1")
+    request = SimpleNamespace(state=SimpleNamespace())
+    excluded = endpoints["/api/transactions/{transaction_id}/exclude"](
+        "tx-1", request=request
+    )
+    restored = endpoints["/api/transactions/{transaction_id}/restore"](
+        "tx-1", request=request
+    )
 
     assert excluded["excluded"] is True
     assert excluded["status"] == "excluded"
     assert restored["excluded"] is False
     assert restored["status"] == "pending"
     with pytest.raises(HTTPException) as caught:
-        endpoints["/api/transactions/{transaction_id}/restore"]("missing")
+        endpoints["/api/transactions/{transaction_id}/restore"](
+            "missing", request=request
+        )
     assert caught.value.status_code == 404

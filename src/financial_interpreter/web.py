@@ -347,6 +347,13 @@ def create_app(
         )
 
     category_catalog = load_category_catalog()
+
+    def get_authenticated_principal(request: Request) -> AuthenticatedPrincipal:
+        principal = getattr(request.state, "principal", None)
+        if not isinstance(principal, AuthenticatedPrincipal):
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        return principal
+
     store = store or TransactionStore(base_settings.database_path)
     if finance_service_factory is None and transaction_listing_service is None:
         transaction_listing_service = TransactionListingService(store, category_catalog)
@@ -567,10 +574,11 @@ def create_app(
     @app.get("/api/accounts")
     def accounts(request: Request):
         if finance_service_factory is not None:
-            principal = getattr(request.state, "principal", None)
-            if not isinstance(principal, AuthenticatedPrincipal):
-                raise HTTPException(status_code=401, detail="Not authenticated")
-            return {"items": finance_service_factory.accounts(principal)}
+            return {
+                "items": finance_service_factory.accounts(
+                    get_authenticated_principal(request)
+                )
+            }
         return {"items": store.list_accounts()}
 
     @app.post("/api/backup")
@@ -597,10 +605,9 @@ def create_app(
     ):
         service = account_alias_service
         if finance_service_factory is not None:
-            principal = getattr(http_request.state, "principal", None)
-            if not isinstance(principal, AuthenticatedPrincipal):
-                raise HTTPException(status_code=401, detail="Not authenticated")
-            service = finance_service_factory.account_alias_service(principal)
+            service = finance_service_factory.account_alias_service(
+                get_authenticated_principal(http_request)
+            )
         try:
             return service.update(account_id, request.alias)
         except ValueError as exc:
@@ -730,10 +737,9 @@ def create_app(
     ):
         listing_service = transaction_listing_service
         if finance_service_factory is not None:
-            principal = getattr(request.state, "principal", None)
-            if not isinstance(principal, AuthenticatedPrincipal):
-                raise HTTPException(status_code=401, detail="Not authenticated")
-            listing_service = finance_service_factory.transaction_listing(principal)
+            listing_service = finance_service_factory.transaction_listing(
+                get_authenticated_principal(request)
+            )
         if listing_service is None:
             raise HTTPException(status_code=503, detail="Consulta financeira indisponível")
 
@@ -758,10 +764,9 @@ def create_app(
     def transaction_detail(transaction_id: str, request: Request):
         detail_service = transaction_detail_service
         if finance_service_factory is not None:
-            principal = getattr(request.state, "principal", None)
-            if not isinstance(principal, AuthenticatedPrincipal):
-                raise HTTPException(status_code=401, detail="Not authenticated")
-            detail_service = finance_service_factory.transaction_detail(principal)
+            detail_service = finance_service_factory.transaction_detail(
+                get_authenticated_principal(request)
+            )
         try:
             detail = detail_service.get(transaction_id)
         except TransactionDetailNotFound as exc:
@@ -791,10 +796,9 @@ def create_app(
     ):
         service = transaction_tag_service
         if finance_service_factory is not None:
-            principal = getattr(http_request.state, "principal", None)
-            if not isinstance(principal, AuthenticatedPrincipal):
-                raise HTTPException(status_code=401, detail="Not authenticated")
-            service = finance_service_factory.transaction_tag_service(principal)
+            service = finance_service_factory.transaction_tag_service(
+                get_authenticated_principal(http_request)
+            )
         try:
             tags = service.replace(transaction_id, request.tags)
         except TransactionTagsNotFound as exc:
@@ -1099,9 +1103,18 @@ def create_app(
         }
 
     @app.post("/api/transactions/{transaction_id}/category")
-    def update_category(transaction_id: str, request: CategoryUpdate):
+    def update_category(
+        transaction_id: str,
+        request: CategoryUpdate,
+        http_request: Request,
+    ):
+        service = transaction_classification_stage_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.classification_stage_service(
+                get_authenticated_principal(http_request)
+            )
         try:
-            updated = transaction_classification_stage_service.set_legacy_category(
+            updated = service.set_legacy_category(
                 transaction_id,
                 request.category,
             )
@@ -1113,9 +1126,18 @@ def create_app(
         return _serialize(updated)
 
     @app.post("/api/transactions/{transaction_id}/classification")
-    def classify_transaction(transaction_id: str, request: ClassificationRequest):
+    def classify_transaction(
+        transaction_id: str,
+        request: ClassificationRequest,
+        http_request: Request,
+    ):
+        service = transaction_classification_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.classification_service(
+                get_authenticated_principal(http_request)
+            )
         try:
-            updated = transaction_classification_service.classify(
+            updated = service.classify(
                 transaction_id,
                 request.expense_category,
                 request.transaction_category,
@@ -1131,9 +1153,17 @@ def create_app(
         return _serialize(updated)
 
     @app.post("/api/transactions/classification/batch")
-    def classify_transactions_batch(request: BatchClassificationRequest):
+    def classify_transactions_batch(
+        request: BatchClassificationRequest,
+        http_request: Request,
+    ):
+        service = transaction_classification_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.classification_service(
+                get_authenticated_principal(http_request)
+            )
         try:
-            updated_items = transaction_classification_service.classify_many(
+            updated_items = service.classify_many(
                 request.transaction_ids,
                 request.expense_category,
                 request.transaction_category,
@@ -1149,9 +1179,18 @@ def create_app(
         return {"count": len(updated_items), "items": [_serialize(item) for item in updated_items]}
 
     @app.post("/api/transactions/{transaction_id}/classification/transaction-category")
-    def classify_transaction_category(transaction_id: str, request: ClassificationStageRequest):
+    def classify_transaction_category(
+        transaction_id: str,
+        request: ClassificationStageRequest,
+        http_request: Request,
+    ):
+        service = transaction_classification_stage_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.classification_stage_service(
+                get_authenticated_principal(http_request)
+            )
         try:
-            updated = transaction_classification_stage_service.set_transaction_category(
+            updated = service.set_transaction_category(
                 transaction_id,
                 request.value,
             )
@@ -1165,9 +1204,18 @@ def create_app(
         return _serialize(updated)
 
     @app.post("/api/transactions/{transaction_id}/classification/expense-category")
-    def classify_expense_category(transaction_id: str, request: ClassificationStageRequest):
+    def classify_expense_category(
+        transaction_id: str,
+        request: ClassificationStageRequest,
+        http_request: Request,
+    ):
+        service = transaction_classification_stage_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.classification_stage_service(
+                get_authenticated_principal(http_request)
+            )
         try:
-            updated = transaction_classification_stage_service.set_expense_category(
+            updated = service.set_expense_category(
                 transaction_id,
                 request.value,
             )
@@ -1181,9 +1229,18 @@ def create_app(
         return _serialize(updated)
 
     @app.post("/api/transactions/{transaction_id}/classification/subcategory")
-    def classify_transaction_subcategory(transaction_id: str, request: ClassificationStageRequest):
+    def classify_transaction_subcategory(
+        transaction_id: str,
+        request: ClassificationStageRequest,
+        http_request: Request,
+    ):
+        service = transaction_classification_stage_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.classification_stage_service(
+                get_authenticated_principal(http_request)
+            )
         try:
-            updated = transaction_classification_stage_service.set_subcategory(
+            updated = service.set_subcategory(
                 transaction_id,
                 request.value,
             )
@@ -1197,17 +1254,27 @@ def create_app(
         return _serialize(updated)
 
     @app.post("/api/transactions/{transaction_id}/exclude")
-    def exclude(transaction_id: str):
+    def exclude(transaction_id: str, request: Request):
+        service = transaction_lifecycle_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.lifecycle_service(
+                get_authenticated_principal(request)
+            )
         try:
-            updated = transaction_lifecycle_service.exclude(transaction_id)
+            updated = service.exclude(transaction_id)
         except TransactionLifecycleNotFound as exc:
             raise HTTPException(status_code=404, detail="Transação não encontrada") from exc
         return _serialize(updated)
 
     @app.post("/api/transactions/{transaction_id}/restore")
-    def restore(transaction_id: str):
+    def restore(transaction_id: str, request: Request):
+        service = transaction_lifecycle_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.lifecycle_service(
+                get_authenticated_principal(request)
+            )
         try:
-            updated = transaction_lifecycle_service.restore(transaction_id)
+            updated = service.restore(transaction_id)
         except TransactionLifecycleNotFound as exc:
             raise HTTPException(status_code=404, detail="Transação não encontrada") from exc
         return _serialize(updated)

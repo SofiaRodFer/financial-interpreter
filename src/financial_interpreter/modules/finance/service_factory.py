@@ -4,7 +4,12 @@ from typing import Protocol
 
 from ..authentication import AuthenticatedPrincipal
 from .account_alias import AccountAliasService
+from .classification import (
+    TransactionClassificationService,
+    TransactionClassificationStageService,
+)
 from .transaction_detail import TransactionDetailService
+from .transaction_lifecycle import TransactionLifecycleService
 from .transaction_listing import TransactionListingService
 from .transaction_tags import TransactionTagService
 
@@ -35,3 +40,18 @@ class FinanceServiceFactory(Protocol):
         self,
         principal: AuthenticatedPrincipal,
     ) -> TransactionTagService: ...
+
+    def classification_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> TransactionClassificationService: ...
+
+    def classification_stage_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> TransactionClassificationStageService: ...
+
+    def lifecycle_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> TransactionLifecycleService: ...

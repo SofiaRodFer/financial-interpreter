@@ -536,6 +536,7 @@ class WebTests(unittest.TestCase):
                     transaction_category="Receitas",
                     transaction_subcategory="Salário",
                 ),
+                http_request=local_request(),
             )
             endpoint(
                 "investment",
@@ -544,6 +545,7 @@ class WebTests(unittest.TestCase):
                     transaction_category="Investimentos",
                     transaction_subcategory="Renda fixa",
                 ),
+                http_request=local_request(),
             )
 
             self.assertEqual(store.get("salary").transaction_subcategory, "Salário")
@@ -581,7 +583,8 @@ class WebTests(unittest.TestCase):
                     expense_category="Despesas variáveis",
                     transaction_category="Habitação",
                     transaction_subcategory="Cachorro",
-                )
+                ),
+                http_request=local_request(),
             )
 
             self.assertEqual(result["count"], 2)
@@ -1018,14 +1021,20 @@ class WebTests(unittest.TestCase):
             self.assertEqual(store.get("tx-rule").source_category, "Groceries")
 
             endpoints["/api/transactions/{transaction_id}/classification/transaction-category"](
-                "tx-manual", SimpleNamespace(value="Habitação")
+                "tx-manual",
+                SimpleNamespace(value="Habitação"),
+                http_request=local_request(),
             )
             self.assertIsNone(store.get("tx-manual").expense_category)
             endpoints["/api/transactions/{transaction_id}/classification/expense-category"](
-                "tx-manual", SimpleNamespace(value="Despesas fixas")
+                "tx-manual",
+                SimpleNamespace(value="Despesas fixas"),
+                http_request=local_request(),
             )
             endpoints["/api/transactions/{transaction_id}/classification/subcategory"](
-                "tx-manual", SimpleNamespace(value="Condomínio")
+                "tx-manual",
+                SimpleNamespace(value="Condomínio"),
+                http_request=local_request(),
             )
             self.assertTrue(store.get("tx-manual").exportable)
 
