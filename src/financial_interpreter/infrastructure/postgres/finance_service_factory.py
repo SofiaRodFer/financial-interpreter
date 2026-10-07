@@ -1,13 +1,20 @@
 from __future__ import annotations
 
+from functools import partial
+
 from ...modules.authentication import AuthenticatedPrincipal
 from ...modules.finance.account_alias import AccountAliasService
+from ...modules.finance.category_path import resolve_manual_category_path
 from ...modules.finance.classification import (
     TransactionClassificationService,
     TransactionClassificationStageService,
 )
 from ...modules.finance.csv_import import TransactionCSVImportService
 from ...modules.finance.exclusion_rule_management import ExclusionRuleManagementService
+from ...modules.finance.manual_template_management import (
+    ManualTemplateManagementService,
+)
+from ...modules.finance.manual_transaction import ManualTransactionService
 from ...modules.finance.rule_application import TransactionRuleApplicationService
 from ...modules.finance.rule_management import ClassificationRuleManagementService
 from ...modules.finance.rule_reapplication import TransactionRuleReapplicationService
@@ -20,6 +27,8 @@ from ...modules.finance.transaction_listing import TransactionListingService
 from ...modules.finance.transaction_tags import TransactionTagService
 from .account_alias import PostgresAccountAliasRepository
 from .csv_import import PostgresCSVTransactionImportRepository
+from .manual_templates import PostgresManualTemplateRepository
+from .manual_transactions import PostgresManualTransactionRepository
 from .session import PostgresDatabase
 from .transaction_analysis import PostgresTransactionAnalysisRepository
 from .transaction_composition import PostgresTransactionCompositionRepository
@@ -180,4 +189,25 @@ class PostgresFinanceServiceFactory(FinanceServiceFactory):
             TransactionRuleApplicationService(
                 PostgresTransactionRuleRepository(self._database, owner_id)
             ),
+        )
+
+    def manual_transaction_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> ManualTransactionService:
+        owner_id = principal.owner_id
+        return ManualTransactionService(
+            PostgresManualTransactionRepository(self._database, owner_id),
+            TransactionRuleApplicationService(
+                PostgresTransactionRuleRepository(self._database, owner_id)
+            ),
+            partial(resolve_manual_category_path, self._category_catalog),
+        )
+
+    def manual_template_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> ManualTemplateManagementService:
+        return ManualTemplateManagementService(
+            PostgresManualTemplateRepository(self._database, principal.owner_id)
         )

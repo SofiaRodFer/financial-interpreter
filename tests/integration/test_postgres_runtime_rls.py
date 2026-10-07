@@ -349,10 +349,12 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
     database = PostgresDatabase(connection_string)
     account_id = f"fi-list-account-{uuid4().hex}"
     csv_api_account_id = f"fi-list-csv-api-account-{uuid4().hex}"
+    manual_api_account_id = f"fi-list-manual-api-account-{uuid4().hex}"
     transaction_ids = [f"fi-list-{index}-{uuid4().hex}" for index in range(7)]
     classification_rule_ids: list[str] = []
     exclusion_rule_ids: list[str] = []
     composition_ids: list[str] = []
+    manual_template_ids: list[str] = []
     date_in_range = date(2026, 2, 1)
     entries = [
         (
@@ -777,6 +779,66 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
                     and method in (getattr(route, "methods", None) or set())
                 )
 
+            manual_result = api_endpoint("/api/transactions/manual", "POST")(
+                SimpleNamespace(
+                    date=date_in_range,
+                    description="Lançamento manual sintético API",
+                    amount="31.42",
+                    direction="debit",
+                    account_id=manual_api_account_id,
+                    category=None,
+                ),
+                http_request=owner_request,
+            )
+            assert manual_result["amount"] == "-31.42"
+            assert manual_result["source"] == "manual"
+            manual_transaction = PostgresTransactionListingRepository(
+                database, OWNER_A
+            ).get(manual_result["id"])
+            assert manual_transaction is not None
+            assert (
+                PostgresTransactionListingRepository(database, OWNER_B).get(
+                    manual_result["id"]
+                )
+                is None
+            )
+
+            created_manual_template = api_endpoint(
+                "/api/manual-templates", "POST"
+            )(
+                SimpleNamespace(
+                    name="Template sintético API",
+                    date=date_in_range,
+                    description="Despesa recorrente sintética",
+                    direction="debit",
+                    account_id=manual_api_account_id,
+                    category=None,
+                ),
+                http_request=owner_request,
+            )
+            manual_template_id = created_manual_template["id"]
+            manual_template_ids.append(manual_template_id)
+            templates_for_owner = api_endpoint("/api/manual-templates", "GET")(
+                http_request=owner_request
+            )["items"]
+            assert any(item["id"] == manual_template_id for item in templates_for_owner)
+            other_owner_request = SimpleNamespace(
+                state=SimpleNamespace(principal=AuthenticatedPrincipal(OWNER_B))
+            )
+            assert api_endpoint("/api/manual-templates", "GET")(
+                http_request=other_owner_request
+            )["items"] == []
+            with pytest.raises(HTTPException) as template_not_found:
+                api_endpoint("/api/manual-templates/{template_id}", "DELETE")(
+                    manual_template_id,
+                    http_request=other_owner_request,
+                )
+            assert template_not_found.value.status_code == 404
+            assert api_endpoint("/api/manual-templates/{template_id}", "DELETE")(
+                manual_template_id,
+                http_request=owner_request,
+            ) == {"status": "deleted"}
+
             rule_payload = SimpleNamespace(
                 name="Regra sintética API",
                 conditions=[
@@ -958,6 +1020,12 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
                     "WHERE owner_id = %s AND id = %s",
                     (OWNER_A, rule_id),
                 )
+            for template_id in manual_template_ids:
+                connection.execute(
+                    "DELETE FROM finance.manual_templates "
+                    "WHERE owner_id = %s AND id = %s",
+                    (OWNER_A, template_id),
+                )
             connection.execute(
                 "DELETE FROM finance.transaction_tags "
                 "WHERE owner_id = %s AND transaction_id = ANY(%s)",
@@ -987,6 +1055,22 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
             connection.execute(
                 "DELETE FROM finance.accounts WHERE owner_id = %s AND account_id = %s",
                 (OWNER_A, csv_api_account_id),
+            )
+            connection.execute(
+                "DELETE FROM finance.transaction_tags "
+                "WHERE owner_id = %s AND transaction_id IN ("
+                "SELECT id FROM finance.transactions "
+                "WHERE owner_id = %s AND account_id = %s)",
+                (OWNER_A, OWNER_A, manual_api_account_id),
+            )
+            connection.execute(
+                "DELETE FROM finance.transactions "
+                "WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, manual_api_account_id),
+            )
+            connection.execute(
+                "DELETE FROM finance.accounts WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, manual_api_account_id),
             )
 
     with database.owner_transaction(OWNER_A) as connection:
@@ -1027,6 +1111,30 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
                 "SELECT count(*) FROM finance.accounts "
                 "WHERE owner_id = %s AND account_id = %s",
                 (OWNER_A, csv_api_account_id),
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.transactions "
+                "WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, manual_api_account_id),
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.accounts "
+                "WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, manual_api_account_id),
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.manual_templates "
+                "WHERE owner_id = %s AND id = ANY(%s)",
+                (OWNER_A, manual_template_ids),
             ).fetchone()[0]
             == 0
         )

@@ -1002,13 +1002,26 @@ def create_app(
         return {"status": "deleted", "affected": affected}
 
     @app.get("/api/manual-templates")
-    def manual_templates():
-        return {"items": [_serialize_template(item) for item in manual_template_service.list()]}
+    def manual_templates(http_request: Request):
+        service = manual_template_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.manual_template_service(
+                get_authenticated_principal(http_request)
+            )
+        return {"items": [_serialize_template(item) for item in service.list()]}
 
     @app.post("/api/manual-templates")
-    def create_manual_template(request: ManualTemplateRequest):
+    def create_manual_template(
+        request: ManualTemplateRequest,
+        http_request: Request,
+    ):
+        service = manual_template_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.manual_template_service(
+                get_authenticated_principal(http_request)
+            )
         try:
-            template = manual_template_service.create(
+            template = service.create(
                 name=request.name,
                 occurred_on=request.date,
                 description=request.description,
@@ -1021,15 +1034,28 @@ def create_app(
         return _serialize_template(template)
 
     @app.delete("/api/manual-templates/{template_id}")
-    def delete_manual_template(template_id: str):
-        if not manual_template_service.delete(template_id):
+    def delete_manual_template(template_id: str, http_request: Request):
+        service = manual_template_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.manual_template_service(
+                get_authenticated_principal(http_request)
+            )
+        if not service.delete(template_id):
             raise HTTPException(status_code=404, detail="Template não encontrado")
         return {"status": "deleted"}
 
     @app.post("/api/transactions/manual")
-    def create_manual_transaction(request: ManualTransactionRequest):
+    def create_manual_transaction(
+        request: ManualTransactionRequest,
+        http_request: Request,
+    ):
+        service = manual_transaction_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.manual_transaction_service(
+                get_authenticated_principal(http_request)
+            )
         try:
-            transaction = manual_transaction_service.create(
+            transaction = service.create(
                 occurred_on=request.date,
                 description=request.description,
                 amount=request.amount,

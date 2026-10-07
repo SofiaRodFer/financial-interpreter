@@ -1067,10 +1067,16 @@ class WebTests(unittest.TestCase):
                     direction="debit",
                     account_id="picpay-beneficio",
                     category='["Despesas variáveis", "Alimentação", "Supermercado"]',
-                )
+                ),
+                http_request=local_request(),
             )
             self.assertEqual(template["category"], '["Despesas variáveis", "Alimentação", "Supermercado"]')
-            self.assertEqual(endpoints[("/api/manual-templates", "GET")]()["items"][0]["name"], "PicPay benefício")
+            self.assertEqual(
+                endpoints[("/api/manual-templates", "GET")](
+                    http_request=local_request()
+                )["items"][0]["name"],
+                "PicPay benefício",
+            )
 
             created = endpoints[("/api/transactions/manual", "POST")](
                 SimpleNamespace(
@@ -1080,7 +1086,8 @@ class WebTests(unittest.TestCase):
                     direction="debit",
                     account_id="picpay-beneficio",
                     category='["Despesas variáveis", "Alimentação", "Supermercado"]',
-                )
+                ),
+                http_request=local_request(),
             )
             self.assertEqual(created["category"], "Supermercado")
             created_transaction = store.get(created["id"])
@@ -1094,8 +1101,15 @@ class WebTests(unittest.TestCase):
                 ("Despesas variáveis", "Alimentação", "Supermercado"),
             )
 
-            endpoints[("/api/manual-templates/{template_id}", "DELETE")](template["id"])
-            self.assertEqual(endpoints[("/api/manual-templates", "GET")]()["items"], [])
+            endpoints[("/api/manual-templates/{template_id}", "DELETE")](
+                template["id"], http_request=local_request()
+            )
+            self.assertEqual(
+                endpoints[("/api/manual-templates", "GET")](
+                    http_request=local_request()
+                )["items"],
+                [],
+            )
 
     def test_sync_uses_browser_only_after_api_failure(self):
         with TemporaryDirectory() as directory:
