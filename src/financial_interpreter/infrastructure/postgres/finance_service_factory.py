@@ -39,6 +39,7 @@ from ...modules.finance.transaction_lifecycle import TransactionLifecycleService
 from ...modules.finance.transaction_listing import TransactionListingService
 from ...modules.finance.transaction_sync import TransactionSyncService
 from ...modules.finance.transaction_tags import TransactionTagService
+from ...modules.settings_management import SettingsManagementRepository
 from .account_alias import PostgresAccountAliasRepository
 from .bradesco_import import PostgresBradescoTransactionImportRepository
 from .csv_import import PostgresCSVTransactionImportRepository
@@ -46,6 +47,7 @@ from .historical_entries import PostgresHistoricalEntriesRepository
 from .manual_templates import PostgresManualTemplateRepository
 from .manual_transactions import PostgresManualTransactionRepository
 from .session import PostgresDatabase
+from .settings_management import PostgresSettingsManagementRepository
 from .sheet_history_import import PostgresHistoricalSheetImportRepository
 from .transaction_analysis import PostgresTransactionAnalysisRepository
 from .transaction_composition import PostgresTransactionCompositionRepository
@@ -75,6 +77,15 @@ class PostgresFinanceServiceFactory(FinanceServiceFactory):
             self._database,
             principal.owner_id,
         ).list_accounts()
+
+    def settings_management_repository(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> SettingsManagementRepository:
+        return PostgresSettingsManagementRepository(
+            self._database,
+            principal.owner_id,
+        )
 
     def bradesco_import_service(
         self,

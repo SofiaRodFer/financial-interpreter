@@ -1616,7 +1616,7 @@ class TransactionStore:
 
     def set_setting(self, key: str, value: str | None, *, is_secret: bool = False) -> None:
         with self._connect() as connection:
-            if value is None:
+            if value is None and not is_secret:
                 connection.execute("DELETE FROM app_settings WHERE key = ?", (key,))
             else:
                 connection.execute(

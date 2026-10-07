@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from ..authentication import AuthenticatedPrincipal
+from ..settings_management import SettingsManagementRepository
 from .account_alias import AccountAliasService
 from .bradesco_import import BradescoImportService, BradescoPDFReader
 from .classification import (
@@ -39,6 +40,10 @@ class FinanceServiceFactory(Protocol):
     def accounts(
         self, principal: AuthenticatedPrincipal
     ) -> list[dict[str, object]]: ...
+
+    def settings_management_repository(
+        self, principal: AuthenticatedPrincipal
+    ) -> SettingsManagementRepository: ...
 
     def bradesco_import_service(
         self,

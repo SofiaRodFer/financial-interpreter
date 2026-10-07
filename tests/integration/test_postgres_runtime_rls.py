@@ -133,6 +133,7 @@ from financial_interpreter.modules.finance.transaction_tags import (
     TransactionTagsNotFound,
     TransactionTagsValidationError,
 )
+from financial_interpreter.modules.settings_management import SettingsManagementService
 from financial_interpreter.secrets import MemorySecretStore
 from financial_interpreter.sheet_history import HistoricalEntry, HistoryParseResult
 from financial_interpreter.web import create_app
@@ -3625,3 +3626,71 @@ def test_postgres_sheet_export_service_persists_only_successful_sync_state():
             ).fetchone()[0]
             == 0
         )
+
+
+def test_postgres_settings_management_scopes_values_and_secret_markers():
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+
+    connection_string = _configured_dsn("FINANCE_POSTGRES_TEST_DSN")
+    if not connection_string:
+        pytest.skip("FINANCE_POSTGRES_TEST_DSN is not configured")
+
+    database = PostgresDatabase(connection_string)
+    owner_a, owner_b = uuid4(), uuid4()
+    principal_a, principal_b = (
+        AuthenticatedPrincipal(owner_a),
+        AuthenticatedPrincipal(owner_b),
+    )
+    factory = PostgresFinanceServiceFactory(database, load_category_catalog())
+    repository = factory.settings_management_repository(principal_a)
+    other_repository = factory.settings_management_repository(principal_b)
+    secrets = MemorySecretStore()
+    service = SettingsManagementService(repository, secrets, Settings())
+
+    try:
+        effective = service.update(
+            {"google_worksheet": "  Aba sintética  ", "historical_year": "2025"},
+            {"pluggy_client_secret": "synthetic-settings-secret"},
+        )
+
+        assert effective.google_worksheet == "Aba sintética"
+        assert effective.historical_year == 2025
+        stored = repository.list_settings()
+        assert stored["google_worksheet"]["value"] == "Aba sintética"
+        assert stored["historical_year"]["value"] == "2025"
+        assert stored["pluggy_client_secret"]["value"] is None
+        assert stored["pluggy_client_secret"]["is_secret"] is True
+        assert secrets.get("pluggy-client-secret") == "synthetic-settings-secret"
+        assert other_repository.list_settings() == {}
+        assert "synthetic-settings-secret" not in repr(stored)
+
+        with database.owner_transaction(owner_a) as connection:
+            rows = connection.execute(
+                """
+                SELECT value, is_secret FROM finance.app_settings
+                WHERE owner_id = %s AND key = 'pluggy_client_secret'
+                """,
+                (owner_a,),
+            ).fetchall()
+        assert rows == [(None, True)]
+
+        service.update({}, {"pluggy_client_secret": "  "})
+        assert secrets.get("pluggy-client-secret") is None
+        assert "pluggy_client_secret" not in repository.list_settings()
+    finally:
+        with database.owner_transaction(owner_a) as connection:
+            connection.execute(
+                "DELETE FROM finance.app_settings WHERE owner_id = %s",
+                (owner_a,),
+            )
+        with database.owner_transaction(owner_b) as connection:
+            connection.execute(
+                "DELETE FROM finance.app_settings WHERE owner_id = %s",
+                (owner_b,),
+            )
+
+    assert repository.list_settings() == {}
+    assert other_repository.list_settings() == {}

@@ -35,7 +35,7 @@ def test_update_applies_allowlisted_values_and_keeps_secret_value_out_of_sqlite(
     assert effective.google_sheets_id == "sheet-test"
     assert effective.pluggy_item_ids == ("item-one", "item-two")
     assert stored["google_sheets_id"]["value"] == "sheet-test"
-    assert stored["pluggy_client_secret"]["value"] == "[keychain]"
+    assert stored["pluggy_client_secret"]["value"] is None
     assert stored["pluggy_client_secret"]["is_secret"] is True
     assert secrets.get("pluggy-client-secret") == "synthetic-pluggy-secret"
     assert secret_payload["masked_value"] == "••••••••"

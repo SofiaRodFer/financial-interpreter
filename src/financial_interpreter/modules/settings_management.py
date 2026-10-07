@@ -80,7 +80,7 @@ class SettingsManagementService:
             secret_key = SECRET_SETTING_KEYS[key]
             if value and value.strip():
                 self.secrets.set(secret_key, value.strip())
-                self.repository.set_setting(key, "[keychain]", is_secret=True)
+                self.repository.set_setting(key, None, is_secret=True)
             else:
                 self.secrets.delete(secret_key)
                 self.repository.set_setting(key, None)
