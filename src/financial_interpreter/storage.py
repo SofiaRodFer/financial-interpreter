@@ -18,6 +18,9 @@ from .domain import (
     recover_legacy_exported_status,
 )
 from .manual_templates import ManualTemplate
+from .modules.finance.provider_transaction_matching import (
+    match_provider_transaction_candidates,
+)
 from .normalization import (
     AUTO_TRANSFER_CATEGORY,
     AUTO_TRANSFER_PATH,
@@ -1177,65 +1180,14 @@ class TransactionStore:
                 [*sources, str(transaction.amount), transaction.currency],
             ).fetchall()
         excluded_ids = excluded_ids or set()
+        rows_by_id = {row["id"]: row for row in rows}
         candidates = [
-            row
+            self._from_row(row)
             for row in rows
             if row["id"] not in excluded_ids
-            and abs((date.fromisoformat(row["occurred_on"]) - transaction.occurred_on).days) <= 1
         ]
-        if not candidates:
-            return []
-
-        # A descrição normalizada é a identidade mais forte disponível entre
-        # a API oficial e o coletor visual. A comparação por tokens continua
-        # útil para variações legítimas ("PIX recebido" vs. nome do remetente),
-        # mas não deve impedir a reconciliação de duas cópias com o mesmo nome.
-        exact_matches = [
-            row
-            for row in candidates
-            if normalize_description(row["description"])
-            == normalize_description(transaction.description)
-        ]
-        if exact_matches:
-            matches = exact_matches
-        else:
-            same_kind_candidates = [
-                row for row in candidates if row["kind"] == transaction.kind
-            ]
-            matches = [
-                row
-                for row in same_kind_candidates
-                if self._descriptions_match(row["description"], transaction.description)
-            ]
-        if len(matches) <= 1:
-            return matches
-
-        nearest_distance = min(
-            abs((date.fromisoformat(row["occurred_on"]) - transaction.occurred_on).days)
-            for row in matches
-        )
-        return [
-            row
-            for row in matches
-            if abs((date.fromisoformat(row["occurred_on"]) - transaction.occurred_on).days)
-            == nearest_distance
-        ]
-
-    @staticmethod
-    def _descriptions_match(left: str, right: str) -> bool:
-        left_normalized = normalize_description(left)
-        right_normalized = normalize_description(right)
-        if left_normalized == right_normalized:
-            return True
-        ignored = {
-            "A", "AS", "DA", "DAS", "DE", "DO", "DOS", "EM", "NA", "NO",
-            "PARA", "PAGAMENTO", "PAGTO", "PIX", "RECEBIDA", "RECEBIDO",
-            "TRANSFERENCIA", "ENVIADA", "ENVIADO", "COMPRA",
-        }
-        left_tokens = {token for token in left_normalized.split() if token not in ignored}
-        right_tokens = {token for token in right_normalized.split() if token not in ignored}
-        shared = left_tokens & right_tokens
-        return len(shared) >= 2 or any(len(token) >= 6 for token in shared)
+        matches = match_provider_transaction_candidates(transaction, candidates)
+        return [rows_by_id[match.id] for match in matches]
 
     def get(self, transaction_id: str) -> Transaction | None:
         with self._connect() as connection:

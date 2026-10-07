@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import os
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date
+from datetime import datetime as DateTime
 from decimal import Decimal
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -35,6 +38,9 @@ from financial_interpreter.infrastructure.postgres.transaction_listing import (
 )
 from financial_interpreter.infrastructure.postgres.transaction_rules import (
     PostgresTransactionRuleRepository,
+)
+from financial_interpreter.infrastructure.postgres.transaction_sync import (
+    PostgresTransactionSyncRepository,
 )
 from financial_interpreter.infrastructure.postgres.transaction_tags import (
     PostgresTransactionTagRepository,
@@ -82,6 +88,12 @@ from financial_interpreter.modules.finance.transaction_lifecycle import (
 )
 from financial_interpreter.modules.finance.transaction_listing import (
     TransactionListingService,
+)
+from financial_interpreter.modules.finance.transaction_source_presence import (
+    TransactionSourcePresenceService,
+)
+from financial_interpreter.modules.finance.transaction_sync import (
+    TransactionSyncService,
 )
 from financial_interpreter.modules.finance.transaction_tags import (
     TransactionTagService,
@@ -1379,6 +1391,295 @@ def test_postgres_transaction_composition_joins_and_splits_atomically():
                 "SELECT count(*) FROM finance.transactions "
                 "WHERE owner_id = %s AND id = ANY(%s)",
                 (OWNER_A, fixture_ids),
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def test_postgres_transaction_sync_preserves_decisions_fallback_and_snapshots(
+    monkeypatch,
+):
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+
+    connection_string = _configured_dsn("FINANCE_POSTGRES_TEST_DSN")
+    if not connection_string:
+        pytest.skip("FINANCE_POSTGRES_TEST_DSN is not configured")
+
+    from financial_interpreter.infrastructure.postgres import (
+        transaction_sync as sync_module,
+    )
+
+    database = PostgresDatabase(connection_string)
+    repository = PostgresTransactionSyncRepository(database, OWNER_A)
+    listing = PostgresTransactionListingRepository(database, OWNER_A)
+    writer = PostgresTransactionWriteRepository(database, OWNER_A)
+    tag_repository = PostgresTransactionTagRepository(database, OWNER_A)
+    analysis = PostgresTransactionAnalysisRepository(database, OWNER_A)
+    account_id = f"fi-sync-account-{uuid4().hex}"
+    source_token = f"fi-sync-source-{uuid4().hex}"
+    official_id = f"fi-sync-stable-{uuid4().hex}"
+    matched_fallback_id = f"fi-sync-matched-fallback-{uuid4().hex}"
+    obsolete_fallback_id = f"fi-sync-obsolete-fallback-{uuid4().hex}"
+    investment_id = f"fi-sync-investment-{uuid4().hex}"
+    account_investment_id = f"pluggy-account:fi-sync-item-{uuid4().hex}:pocket"
+    item_id = f"fi-sync-item-{uuid4().hex}"
+    transaction_ids = [official_id, matched_fallback_id, obsolete_fallback_id]
+    investment_ids = [investment_id, account_investment_id]
+
+    class _FrozenClock:
+        current = DateTime(2026, 3, 10, 12, tzinfo=UTC)
+
+        @classmethod
+        def now(cls):
+            return cls.current
+
+    monkeypatch.setattr(sync_module, "datetime", _FrozenClock)
+    official = Transaction(
+        id=official_id,
+        source="pluggy_api",
+        account_id=account_id,
+        occurred_on=date(2026, 3, 10),
+        description="Mercado Central sintético",
+        amount=Decimal("-42.50"),
+        external_id=f"pluggy-api:{source_token}",
+        category="Alimentação",
+        expense_category="Despesas variáveis",
+        transaction_category="Alimentação",
+        transaction_subcategory="Supermercado",
+        classification_origin="manual",
+        kind="debit",
+    )
+    matched_fallback = replace(
+        official,
+        id=matched_fallback_id,
+        source="meu_pluggy",
+        account_id="synthetic-browser-account",
+        occurred_on=date(2026, 3, 9),
+        external_id=f"meu-pluggy:{source_token}",
+    )
+    obsolete_fallback = replace(
+        matched_fallback,
+        id=obsolete_fallback_id,
+        occurred_on=date(2026, 3, 5),
+        description="Compra legada sintética",
+        amount=Decimal("-9.90"),
+        external_id=f"meu-pluggy:{source_token}-obsolete",
+    )
+    raw_record = {
+        "id": f"fi-provider-refresh-{uuid4().hex}",
+        "external_id": f"pluggy-api:{source_token}",
+        "date": "2026-03-10",
+        "description": "Mercado Central sintético",
+        "amount": "42.50",
+        "direction": "debit",
+        "kind": "debit",
+        "account_id": account_id,
+    }
+    result = SimpleNamespace(
+        status="synchronized",
+        records=[raw_record],
+        message="Sincronização sintética concluída",
+        accounts=[
+            {
+                "account_id": account_id,
+                "source": "pluggy_api",
+                "item_id": item_id,
+                "institution": "Banco sintético",
+                "api_name": "Conta corrente sintética",
+                "currency": "BRL",
+            }
+        ],
+        investments=[
+            {
+                "investment_id": investment_id,
+                "item_id": item_id,
+                "name": "CDB sintético",
+                "type": "FIXED_INCOME",
+                "subtype": "CDB",
+                "institution": "Banco sintético",
+                "balance": "125.00",
+                "currency": "BRL",
+                "amount_profit": "5.00",
+                "amount_withdrawal": "2.00",
+                "investment_status": "ACTIVE",
+                "raw": {"synthetic": True},
+            }
+        ],
+        account_investments=[
+            {
+                "investment_id": account_investment_id,
+                "item_id": item_id,
+                "name": "Poupança sintética",
+                "type": "ACCOUNT_BALANCE",
+                "subtype": "SAVINGS",
+                "balance": "80.00",
+                "currency": "BRL",
+                "investment_status": "ACTIVE",
+                "raw": {"snapshot_kind": "account_reported_balance"},
+            }
+        ],
+        account_item_ids=[item_id],
+    )
+
+    class _SyntheticConnector:
+        async def sync(self):
+            return result
+
+    rules = PostgresTransactionRuleRepository(database, OWNER_A)
+    service = TransactionSyncService(
+        repository, TransactionRuleApplicationService(rules)
+    )
+    aliases = PostgresAccountAliasRepository(database, OWNER_A)
+
+    try:
+        writer.upsert(official)
+        writer.upsert(matched_fallback)
+        writer.upsert(obsolete_fallback)
+        aliases.set_account_alias(account_id, "Conta sintética")
+        tag_repository.set_tags(obsolete_fallback_id, ["fixture"])
+
+        repository.upsert_many_fallback(
+            [matched_fallback], primary_sources=("pluggy_api",)
+        )
+        assert listing.get(matched_fallback_id) is not None
+        with database.owner_transaction(OWNER_A) as connection:
+            assert (
+                connection.execute(
+                    "SELECT count(*) FROM finance.transactions "
+                    "WHERE owner_id = %s AND source_key = %s",
+                    (OWNER_A, matched_fallback.source_key),
+                ).fetchone()[0]
+                == 1
+            )
+
+        summary = asyncio.run(service.sync(_SyntheticConnector(), mode="api"))
+        assert summary.status == "synchronized"
+        assert summary.count == 1
+        assert summary.source == "api"
+
+        stored = listing.get(official_id)
+        assert stored is not None
+        assert stored.amount == Decimal("-42.50")
+        assert stored.category == "Alimentação"
+        assert stored.transaction_subcategory == "Supermercado"
+        assert stored.classification_origin == "manual"
+        assert listing.get(matched_fallback_id) is None
+        assert listing.get(obsolete_fallback_id) is None
+        assert tag_repository.list_tags(obsolete_fallback_id) == []
+
+        account = next(
+            item
+            for item in repository.list_accounts()
+            if item["account_id"] == account_id
+        )
+        assert account["alias"] == "Conta sintética"
+        assert account["api_name"] == "Conta corrente sintética"
+
+        snapshots = analysis.list_investment_snapshots()
+        assert {item["investment_id"] for item in snapshots} == set(investment_ids)
+        portfolio_snapshot = next(
+            item for item in snapshots if item["investment_id"] == investment_id
+        )
+        assert portfolio_snapshot["balance"] == Decimal("125.00")
+        assert portfolio_snapshot["amount_profit"] == Decimal("5.00")
+
+        presence = TransactionSourcePresenceService(repository)
+        assert (
+            presence.apply_pluggy_deletion_event(
+                [source_token],
+                currently_present_ids=[],
+                event_id="event-synthetic-delete",
+            )
+            == 1
+        )
+        deleted = listing.get(official_id)
+        assert deleted is not None
+        assert deleted.source_deleted_at is not None
+        assert deleted.source_deletion_event_id == "event-synthetic-delete"
+        assert deleted.status == "pending"
+        assert deleted.classification_origin == "manual"
+        assert listing.list() == []
+        assert listing.list(include_source_deleted=True) == [deleted]
+
+        restored_summary = asyncio.run(service.sync(_SyntheticConnector(), mode="api"))
+        assert restored_summary.count == 1
+        restored = listing.get(official_id)
+        assert restored is not None
+        assert restored.source_deleted_at is None
+        assert restored.source_deletion_event_id is None
+        assert restored.classification_origin == "manual"
+
+        _FrozenClock.current = DateTime(2026, 3, 11, 12, tzinfo=UTC)
+        repository.save_investment_snapshots(
+            [], account_investments=[], account_item_ids=[item_id]
+        )
+        latest_account_snapshot = next(
+            item
+            for item in analysis.list_investment_snapshots()
+            if item["investment_id"] == account_investment_id
+            and item["captured_on"] == date(2026, 3, 11)
+        )
+        assert latest_account_snapshot["balance"] == Decimal("0.00")
+        assert latest_account_snapshot["investment_status"] == "CLOSED"
+        assert latest_account_snapshot["raw_json"]["closed_by_account_refresh"] is True
+
+        assert (
+            PostgresTransactionSyncRepository(database, OWNER_B).list_accounts() == []
+        )
+    finally:
+        with database.owner_transaction(OWNER_A) as connection:
+            connection.execute(
+                "DELETE FROM finance.transaction_tags "
+                "WHERE owner_id = %s AND transaction_id = ANY(%s)",
+                (OWNER_A, transaction_ids),
+            )
+            connection.execute(
+                "DELETE FROM finance.transactions WHERE owner_id = %s AND id = ANY(%s)",
+                (OWNER_A, transaction_ids),
+            )
+            connection.execute(
+                "DELETE FROM finance.accounts WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, account_id),
+            )
+            connection.execute(
+                "DELETE FROM finance.investment_snapshots "
+                "WHERE owner_id = %s AND investment_id = ANY(%s)",
+                (OWNER_A, investment_ids),
+            )
+
+    with database.owner_transaction(OWNER_A) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.transactions "
+                "WHERE owner_id = %s AND id = ANY(%s)",
+                (OWNER_A, transaction_ids),
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.investment_snapshots "
+                "WHERE owner_id = %s AND investment_id = ANY(%s)",
+                (OWNER_A, investment_ids),
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.accounts "
+                "WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, account_id),
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.transaction_tags "
+                "WHERE owner_id = %s AND transaction_id = ANY(%s)",
+                (OWNER_A, transaction_ids),
             ).fetchone()[0]
             == 0
         )
