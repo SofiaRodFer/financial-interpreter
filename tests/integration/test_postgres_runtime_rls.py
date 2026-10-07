@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -12,6 +13,9 @@ from financial_interpreter.infrastructure.postgres.account_alias import (
     PostgresAccountAliasRepository,
 )
 from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
+from financial_interpreter.infrastructure.postgres.transaction_decisions import (
+    PostgresTransactionDecisionRepository,
+)
 from financial_interpreter.infrastructure.postgres.transaction_listing import (
     PostgresTransactionListingRepository,
 )
@@ -19,9 +23,15 @@ from financial_interpreter.infrastructure.postgres.transaction_tags import (
     PostgresTransactionTagRepository,
 )
 from financial_interpreter.modules.finance.account_alias import AccountAliasService
+from financial_interpreter.modules.finance.classification import (
+    TransactionClassificationService,
+)
 from financial_interpreter.modules.finance.transaction_detail import (
     TransactionDetailNotFound,
     TransactionDetailService,
+)
+from financial_interpreter.modules.finance.transaction_lifecycle import (
+    TransactionLifecycleService,
 )
 from financial_interpreter.modules.finance.transaction_listing import (
     TransactionListingService,
@@ -531,6 +541,112 @@ def test_transaction_detail_service_loads_postgres_account_tags_and_relations():
                 "SELECT count(*) FROM finance.accounts "
                 "WHERE owner_id = %s AND account_id = %s",
                 (OWNER_A, account_id),
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def test_postgres_transaction_decisions_match_classification_and_lifecycle_services():
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+
+    connection_string = _configured_dsn("FINANCE_POSTGRES_TEST_DSN")
+    if not connection_string:
+        pytest.skip("FINANCE_POSTGRES_TEST_DSN is not configured")
+
+    database = PostgresDatabase(connection_string)
+    transaction_id = f"fi-decision-{uuid4().hex}"
+    repository = PostgresTransactionDecisionRepository(database, OWNER_A)
+    catalog = {"Despesas fixas": {"Moradia": ["Energia"]}}
+    classification = TransactionClassificationService(repository, catalog)
+    lifecycle = TransactionLifecycleService(repository)
+
+    try:
+        with database.owner_transaction(OWNER_A) as connection:
+            connection.execute(
+                """
+                INSERT INTO finance.transactions (
+                    owner_id, id, source, account_id, occurred_on, description,
+                    amount, currency, source_key, source_category, raw_json, kind,
+                    status, classification_origin, exported_at, export_hash
+                ) VALUES (
+                    %s, %s, 'pluggy_api', 'synthetic-account', DATE '2026-03-08',
+                    'Conta de energia sintética', -123.45, 'BRL', %s, 'utility',
+                    '{"provider":"synthetic"}'::jsonb, 'debit', 'pending',
+                    'rule', '2026-03-09T10:00:00Z', 'synthetic-export-hash'
+                )
+                """,
+                (OWNER_A, transaction_id, transaction_id),
+            )
+
+        original = repository.get(transaction_id)
+        assert original is not None
+        classified = classification.classify(
+            transaction_id,
+            "Despesas fixas",
+            "Moradia",
+            "Energia",
+        )
+        assert classified.classification_origin == "manual"
+        assert classified.source_category == "utility"
+        assert classified.amount == Decimal("-123.45")
+        assert classified.raw == {"provider": "synthetic"}
+        assert classified.exported_at == "2026-03-09T10:00:00Z"
+        assert classified.export_hash == "synthetic-export-hash"
+
+        excluded = lifecycle.exclude(transaction_id)
+        assert excluded.excluded is True
+        assert excluded.status == "excluded"
+        attempted_provider_overwrite = replace(
+            excluded,
+            category="provider-category",
+            expense_category="provider-expense",
+            transaction_category="provider-transaction",
+            transaction_subcategory="provider-subcategory",
+            classification_origin="rule",
+            excluded=False,
+            status="pending",
+        )
+        repository.upsert(attempted_provider_overwrite)
+        protected = repository.get(transaction_id)
+        assert protected is not None
+        assert protected.category == "Energia"
+        assert protected.expense_category == "Despesas fixas"
+        assert protected.transaction_category == "Moradia"
+        assert protected.transaction_subcategory == "Energia"
+        assert protected.classification_origin == "manual"
+        assert protected.excluded is True
+        assert protected.status == "excluded"
+
+        restored = lifecycle.restore(transaction_id)
+        assert restored.excluded is False
+        assert restored.status == "pending"
+        assert restored.classification_origin == "manual"
+        assert restored.expense_category == "Despesas fixas"
+        assert restored.export_hash == "synthetic-export-hash"
+
+        other_owner_repository = PostgresTransactionDecisionRepository(
+            database, OWNER_B
+        )
+        assert other_owner_repository.get(transaction_id) is None
+        with pytest.raises(KeyError, match=transaction_id):
+            other_owner_repository.upsert(restored, preserve_local=False)
+        assert repository.get(transaction_id) == restored
+    finally:
+        with database.owner_transaction(OWNER_A) as connection:
+            connection.execute(
+                "DELETE FROM finance.transactions WHERE owner_id = %s AND id = %s",
+                (OWNER_A, transaction_id),
+            )
+
+    with database.owner_transaction(OWNER_A) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.transactions "
+                "WHERE owner_id = %s AND id = %s",
+                (OWNER_A, transaction_id),
             ).fetchone()[0]
             == 0
         )
