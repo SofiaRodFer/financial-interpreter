@@ -6,13 +6,18 @@ from dataclasses import replace
 from datetime import UTC, date
 from datetime import datetime as DateTime
 from decimal import Decimal
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import pytest
 from dotenv import dotenv_values
+from fastapi import HTTPException
 
 from financial_interpreter.classification_rules import RuleCondition
+from financial_interpreter.config import Settings
 from financial_interpreter.connectors.google_sheets import GoogleSheetsClient
 from financial_interpreter.domain import SplitPart, Transaction
 from financial_interpreter.infrastructure.postgres.account_alias import (
@@ -26,6 +31,9 @@ from financial_interpreter.infrastructure.postgres.bradesco_import import (
 )
 from financial_interpreter.infrastructure.postgres.csv_import import (
     PostgresCSVTransactionImportRepository,
+)
+from financial_interpreter.infrastructure.postgres.finance_service_factory import (
+    PostgresFinanceServiceFactory,
 )
 from financial_interpreter.infrastructure.postgres.manual_templates import (
     PostgresManualTemplateRepository,
@@ -64,6 +72,7 @@ from financial_interpreter.infrastructure.postgres.transaction_tags import (
 from financial_interpreter.infrastructure.postgres.transaction_writes import (
     PostgresTransactionWriteRepository,
 )
+from financial_interpreter.modules.authentication import AuthenticatedPrincipal
 from financial_interpreter.modules.finance.account_alias import AccountAliasService
 from financial_interpreter.modules.finance.category_path import (
     resolve_manual_category_path,
@@ -112,9 +121,6 @@ from financial_interpreter.modules.finance.transaction_detail import (
 from financial_interpreter.modules.finance.transaction_lifecycle import (
     TransactionLifecycleService,
 )
-from financial_interpreter.modules.finance.transaction_listing import (
-    TransactionListingService,
-)
 from financial_interpreter.modules.finance.transaction_source_presence import (
     TransactionSourcePresenceService,
 )
@@ -126,7 +132,9 @@ from financial_interpreter.modules.finance.transaction_tags import (
     TransactionTagsNotFound,
     TransactionTagsValidationError,
 )
+from financial_interpreter.secrets import MemorySecretStore
 from financial_interpreter.sheet_history import HistoricalEntry, HistoryParseResult
+from financial_interpreter.web import create_app
 
 pytestmark = pytest.mark.integration
 
@@ -461,7 +469,10 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
         )
         assert [item.id for item in all_rows] == transaction_ids[:6]
 
-        listed = TransactionListingService(repository, {}).list_transactions(
+        finance_service_factory = PostgresFinanceServiceFactory(database, {})
+        listed = finance_service_factory.transaction_listing(
+            AuthenticatedPrincipal(OWNER_A)
+        ).list_transactions(
             date_in_range,
             date_in_range,
             include_suggestions=False,
@@ -473,11 +484,128 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
         assert listed[0].account_alias == "Conta de teste"
         assert listed[0].account_exists is True
 
+        with TemporaryDirectory() as app_data_dir:
+            settings = Settings(database_path=Path(app_data_dir) / "synthetic.sqlite3")
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                api = create_app(
+                    secret_store=MemorySecretStore(),
+                    auth_verifier=object(),
+                    finance_service_factory=finance_service_factory,
+                )
+            endpoint = next(
+                route.endpoint
+                for route in api.routes
+                if getattr(route, "path", None) == "/api/transactions"
+            )
+            response = endpoint(
+                request=SimpleNamespace(
+                    state=SimpleNamespace(principal=AuthenticatedPrincipal(OWNER_A))
+                ),
+                start=date_in_range,
+                end=date_in_range,
+                include_suggestions=False,
+            )
+            assert [item["id"] for item in response["items"]] == [
+                transaction_ids[0],
+                transaction_ids[3],
+            ]
+            assert response["items"][0]["amount"] == "10.10"
+
+            accounts_endpoint = next(
+                route.endpoint
+                for route in api.routes
+                if getattr(route, "path", None) == "/api/accounts"
+            )
+            accounts_response = accounts_endpoint(
+                request=SimpleNamespace(
+                    state=SimpleNamespace(principal=AuthenticatedPrincipal(OWNER_A))
+                )
+            )
+            assert [item["account_id"] for item in accounts_response["items"]] == [
+                account_id
+            ]
+            other_accounts_response = accounts_endpoint(
+                request=SimpleNamespace(
+                    state=SimpleNamespace(principal=AuthenticatedPrincipal(OWNER_B))
+                )
+            )
+            assert other_accounts_response == {"items": []}
+
+            detail_endpoint = next(
+                route.endpoint
+                for route in api.routes
+                if getattr(route, "path", None) == "/api/transactions/{transaction_id}"
+            )
+            detail = detail_endpoint(
+                transaction_ids[0],
+                request=SimpleNamespace(
+                    state=SimpleNamespace(principal=AuthenticatedPrincipal(OWNER_A))
+                ),
+            )
+            assert detail["transaction"]["id"] == transaction_ids[0]
+            assert detail["account"]["alias"] == "Conta de teste"
+            assert detail["transaction"]["tags"] == []
+
+            alias_endpoint = next(
+                route.endpoint
+                for route in api.routes
+                if getattr(route, "path", None) == "/api/accounts/{account_id}/alias"
+            )
+            alias_result = alias_endpoint(
+                account_id,
+                SimpleNamespace(alias="Conta atualizada pela API"),
+                http_request=SimpleNamespace(
+                    state=SimpleNamespace(principal=AuthenticatedPrincipal(OWNER_A))
+                ),
+            )
+            assert alias_result["alias"] == "Conta atualizada pela API"
+
+            tags_endpoint = next(
+                route.endpoint
+                for route in api.routes
+                if getattr(route, "path", None) == "/api/transactions/{transaction_id}/tags"
+            )
+            tag_result = tags_endpoint(
+                transaction_ids[0],
+                SimpleNamespace(tags=["síntese", "revisada"]),
+                http_request=SimpleNamespace(
+                    state=SimpleNamespace(principal=AuthenticatedPrincipal(OWNER_A))
+                ),
+            )
+            assert tag_result == {"tags": ["revisada", "síntese"]}
+            with pytest.raises(HTTPException) as tag_not_found:
+                tags_endpoint(
+                    transaction_ids[0],
+                    SimpleNamespace(tags=["não autorizada"]),
+                    http_request=SimpleNamespace(
+                        state=SimpleNamespace(principal=AuthenticatedPrincipal(OWNER_B))
+                    ),
+                )
+            assert tag_not_found.value.status_code == 404
+
+            with pytest.raises(HTTPException) as not_found:
+                detail_endpoint(
+                    transaction_ids[0],
+                    request=SimpleNamespace(
+                        state=SimpleNamespace(principal=AuthenticatedPrincipal(OWNER_B))
+                    ),
+                )
+            assert getattr(not_found.value, "status_code", None) == 404
+
         other_owner_repository = PostgresTransactionListingRepository(database, OWNER_B)
         assert other_owner_repository.list(date_in_range, date_in_range) == []
         assert other_owner_repository.list_accounts() == []
+        other_owner_listing = finance_service_factory.transaction_listing(
+            AuthenticatedPrincipal(OWNER_B)
+        ).list_transactions(date_in_range, date_in_range, include_suggestions=False)
+        assert other_owner_listing == []
     finally:
         with database.owner_transaction(OWNER_A) as connection:
+            connection.execute(
+                "DELETE FROM finance.transaction_tags "
+                "WHERE owner_id = %s AND transaction_id = ANY(%s)",
+                (OWNER_A, transaction_ids),
+            )
             connection.execute(
                 "DELETE FROM finance.transactions WHERE owner_id = %s AND id = ANY(%s)",
                 (OWNER_A, transaction_ids),
@@ -488,6 +616,14 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
             )
 
     with database.owner_transaction(OWNER_A) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.transaction_tags "
+                "WHERE owner_id = %s AND transaction_id = ANY(%s)",
+                (OWNER_A, transaction_ids),
+            ).fetchone()[0]
+            == 0
+        )
         assert (
             connection.execute(
                 "SELECT count(*) FROM finance.transactions "

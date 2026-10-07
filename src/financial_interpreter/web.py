@@ -27,7 +27,11 @@ from .domain import (
     Transaction,
 )
 from .manual_templates import ManualTemplate
-from .modules.authentication import AccessTokenVerifier, APIAuthenticationMiddleware
+from .modules.authentication import (
+    AccessTokenVerifier,
+    APIAuthenticationMiddleware,
+    AuthenticatedPrincipal,
+)
 from .modules.finance.account_alias import AccountAliasService
 from .modules.finance.bradesco_import import (
     BradescoImportDocumentError,
@@ -70,6 +74,7 @@ from .modules.finance.rule_management import (
     InvalidClassificationRule,
 )
 from .modules.finance.rule_reapplication import TransactionRuleReapplicationService
+from .modules.finance.service_factory import FinanceServiceFactory
 from .modules.finance.sheet_export import TransactionSheetExportService
 from .modules.finance.sheet_history_import import GoogleSheetHistoryImportService
 from .modules.finance.sheet_reconciliation import (
@@ -230,10 +235,19 @@ def create_app(
     drive_test_service: Any | None = None,
     secret_store: SecretStore | None = None,
     transaction_listing_service: TransactionListingService | None = None,
+    finance_service_factory: FinanceServiceFactory | None = None,
     auth_verifier: AccessTokenVerifier | None = None,
 ):
     try:
-        from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+        from fastapi import (
+            FastAPI,
+            File,
+            Form,
+            HTTPException,
+            Query,
+            Request,
+            UploadFile,
+        )
         from fastapi.responses import FileResponse
         from fastapi.staticfiles import StaticFiles
         from pydantic import BaseModel
@@ -327,10 +341,14 @@ def create_app(
         )
     if runtime_mode != "local":
         raise RuntimeError("APP_RUNTIME_MODE must be either 'local' or 'hosted'")
+    if finance_service_factory is not None and auth_verifier is None:
+        raise RuntimeError(
+            "A request-scoped financial service requires authenticated middleware"
+        )
 
     category_catalog = load_category_catalog()
     store = store or TransactionStore(base_settings.database_path)
-    if transaction_listing_service is None:
+    if finance_service_factory is None and transaction_listing_service is None:
         transaction_listing_service = TransactionListingService(store, category_catalog)
     transaction_classification_service = TransactionClassificationService(
         store,
@@ -547,7 +565,12 @@ def create_app(
         return settings_management_service.payload()
 
     @app.get("/api/accounts")
-    def accounts():
+    def accounts(request: Request):
+        if finance_service_factory is not None:
+            principal = getattr(request.state, "principal", None)
+            if not isinstance(principal, AuthenticatedPrincipal):
+                raise HTTPException(status_code=401, detail="Not authenticated")
+            return {"items": finance_service_factory.accounts(principal)}
         return {"items": store.list_accounts()}
 
     @app.post("/api/backup")
@@ -567,9 +590,19 @@ def create_app(
         }
 
     @app.put("/api/accounts/{account_id}/alias")
-    def account_alias(account_id: str, request: AccountAliasRequest):
+    def account_alias(
+        account_id: str,
+        request: AccountAliasRequest,
+        http_request: Request,
+    ):
+        service = account_alias_service
+        if finance_service_factory is not None:
+            principal = getattr(http_request.state, "principal", None)
+            if not isinstance(principal, AuthenticatedPrincipal):
+                raise HTTPException(status_code=401, detail="Not authenticated")
+            service = finance_service_factory.account_alias_service(principal)
         try:
-            return account_alias_service.update(account_id, request.alias)
+            return service.update(account_id, request.alias)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -690,12 +723,22 @@ def create_app(
 
     @app.get("/api/transactions")
     def transactions(
+        request: Request,
         start: date | None = Query(default=None),
         end: date | None = Query(default=None),
         include_suggestions: bool = Query(default=True),
     ):
+        listing_service = transaction_listing_service
+        if finance_service_factory is not None:
+            principal = getattr(request.state, "principal", None)
+            if not isinstance(principal, AuthenticatedPrincipal):
+                raise HTTPException(status_code=401, detail="Not authenticated")
+            listing_service = finance_service_factory.transaction_listing(principal)
+        if listing_service is None:
+            raise HTTPException(status_code=503, detail="Consulta financeira indisponível")
+
         items = []
-        for entry in transaction_listing_service.list_transactions(
+        for entry in listing_service.list_transactions(
             start,
             end,
             include_suggestions=include_suggestions,
@@ -712,9 +755,15 @@ def create_app(
         return {"items": items}
 
     @app.get("/api/transactions/{transaction_id}")
-    def transaction_detail(transaction_id: str):
+    def transaction_detail(transaction_id: str, request: Request):
+        detail_service = transaction_detail_service
+        if finance_service_factory is not None:
+            principal = getattr(request.state, "principal", None)
+            if not isinstance(principal, AuthenticatedPrincipal):
+                raise HTTPException(status_code=401, detail="Not authenticated")
+            detail_service = finance_service_factory.transaction_detail(principal)
         try:
-            detail = transaction_detail_service.get(transaction_id)
+            detail = detail_service.get(transaction_id)
         except TransactionDetailNotFound as exc:
             raise HTTPException(status_code=404, detail="Transação não encontrada") from exc
         item = detail.transaction
@@ -735,9 +784,19 @@ def create_app(
         }
 
     @app.put("/api/transactions/{transaction_id}/tags")
-    def update_transaction_tags(transaction_id: str, request: TagsRequest):
+    def update_transaction_tags(
+        transaction_id: str,
+        request: TagsRequest,
+        http_request: Request,
+    ):
+        service = transaction_tag_service
+        if finance_service_factory is not None:
+            principal = getattr(http_request.state, "principal", None)
+            if not isinstance(principal, AuthenticatedPrincipal):
+                raise HTTPException(status_code=401, detail="Not authenticated")
+            service = finance_service_factory.transaction_tag_service(principal)
         try:
-            tags = transaction_tag_service.replace(transaction_id, request.tags)
+            tags = service.replace(transaction_id, request.tags)
         except TransactionTagsNotFound as exc:
             raise HTTPException(status_code=404, detail="Transação não encontrada") from exc
         except TransactionTagsValidationError as exc:

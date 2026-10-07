@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import UUID
 
 from fastapi import HTTPException, UploadFile
 
@@ -21,6 +22,7 @@ from financial_interpreter.connectors.google_sheets import (
 )
 from financial_interpreter.domain import Transaction
 from financial_interpreter.infrastructure.database import DocumentsDatabase
+from financial_interpreter.modules.authentication import AuthenticatedPrincipal
 from financial_interpreter.normalization import normalize_transaction
 from financial_interpreter.secrets import MemorySecretStore
 from financial_interpreter.storage import TransactionStore
@@ -31,6 +33,10 @@ from tests.test_google_sheets import FakeService
 def isolated_app(**kwargs):
     kwargs.setdefault("secret_store", MemorySecretStore())
     return create_app(**kwargs)
+
+
+def local_request():
+    return SimpleNamespace(state=SimpleNamespace())
 
 
 @dataclass
@@ -48,6 +54,111 @@ class WebApplicationTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(RuntimeError, "request-scoped PostgreSQL composition"):
                 create_app(secret_store=MemorySecretStore())
+
+    def test_transaction_listing_composes_service_from_authenticated_owner(self):
+        class EmptyListingService:
+            def list_transactions(self, *_args, **_kwargs):
+                return []
+
+        class ReadServiceFactory:
+            def accounts(self, principal):
+                principals.append(principal)
+                return []
+
+            def transaction_listing(self, principal):
+                principals.append(principal)
+                return EmptyListingService()
+
+            def transaction_detail(self, _principal):
+                raise AssertionError("detail service is not used by this test")
+
+            def account_alias_service(self, _principal):
+                raise AssertionError("alias service is not used by this test")
+
+            def transaction_tag_service(self, _principal):
+                raise AssertionError("tag service is not used by this test")
+
+        owner_id = UUID("a0a1a2a3-a4a5-46a7-88a9-000000000001")
+        principals = []
+
+        class Verifier:
+            def verify(self, _token):
+                return AuthenticatedPrincipal(owner_id=owner_id)
+
+        with TemporaryDirectory() as directory:
+            settings = Settings(database_path=Path(directory) / "synthetic.sqlite3")
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = create_app(
+                    secret_store=MemorySecretStore(),
+                    auth_verifier=Verifier(),
+                    finance_service_factory=ReadServiceFactory(),
+                )
+
+        endpoint = next(
+            route.endpoint
+            for route in app.routes
+            if getattr(route, "path", None) == "/api/transactions"
+        )
+        principal = AuthenticatedPrincipal(owner_id=owner_id)
+        response = endpoint(
+            request=SimpleNamespace(state=SimpleNamespace(principal=principal)),
+            start=None,
+            end=None,
+            include_suggestions=False,
+        )
+
+        self.assertEqual(response, {"items": []})
+        accounts_endpoint = next(
+            route.endpoint
+            for route in app.routes
+            if getattr(route, "path", None) == "/api/accounts"
+        )
+        self.assertEqual(
+            accounts_endpoint(
+                request=SimpleNamespace(state=SimpleNamespace(principal=principal))
+            ),
+            {"items": []},
+        )
+        self.assertEqual(principals, [principal, principal])
+
+    def test_transaction_listing_refuses_to_compose_without_verified_principal(self):
+        class EmptyListingService:
+            def list_transactions(self, *_args, **_kwargs):
+                return []
+
+        class ReadServiceFactory:
+            def accounts(self, _principal):
+                return []
+
+            def transaction_listing(self, _principal):
+                return EmptyListingService()
+
+            def transaction_detail(self, _principal):
+                raise AssertionError("detail service is not used by this test")
+
+            def account_alias_service(self, _principal):
+                raise AssertionError("alias service is not used by this test")
+
+            def transaction_tag_service(self, _principal):
+                raise AssertionError("tag service is not used by this test")
+
+        with TemporaryDirectory() as directory:
+            settings = Settings(database_path=Path(directory) / "synthetic.sqlite3")
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = create_app(
+                    secret_store=MemorySecretStore(),
+                    auth_verifier=object(),
+                    finance_service_factory=ReadServiceFactory(),
+                )
+
+        endpoint = next(
+            route.endpoint
+            for route in app.routes
+            if getattr(route, "path", None) == "/api/transactions"
+        )
+        with self.assertRaises(HTTPException) as raised:
+            endpoint(request=local_request(), start=None, end=None)
+        self.assertEqual(raised.exception.status_code, 401)
 
     def test_asgi_entrypoint_defers_composition_until_first_request(self):
         calls = []
@@ -130,13 +241,17 @@ class WebTests(unittest.TestCase):
                 if getattr(route, "path", None) == "/api/accounts/{account_id}/alias"
             )
 
-            result = endpoint("new-account", SimpleNamespace(alias=" Conta principal "))
+            result = endpoint(
+                "new-account",
+                SimpleNamespace(alias=" Conta principal "),
+                http_request=local_request(),
+            )
 
             self.assertEqual(result["account_id"], "new-account")
             self.assertEqual(result["alias"], "Conta principal")
             self.assertEqual(store.get_account("new-account"), result)
             with self.assertRaises(HTTPException) as invalid:
-                endpoint("  ", SimpleNamespace(alias="alias"))
+                endpoint("  ", SimpleNamespace(alias="alias"), http_request=local_request())
             self.assertEqual(invalid.exception.status_code, 400)
 
     def test_google_sheets_reauthorization_keeps_success_and_http_errors(self):
@@ -312,7 +427,9 @@ class WebTests(unittest.TestCase):
                 app = isolated_app(store=store, sheets_client=sheets, pluggy_connector=object())
             endpoints = {route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")}
             request = SimpleNamespace(transaction_ids=[item.id])
-            review = endpoints["/api/transactions"](start=None, end=None, include_suggestions=False)
+            review = endpoints["/api/transactions"](
+                request=local_request(), start=None, end=None, include_suggestions=False
+            )
             self.assertEqual(review["items"][0]["sheet_sync_status"], "not_exported")
             self.assertEqual(endpoints["/api/export/preview"](request)["inserted"], 1)
             self.assertEqual(rows, [])
@@ -321,19 +438,25 @@ class WebTests(unittest.TestCase):
             self.assertEqual(rows[1][rows[0].index("conta_nome")], "Meu cartão")
             self.assertEqual(store.get(item.id).status, "pending")
             self.assertEqual(rows[1][rows[0].index("status")], "pending")
-            review = endpoints["/api/transactions"](start=None, end=None, include_suggestions=False)
+            review = endpoints["/api/transactions"](
+                request=local_request(), start=None, end=None, include_suggestions=False
+            )
             self.assertEqual(review["items"][0]["status"], "pending")
             self.assertEqual(review["items"][0]["sheet_sync_status"], "synced")
             self.assertEqual(endpoints["/api/export/preview"](request)["unchanged"], 1)
             self.assertEqual(endpoints["/api/export"](request)["unchanged"], 1)
             store.upsert(replace(store.get(item.id), excluded=True, status="excluded"))
-            review = endpoints["/api/transactions"](start=None, end=None, include_suggestions=False)
+            review = endpoints["/api/transactions"](
+                request=local_request(), start=None, end=None, include_suggestions=False
+            )
             self.assertEqual(review["items"][0]["sheet_sync_status"], "needs_update")
             self.assertEqual(endpoints["/api/export/preview"](request)["updated"], 1)
             self.assertEqual(endpoints["/api/export"](request)["updated"], 1)
             self.assertEqual(rows[1][rows[0].index("desconsiderada")], "sim")
             self.assertEqual(store.get(item.id).status, "excluded")
-            review = endpoints["/api/transactions"](start=None, end=None, include_suggestions=False)
+            review = endpoints["/api/transactions"](
+                request=local_request(), start=None, end=None, include_suggestions=False
+            )
             self.assertEqual(review["items"][0]["sheet_sync_status"], "synced")
             self.assertEqual(endpoints["/api/export/preview"](request)["unchanged"], 1)
 
@@ -369,7 +492,9 @@ class WebTests(unittest.TestCase):
             self.assertEqual(store.get(item.id).status, "pending")
             self.assertEqual(store.get(item.id).parent_id, "split-parent")
             self.assertEqual(rows[1][rows[0].index("status")], "pending")
-            review = endpoints["/api/transactions"](start=None, end=None, include_suggestions=False)
+            review = endpoints["/api/transactions"](
+                request=local_request(), start=None, end=None, include_suggestions=False
+            )
             self.assertEqual(review["items"][0]["sheet_sync_status"], "synced")
 
     def test_classification_accepts_income_and_investment_catalog_paths(self):
@@ -504,9 +629,13 @@ class WebTests(unittest.TestCase):
             }
 
             tags = endpoints[("/api/transactions/{transaction_id}/tags", "PUT")](
-                target.id, SimpleNamespace(tags=["mercado", "recorrente"])
+                target.id,
+                SimpleNamespace(tags=["mercado", "recorrente"]),
+                http_request=local_request(),
             )
-            detail = endpoints[("/api/transactions/{transaction_id}", "GET")](target.id)
+            detail = endpoints[("/api/transactions/{transaction_id}", "GET")](
+                target.id, request=local_request()
+            )
 
             self.assertEqual(tags["tags"], ["mercado", "recorrente"])
             self.assertEqual(detail["transaction"]["tags"], ["mercado", "recorrente"])
@@ -561,7 +690,7 @@ class WebTests(unittest.TestCase):
                 if getattr(route, "path", None) == "/api/transactions/{transaction_id}"
             )
 
-            detail = endpoint(joined.id)
+            detail = endpoint(joined.id, request=local_request())
 
             self.assertEqual(
                 [item["id"] for item in detail["related"]["children"]],
@@ -622,7 +751,7 @@ class WebTests(unittest.TestCase):
                 if getattr(route, "path", None) == "/api/transactions"
             )
 
-            result = endpoint(start=None, end=None)
+            result = endpoint(request=local_request(), start=None, end=None)
 
             self.assertEqual(
                 [item["id"] for item in result["items"]],
@@ -656,7 +785,9 @@ class WebTests(unittest.TestCase):
             with patch(
                 "financial_interpreter.modules.finance.transaction_listing.suggest_categories"
             ) as suggest:
-                result = endpoint(start=None, end=None, include_suggestions=False)
+                result = endpoint(
+                    request=local_request(), start=None, end=None, include_suggestions=False
+                )
 
             suggest.assert_not_called()
             self.assertEqual(result["items"][0]["smart_suggestions"], [])
