@@ -18,6 +18,7 @@ from .transaction_composition import TransactionCompositionService
 from .transaction_detail import TransactionDetailService
 from .transaction_lifecycle import TransactionLifecycleService
 from .transaction_listing import TransactionListingService
+from .transaction_sync import TransactionSyncService
 from .transaction_tags import TransactionTagService
 
 
@@ -97,3 +98,8 @@ class FinanceServiceFactory(Protocol):
         self,
         principal: AuthenticatedPrincipal,
     ) -> ManualTemplateManagementService: ...
+
+    def transaction_sync_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> TransactionSyncService: ...

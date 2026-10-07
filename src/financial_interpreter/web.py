@@ -1068,17 +1068,31 @@ def create_app(
         return _serialize(transaction)
 
     @app.post("/api/sync")
-    async def sync():
+    async def sync(http_request: Request):
         if pluggy_connector is None:
             return {"status": "not_configured", "message": "Nenhuma fonte Pluggy está configurada"}
+        service = TransactionSyncService(
+            store,
+            transaction_rule_application_service,
+        )
+        mode = pluggy_mode or "injected"
+        fallback = browser_fallback
+        if finance_service_factory is not None:
+            if pluggy_mode == "browser":
+                raise HTTPException(
+                    status_code=503,
+                    detail="A sincronização autenticada requer a API oficial Pluggy.",
+                )
+            service = finance_service_factory.transaction_sync_service(
+                get_authenticated_principal(http_request)
+            )
+            mode = "api"
+            fallback = None
         try:
-            summary = await TransactionSyncService(
-                store,
-                transaction_rule_application_service,
-            ).sync(
+            summary = await service.sync(
                 pluggy_connector,
-                mode=pluggy_mode or "injected",
-                fallback=browser_fallback,
+                mode=mode,
+                fallback=fallback,
             )
             return {
                 "status": summary.status,

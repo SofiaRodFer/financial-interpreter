@@ -1142,7 +1142,7 @@ class WebTests(unittest.TestCase):
             ):
                 app = isolated_app(store=TransactionStore(settings.database_path))
                 route = next(route for route in app.routes if route.path == "/api/sync")
-                result = asyncio.run(route.endpoint())
+                result = asyncio.run(route.endpoint(http_request=local_request()))
 
             self.assertEqual(result["source"], "browser")
             self.assertIn("fallback", result["message"])
@@ -1194,9 +1194,84 @@ class WebTests(unittest.TestCase):
             ), patch("financial_interpreter.web.MacOSKeychain", return_value=keychain):
                 app = isolated_app(store=store)
                 route = next(route for route in app.routes if route.path == "/api/sync")
-                result = asyncio.run(route.endpoint())
+                result = asyncio.run(route.endpoint(http_request=local_request()))
 
             self.assertEqual(result["source"], "api")
             self.assertEqual(api.calls, 1)
             self.assertEqual(browser.calls, 0)
             self.assertEqual({item.source for item in store.list()}, {"pluggy_api"})
+
+    def test_request_scoped_sync_never_uses_browser_fallback(self):
+        class RecordingSyncService:
+            def __init__(self):
+                self.mode = None
+                self.fallback = object()
+
+            async def sync(self, primary, *, mode, fallback=None):
+                self.mode = mode
+                self.fallback = fallback
+                await primary.sync()
+
+        owner_id = UUID("a0a1a2a3-a4a5-46a7-88a9-000000000009")
+        principals = []
+        service = RecordingSyncService()
+
+        class SyncServiceFactory:
+            def transaction_sync_service(self, principal):
+                principals.append(principal)
+                return service
+
+        with TemporaryDirectory() as directory:
+            profile = Path(directory) / "profile"
+            profile.mkdir()
+            settings = type(
+                "TestSettings",
+                (),
+                {
+                    "database_path": Path(directory) / "db.sqlite3",
+                    "pluggy_api_url": "https://api.example.test",
+                    "pluggy_client_id": "client",
+                    "pluggy_client_secret": "secret",
+                    "pluggy_item_ids": ("item-1",),
+                    "playwright_user_data_dir": profile,
+                    "meu_pluggy_url": "https://meu.pluggy.ai/overview",
+                    "meu_pluggy_login_method": "code",
+                    "playwright_headless": True,
+                    "meu_pluggy_user_key": "email",
+                    "meu_pluggy_email": None,
+                    "meu_pluggy_password_key": "password",
+                    "meu_pluggy_password": None,
+                    "google_sheets_id": None,
+                },
+            )()
+            browser = GuardBrowserConnector()
+            with patch(
+                "financial_interpreter.web.Settings.from_env", return_value=settings
+            ), patch(
+                "financial_interpreter.web.PluggyApiConnector",
+                return_value=FailingApiConnector(),
+            ), patch(
+                "financial_interpreter.web.MeuPluggyBrowserConnector",
+                return_value=browser,
+            ):
+                app = isolated_app(
+                    finance_service_factory=SyncServiceFactory(),
+                    auth_verifier=object(),
+                )
+                route = next(route for route in app.routes if route.path == "/api/sync")
+                with self.assertRaises(HTTPException) as raised:
+                    asyncio.run(
+                        route.endpoint(
+                            http_request=SimpleNamespace(
+                                state=SimpleNamespace(
+                                    principal=AuthenticatedPrincipal(owner_id)
+                                )
+                            )
+                        )
+                    )
+
+        self.assertEqual(raised.exception.status_code, 502)
+        self.assertEqual(service.mode, "api")
+        self.assertIsNone(service.fallback)
+        self.assertEqual(browser.calls, 0)
+        self.assertEqual(principals, [AuthenticatedPrincipal(owner_id)])

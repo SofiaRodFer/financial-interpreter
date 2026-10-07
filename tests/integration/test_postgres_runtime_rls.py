@@ -350,6 +350,8 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
     account_id = f"fi-list-account-{uuid4().hex}"
     csv_api_account_id = f"fi-list-csv-api-account-{uuid4().hex}"
     manual_api_account_id = f"fi-list-manual-api-account-{uuid4().hex}"
+    sync_api_owner_id = uuid4()
+    sync_api_account_id = f"fi-list-sync-api-account-{uuid4().hex}"
     transaction_ids = [f"fi-list-{index}-{uuid4().hex}" for index in range(7)]
     classification_rule_ids: list[str] = []
     exclusion_rule_ids: list[str] = []
@@ -417,6 +419,37 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
     AccountAliasService(PostgresAccountAliasRepository(database, OWNER_A)).update(
         account_id, "Conta de teste"
     )
+
+    sync_result = SimpleNamespace(
+        status="synchronized",
+        records=[
+            {
+                "id": f"fi-api-sync-record-{uuid4().hex}",
+                "external_id": f"pluggy-api:{uuid4().hex}",
+                "date": date_in_range.isoformat(),
+                "description": "Sincronização API sintética",
+                "amount": "15.25",
+                "direction": "debit",
+                "kind": "debit",
+                "account_id": sync_api_account_id,
+            }
+        ],
+        message="Sincronização sintética",
+        accounts=[
+            {
+                "account_id": sync_api_account_id,
+                "source": "pluggy_api",
+                "item_id": "fi-api-sync-item-synthetic",
+                "institution": "Banco sintético",
+                "api_name": "Conta Pluggy sintética",
+                "currency": "BRL",
+            }
+        ],
+    )
+
+    class SyntheticPluggyConnector:
+        async def sync(self):
+            return sync_result
 
     try:
         with database.owner_transaction(OWNER_A) as connection:
@@ -502,6 +535,7 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
                     secret_store=MemorySecretStore(),
                     auth_verifier=object(),
                     finance_service_factory=finance_service_factory,
+                    pluggy_connector=SyntheticPluggyConnector(),
                 )
             endpoint = next(
                 route.endpoint
@@ -839,6 +873,29 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
                 http_request=owner_request,
             ) == {"status": "deleted"}
 
+            sync_request = SimpleNamespace(
+                state=SimpleNamespace(
+                    principal=AuthenticatedPrincipal(sync_api_owner_id)
+                )
+            )
+            sync_response = asyncio.run(
+                api_endpoint("/api/sync", "POST")(http_request=sync_request)
+            )
+            assert sync_response["source"] == "api"
+            assert sync_response["count"] == 1
+            synced_rows = PostgresTransactionListingRepository(
+                database, sync_api_owner_id
+            ).list(date_in_range, date_in_range)
+            assert len(synced_rows) == 1
+            assert synced_rows[0].source == "pluggy_api"
+            assert synced_rows[0].amount == Decimal("-15.25")
+            assert (
+                PostgresTransactionListingRepository(database, OWNER_B).list(
+                    date_in_range, date_in_range
+                )
+                == []
+            )
+
             rule_payload = SimpleNamespace(
                 name="Regra sintética API",
                 conditions=[
@@ -1072,6 +1129,42 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
                 "DELETE FROM finance.accounts WHERE owner_id = %s AND account_id = %s",
                 (OWNER_A, manual_api_account_id),
             )
+
+        with database.owner_transaction(sync_api_owner_id) as connection:
+            connection.execute(
+                "DELETE FROM finance.transaction_tags "
+                "WHERE owner_id = %s AND transaction_id IN ("
+                "SELECT id FROM finance.transactions "
+                "WHERE owner_id = %s AND account_id = %s)",
+                (sync_api_owner_id, sync_api_owner_id, sync_api_account_id),
+            )
+            connection.execute(
+                "DELETE FROM finance.transactions "
+                "WHERE owner_id = %s AND account_id = %s",
+                (sync_api_owner_id, sync_api_account_id),
+            )
+            connection.execute(
+                "DELETE FROM finance.accounts WHERE owner_id = %s AND account_id = %s",
+                (sync_api_owner_id, sync_api_account_id),
+            )
+
+    with database.owner_transaction(sync_api_owner_id) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.transactions "
+                "WHERE owner_id = %s AND account_id = %s",
+                (sync_api_owner_id, sync_api_account_id),
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.accounts "
+                "WHERE owner_id = %s AND account_id = %s",
+                (sync_api_owner_id, sync_api_account_id),
+            ).fetchone()[0]
+            == 0
+        )
 
     with database.owner_transaction(OWNER_A) as connection:
         assert (

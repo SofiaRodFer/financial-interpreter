@@ -24,6 +24,7 @@ from ...modules.finance.transaction_composition import TransactionCompositionSer
 from ...modules.finance.transaction_detail import TransactionDetailService
 from ...modules.finance.transaction_lifecycle import TransactionLifecycleService
 from ...modules.finance.transaction_listing import TransactionListingService
+from ...modules.finance.transaction_sync import TransactionSyncService
 from ...modules.finance.transaction_tags import TransactionTagService
 from .account_alias import PostgresAccountAliasRepository
 from .csv_import import PostgresCSVTransactionImportRepository
@@ -35,6 +36,7 @@ from .transaction_composition import PostgresTransactionCompositionRepository
 from .transaction_decisions import PostgresTransactionDecisionRepository
 from .transaction_listing import PostgresTransactionListingRepository
 from .transaction_rules import PostgresTransactionRuleRepository
+from .transaction_sync import PostgresTransactionSyncRepository
 from .transaction_tags import PostgresTransactionTagRepository
 
 
@@ -210,4 +212,16 @@ class PostgresFinanceServiceFactory(FinanceServiceFactory):
     ) -> ManualTemplateManagementService:
         return ManualTemplateManagementService(
             PostgresManualTemplateRepository(self._database, principal.owner_id)
+        )
+
+    def transaction_sync_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> TransactionSyncService:
+        owner_id = principal.owner_id
+        return TransactionSyncService(
+            PostgresTransactionSyncRepository(self._database, owner_id),
+            TransactionRuleApplicationService(
+                PostgresTransactionRuleRepository(self._database, owner_id)
+            ),
         )
