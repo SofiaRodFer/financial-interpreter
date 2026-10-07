@@ -670,6 +670,7 @@ def create_app(
 
     @app.post("/api/reconciliation/spreadsheet")
     async def reconcile_spreadsheet(
+        http_request: Request,
         file: UploadFile = File(...),
         worksheet: str = Query(default="Listas de itens"),
         year: int = Query(default=2026, ge=2000, le=2100),
@@ -680,8 +681,14 @@ def create_app(
         content = await file.read()
         if not content:
             raise HTTPException(status_code=422, detail=f"{filename or 'A planilha'} está vazia")
+        service = HistoricalSheetReconciliationService(store, parse_xlsx)
+        if finance_service_factory is not None:
+            service = finance_service_factory.sheet_reconciliation_service(
+                get_authenticated_principal(http_request),
+                parse_xlsx,
+            )
         try:
-            result = HistoricalSheetReconciliationService(store, parse_xlsx).reconcile_upload(
+            result = service.reconcile_upload(
                 content=content,
                 filename=filename,
                 worksheet=worksheet,

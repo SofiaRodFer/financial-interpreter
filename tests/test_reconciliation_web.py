@@ -89,9 +89,12 @@ class ReconciliationWebTests(unittest.TestCase):
             )
             payload = asyncio.run(
                 endpoint(
-                    UploadFile(filename="controle.xlsx", file=BytesIO(workbook_bytes())),
-                    "Listas de itens",
-                    2026,
+                    http_request=object(),
+                    file=UploadFile(
+                        filename="controle.xlsx", file=BytesIO(workbook_bytes())
+                    ),
+                    worksheet="Listas de itens",
+                    year=2026,
                 )
             )
 

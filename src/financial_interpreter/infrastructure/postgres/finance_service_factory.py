@@ -16,12 +16,15 @@ from ...modules.finance.manual_template_management import (
     ManualTemplateManagementService,
 )
 from ...modules.finance.manual_transaction import ManualTransactionService
-from ...modules.finance.ports import GoogleSheetsHistoryReader
+from ...modules.finance.ports import GoogleSheetsHistoryReader, HistoryWorkbookParser
 from ...modules.finance.rule_application import TransactionRuleApplicationService
 from ...modules.finance.rule_management import ClassificationRuleManagementService
 from ...modules.finance.rule_reapplication import TransactionRuleReapplicationService
 from ...modules.finance.service_factory import FinanceServiceFactory
 from ...modules.finance.sheet_history_import import GoogleSheetHistoryImportService
+from ...modules.finance.sheet_reconciliation import (
+    HistoricalSheetReconciliationService,
+)
 from ...modules.finance.transaction_analysis import TransactionAnalysisService
 from ...modules.finance.transaction_composition import TransactionCompositionService
 from ...modules.finance.transaction_detail import TransactionDetailService
@@ -108,6 +111,19 @@ class PostgresFinanceServiceFactory(FinanceServiceFactory):
                 principal.owner_id,
             ),
             sheets,
+        )
+
+    def sheet_reconciliation_service(
+        self,
+        principal: AuthenticatedPrincipal,
+        workbook_parser: HistoryWorkbookParser,
+    ) -> HistoricalSheetReconciliationService:
+        return HistoricalSheetReconciliationService(
+            PostgresTransactionListingRepository(
+                self._database,
+                principal.owner_id,
+            ),
+            workbook_parser,
         )
 
     def transaction_detail(

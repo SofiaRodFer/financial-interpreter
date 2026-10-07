@@ -1670,6 +1670,149 @@ def test_historical_entries_api_reads_only_authenticated_owner():
         )
 
 
+def test_spreadsheet_reconciliation_api_reads_only_authenticated_owner():
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+
+    connection_string = _configured_dsn("FINANCE_POSTGRES_TEST_DSN")
+    if not connection_string:
+        pytest.skip("FINANCE_POSTGRES_TEST_DSN is not configured")
+
+    database = PostgresDatabase(connection_string)
+    owner_id = uuid4()
+    other_owner_id = uuid4()
+    transaction_id = f"fi-reconcile-api-{uuid4().hex}"
+    transaction = Transaction(
+        id=transaction_id,
+        source="pluggy_api",
+        account_id=f"fi-reconcile-account-{uuid4().hex}",
+        occurred_on=date(2026, 5, 12),
+        description="Conta de energia sintética",
+        amount=Decimal("-125.70"),
+        expense_category="Despesas fixas",
+        transaction_category="Habitação",
+        transaction_subcategory="Energia elétrica",
+        classification_origin="manual",
+        kind="expense",
+    )
+    PostgresTransactionWriteRepository(database, owner_id).upsert(transaction)
+    entry = HistoricalEntry(
+        source_document_id="synthetic-workbook",
+        source_sheet_id="sheet-synthetic",
+        source_sheet_name="Listas de itens",
+        source_cell="E8",
+        period="2026-05",
+        date_precision="month",
+        expense_category="Despesas fixas",
+        transaction_category="Habitação",
+        transaction_subcategory="Energia elétrica",
+        component_index=0,
+        amount=Decimal("125.70"),
+        formula="=125.7",
+        effective_cell_value=Decimal("125.70"),
+    )
+
+    def synthetic_parser(
+        _path: str,
+        *,
+        sheet_name: str,
+        year: int,
+        source_document_id: str | None = None,
+    ) -> HistoryParseResult:
+        assert sheet_name == "Listas de itens"
+        assert year == 2026
+        return HistoryParseResult(
+            entries=(replace(entry, source_document_id=source_document_id or ""),),
+            issues=(),
+        )
+
+    class SyntheticWorkbookUpload:
+        filename = "conciliacao.xlsx"
+
+        async def read(self) -> bytes:
+            return b"synthetic workbook"
+
+    factory = PostgresFinanceServiceFactory(database, load_category_catalog())
+    with TemporaryDirectory() as app_data_dir:
+        settings = Settings(database_path=Path(app_data_dir) / "synthetic.sqlite3")
+        with (
+            patch("financial_interpreter.web.Settings.from_env", return_value=settings),
+            patch("financial_interpreter.web.parse_xlsx", synthetic_parser),
+        ):
+            app = create_app(
+                auth_verifier=object(),
+                finance_service_factory=factory,
+                pluggy_connector=object(),
+                secret_store=MemorySecretStore(),
+            )
+            endpoint = next(
+                route.endpoint
+                for route in app.routes
+                if getattr(route, "path", None) == "/api/reconciliation/spreadsheet"
+            )
+
+            try:
+                owner_result = asyncio.run(
+                    endpoint(
+                        http_request=SimpleNamespace(
+                            state=SimpleNamespace(
+                                principal=AuthenticatedPrincipal(owner_id)
+                            )
+                        ),
+                        file=SyntheticWorkbookUpload(),
+                        worksheet="Listas de itens",
+                        year=2026,
+                    )
+                )
+                other_result = asyncio.run(
+                    endpoint(
+                        http_request=SimpleNamespace(
+                            state=SimpleNamespace(
+                                principal=AuthenticatedPrincipal(other_owner_id)
+                            )
+                        ),
+                        file=SyntheticWorkbookUpload(),
+                        worksheet="Listas de itens",
+                        year=2026,
+                    )
+                )
+                assert owner_result["summary"]["matched"] == 1
+                assert owner_result["summary"]["matched_transactions"] == 1
+                assert owner_result["items"][0]["transactions"][0]["id"] == (
+                    transaction_id
+                )
+                assert owner_result["source"] == "pluggy_api"
+                assert other_result["summary"]["matched"] == 0
+                assert other_result["summary"]["unmatched"] == 1
+                assert other_result["items"][0]["transactions"] == []
+                with database.owner_transaction(owner_id) as connection:
+                    persisted = connection.execute(
+                        "SELECT amount, transaction_subcategory FROM finance.transactions "
+                        "WHERE owner_id = %s AND id = %s",
+                        (owner_id, transaction_id),
+                    ).fetchone()
+                assert persisted == (Decimal("-125.70"), "Energia elétrica")
+            finally:
+                with database.owner_transaction(owner_id) as connection:
+                    connection.execute(
+                        "DELETE FROM finance.transactions "
+                        "WHERE owner_id = %s AND id = %s",
+                        (owner_id, transaction_id),
+                    )
+
+    with database.owner_transaction(owner_id) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.transactions "
+                "WHERE owner_id = %s AND id = %s",
+                (owner_id, transaction_id),
+            ).fetchone()[0]
+            == 0
+        )
+
+
 def test_postgres_csv_import_is_idempotent_and_preserves_manual_classification():
     if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
         pytest.skip(
