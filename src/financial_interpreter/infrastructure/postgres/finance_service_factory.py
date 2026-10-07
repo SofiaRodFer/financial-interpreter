@@ -6,6 +6,7 @@ from ...modules.finance.classification import (
     TransactionClassificationService,
     TransactionClassificationStageService,
 )
+from ...modules.finance.csv_import import TransactionCSVImportService
 from ...modules.finance.exclusion_rule_management import ExclusionRuleManagementService
 from ...modules.finance.rule_application import TransactionRuleApplicationService
 from ...modules.finance.rule_management import ClassificationRuleManagementService
@@ -18,6 +19,7 @@ from ...modules.finance.transaction_lifecycle import TransactionLifecycleService
 from ...modules.finance.transaction_listing import TransactionListingService
 from ...modules.finance.transaction_tags import TransactionTagService
 from .account_alias import PostgresAccountAliasRepository
+from .csv_import import PostgresCSVTransactionImportRepository
 from .session import PostgresDatabase
 from .transaction_analysis import PostgresTransactionAnalysisRepository
 from .transaction_composition import PostgresTransactionCompositionRepository
@@ -166,4 +168,16 @@ class PostgresFinanceServiceFactory(FinanceServiceFactory):
                 self._database,
                 principal.owner_id,
             )
+        )
+
+    def csv_import_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> TransactionCSVImportService:
+        owner_id = principal.owner_id
+        return TransactionCSVImportService(
+            PostgresCSVTransactionImportRepository(self._database, owner_id),
+            TransactionRuleApplicationService(
+                PostgresTransactionRuleRepository(self._database, owner_id)
+            ),
         )

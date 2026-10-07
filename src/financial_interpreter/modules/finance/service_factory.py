@@ -8,6 +8,7 @@ from .classification import (
     TransactionClassificationService,
     TransactionClassificationStageService,
 )
+from .csv_import import TransactionCSVImportService
 from .exclusion_rule_management import ExclusionRuleManagementService
 from .rule_management import ClassificationRuleManagementService
 from .transaction_analysis import TransactionAnalysisService
@@ -79,3 +80,8 @@ class FinanceServiceFactory(Protocol):
         self,
         principal: AuthenticatedPrincipal,
     ) -> TransactionAnalysisService: ...
+
+    def csv_import_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> TransactionCSVImportService: ...

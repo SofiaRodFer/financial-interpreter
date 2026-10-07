@@ -348,6 +348,7 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
 
     database = PostgresDatabase(connection_string)
     account_id = f"fi-list-account-{uuid4().hex}"
+    csv_api_account_id = f"fi-list-csv-api-account-{uuid4().hex}"
     transaction_ids = [f"fi-list-{index}-{uuid4().hex}" for index in range(7)]
     classification_rule_ids: list[str] = []
     exclusion_rule_ids: list[str] = []
@@ -570,6 +571,52 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
                 other_analysis_response["current"]["summary"]["transaction_count"]
                 == 0
             )
+
+            class SyntheticCSVUpload:
+                filename = "api-sintetico.csv"
+
+                async def read(self) -> bytes:
+                    return (
+                        "Data;Descrição;Valor;Tipo;Conta\n"
+                        f"01/02/2026;Importação API sintética;12,34;débito;"
+                        f"{csv_api_account_id}\n"
+                    ).encode()
+
+            csv_import_endpoint = next(
+                route.endpoint
+                for route in api.routes
+                if getattr(route, "path", None) == "/api/import/csv/files"
+                and "POST" in (getattr(route, "methods", None) or set())
+            )
+            csv_import_response = asyncio.run(
+                csv_import_endpoint(
+                    request=SimpleNamespace(
+                        state=SimpleNamespace(
+                            principal=AuthenticatedPrincipal(OWNER_A)
+                        )
+                    ),
+                    files=[SyntheticCSVUpload()],
+                )
+            )
+            assert csv_import_response["status"] == "imported"
+            assert csv_import_response["count"] == 1
+            imported_csv = [
+                item
+                for item in PostgresTransactionListingRepository(
+                    database, OWNER_A
+                ).list(date_in_range, date_in_range)
+                if item.account_id == csv_api_account_id
+            ]
+            assert len(imported_csv) == 1
+            assert imported_csv[0].amount == Decimal("-12.34")
+            assert imported_csv[0].source == "csv"
+            assert not [
+                item
+                for item in PostgresTransactionListingRepository(
+                    database, OWNER_B
+                ).list(date_in_range, date_in_range)
+                if item.account_id == csv_api_account_id
+            ]
 
             detail_endpoint = next(
                 route.endpoint
@@ -922,8 +969,24 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
                 (OWNER_A, fixture_transaction_ids),
             )
             connection.execute(
+                "DELETE FROM finance.transaction_tags "
+                "WHERE owner_id = %s AND transaction_id IN ("
+                "SELECT id FROM finance.transactions "
+                "WHERE owner_id = %s AND account_id = %s)",
+                (OWNER_A, OWNER_A, csv_api_account_id),
+            )
+            connection.execute(
+                "DELETE FROM finance.transactions "
+                "WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, csv_api_account_id),
+            )
+            connection.execute(
                 "DELETE FROM finance.accounts WHERE owner_id = %s AND account_id = %s",
                 (OWNER_A, account_id),
+            )
+            connection.execute(
+                "DELETE FROM finance.accounts WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, csv_api_account_id),
             )
 
     with database.owner_transaction(OWNER_A) as connection:
@@ -948,6 +1011,22 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
                 "SELECT count(*) FROM finance.accounts "
                 "WHERE owner_id = %s AND account_id = %s",
                 (OWNER_A, account_id),
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.transactions "
+                "WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, csv_api_account_id),
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.accounts "
+                "WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, csv_api_account_id),
             ).fetchone()[0]
             == 0
         )

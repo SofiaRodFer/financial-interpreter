@@ -1128,7 +1128,10 @@ def create_app(
         }
 
     @app.post("/api/import/csv/files")
-    async def import_csv_files(files: list[UploadFile] = File(...)):
+    async def import_csv_files(
+        request: Request,
+        files: list[UploadFile] = File(...),
+    ):
         if not files:
             raise HTTPException(status_code=400, detail="Envie pelo menos um CSV")
         import_files: list[CSVImportFile] = []
@@ -1140,8 +1143,13 @@ def create_app(
             if not content:
                 raise HTTPException(status_code=422, detail=f"{filename} está vazio")
             import_files.append(CSVImportFile(filename, content))
+        service = csv_import_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.csv_import_service(
+                get_authenticated_principal(request)
+            )
         try:
-            summary = csv_import_service.import_files(import_files)
+            summary = service.import_files(import_files)
         except CSVImportDocumentError as exc:
             raise HTTPException(
                 status_code=422,
