@@ -13,6 +13,9 @@ from financial_interpreter.classification_rules import RuleCondition
 from financial_interpreter.infrastructure.postgres.account_alias import (
     PostgresAccountAliasRepository,
 )
+from financial_interpreter.infrastructure.postgres.manual_templates import (
+    PostgresManualTemplateRepository,
+)
 from financial_interpreter.infrastructure.postgres.manual_transactions import (
     PostgresManualTransactionRepository,
 )
@@ -38,6 +41,9 @@ from financial_interpreter.modules.finance.classification import (
 )
 from financial_interpreter.modules.finance.exclusion_rule_management import (
     ExclusionRuleManagementService,
+)
+from financial_interpreter.modules.finance.manual_template_management import (
+    ManualTemplateManagementService,
 )
 from financial_interpreter.modules.finance.manual_transaction import (
     ManualTransactionService,
@@ -1018,6 +1024,73 @@ def test_postgres_manual_transaction_service_preserves_money_and_account_alias()
                     "SELECT count(*) FROM finance.transactions "
                     "WHERE owner_id = %s AND source_key = %s",
                     (OWNER_A, source_key),
+                ).fetchone()[0]
+                == 0
+            )
+
+
+def test_postgres_manual_template_service_supports_update_and_owner_scope():
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+
+    connection_string = _configured_dsn("FINANCE_POSTGRES_TEST_DSN")
+    if not connection_string:
+        pytest.skip("FINANCE_POSTGRES_TEST_DSN is not configured")
+
+    database = PostgresDatabase(connection_string)
+    repository = PostgresManualTemplateRepository(database, OWNER_A)
+    service = ManualTemplateManagementService(repository)
+    template_id: str | None = None
+
+    try:
+        template = service.create(
+            name="  Conta de telefone sintética ",
+            occurred_on=date(2026, 3, 11),
+            description="  Plano móvel mensal ",
+            direction=" CREDIT ",
+            account_id=" conta-sintetica ",
+            category=" Telecomunicações ",
+        )
+        template_id = template.id
+        assert template.name == "Conta de telefone sintética"
+        assert template.description == "Plano móvel mensal"
+        assert template.direction == "credit"
+        assert template.account_id == "conta-sintetica"
+        assert template.category == "Telecomunicações"
+        assert service.list() == [template]
+
+        disabled = replace(template, name="Versão inativa", enabled=False)
+        repository.save_manual_template(disabled)
+        assert service.list() == []
+
+        updated = replace(disabled, name="Versão atualizada", enabled=True)
+        repository.save_manual_template(updated)
+        assert service.list() == [updated]
+
+        other_owner_repository = PostgresManualTemplateRepository(database, OWNER_B)
+        assert other_owner_repository.list_manual_templates() == []
+        assert other_owner_repository.delete_manual_template(template.id) is False
+        assert service.delete(template.id) is True
+        assert service.delete(template.id) is False
+        assert service.list() == []
+    finally:
+        if template_id is not None:
+            with database.owner_transaction(OWNER_A) as connection:
+                connection.execute(
+                    "DELETE FROM finance.manual_templates "
+                    "WHERE owner_id = %s AND id = %s",
+                    (OWNER_A, template_id),
+                )
+
+    if template_id is not None:
+        with database.owner_transaction(OWNER_A) as connection:
+            assert (
+                connection.execute(
+                    "SELECT count(*) FROM finance.manual_templates "
+                    "WHERE owner_id = %s AND id = %s",
+                    (OWNER_A, template_id),
                 ).fetchone()[0]
                 == 0
             )
