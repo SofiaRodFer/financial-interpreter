@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from uuid import UUID
 
 from ...domain import Transaction
@@ -11,6 +10,7 @@ from ...modules.finance.ports import (
     TransactionLifecycleRepository,
     TransactionRuleReapplicationRepository,
 )
+from .decision_merge import preserve_local_transaction_decisions
 from .mappers import TRANSACTION_SELECT_COLUMNS, transaction_from_postgres_row
 from .session import PostgresDatabase
 from .transaction_listing import PostgresTransactionListingRepository
@@ -61,7 +61,9 @@ class PostgresTransactionDecisionRepository(
 
             existing = transaction_from_postgres_row(row)
             if preserve_local:
-                transaction = self._preserve_local_decisions(existing, transaction)
+                transaction = preserve_local_transaction_decisions(
+                    existing, transaction
+                )
 
             updated = connection.execute(
                 """
@@ -96,60 +98,3 @@ class PostgresTransactionDecisionRepository(
             )
             if updated.rowcount != 1:
                 raise KeyError(transaction.id)
-
-    @staticmethod
-    def _preserve_local_decisions(
-        existing: Transaction,
-        incoming: Transaction,
-    ) -> Transaction:
-        existing_is_local = existing.classification_origin in {"manual", "system"} or (
-            existing.category is not None and existing.classification_origin is None
-        )
-        existing_has_local_lifecycle = (
-            existing.excluded
-            or existing.status in {"consolidated", "split", "replaced"}
-            or existing.parent_id is not None
-            or existing.superseded_by is not None
-        )
-        return replace(
-            incoming,
-            id=existing.id,
-            source_category=(
-                incoming.source_category or existing.source_category
-                if existing_is_local
-                else incoming.source_category
-            ),
-            category=existing.category if existing_is_local else incoming.category,
-            expense_category=(
-                existing.expense_category
-                if existing_is_local
-                else incoming.expense_category
-            ),
-            transaction_category=(
-                existing.transaction_category
-                if existing_is_local
-                else incoming.transaction_category
-            ),
-            transaction_subcategory=(
-                existing.transaction_subcategory
-                if existing_is_local
-                else incoming.transaction_subcategory
-            ),
-            classification_origin=(
-                existing.classification_origin or "manual"
-                if existing_is_local
-                else incoming.classification_origin
-            ),
-            status=existing.status if existing_has_local_lifecycle else incoming.status,
-            excluded=existing.excluded
-            if existing_has_local_lifecycle
-            else incoming.excluded,
-            parent_id=existing.parent_id
-            if existing_has_local_lifecycle
-            else incoming.parent_id,
-            superseded_by=(
-                existing.superseded_by
-                if existing_has_local_lifecycle
-                else incoming.superseded_by
-            ),
-        )

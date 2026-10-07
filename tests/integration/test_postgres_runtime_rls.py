@@ -13,6 +13,9 @@ from financial_interpreter.classification_rules import RuleCondition
 from financial_interpreter.infrastructure.postgres.account_alias import (
     PostgresAccountAliasRepository,
 )
+from financial_interpreter.infrastructure.postgres.manual_transactions import (
+    PostgresManualTransactionRepository,
+)
 from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
 from financial_interpreter.infrastructure.postgres.transaction_decisions import (
     PostgresTransactionDecisionRepository,
@@ -27,11 +30,17 @@ from financial_interpreter.infrastructure.postgres.transaction_tags import (
     PostgresTransactionTagRepository,
 )
 from financial_interpreter.modules.finance.account_alias import AccountAliasService
+from financial_interpreter.modules.finance.category_path import (
+    resolve_manual_category_path,
+)
 from financial_interpreter.modules.finance.classification import (
     TransactionClassificationService,
 )
 from financial_interpreter.modules.finance.exclusion_rule_management import (
     ExclusionRuleManagementService,
+)
+from financial_interpreter.modules.finance.manual_transaction import (
+    ManualTransactionService,
 )
 from financial_interpreter.modules.finance.rule_application import (
     TransactionRuleApplicationService,
@@ -876,6 +885,139 @@ def test_postgres_rule_management_reapplies_automatic_decisions():
                     "SELECT count(*) FROM finance.exclusion_rules "
                     "WHERE owner_id = %s AND id = ANY(%s)",
                     (OWNER_A, list(exclusion_rule_ids)),
+                ).fetchone()[0]
+                == 0
+            )
+
+
+def test_postgres_manual_transaction_service_preserves_money_and_account_alias():
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+
+    connection_string = _configured_dsn("FINANCE_POSTGRES_TEST_DSN")
+    if not connection_string:
+        pytest.skip("FINANCE_POSTGRES_TEST_DSN is not configured")
+
+    database = PostgresDatabase(connection_string)
+    account_id = f"fi-manual-account-{uuid4().hex}"
+    repository = PostgresManualTransactionRepository(database, OWNER_A)
+    listing = PostgresTransactionListingRepository(database, OWNER_A)
+    catalog = {"Despesas variáveis": {"Alimentação": ["Supermercado"]}}
+    rules = PostgresTransactionRuleRepository(database, OWNER_A)
+    service = ManualTransactionService(
+        repository,
+        TransactionRuleApplicationService(rules),
+        lambda value: resolve_manual_category_path(catalog, value),
+    )
+    category = '["Despesas variáveis", "Alimentação", "Supermercado"]'
+    source_key: str | None = None
+
+    try:
+        created = service.create(
+            occurred_on=date(2026, 3, 10),
+            description=" Compra no mercado sintético ",
+            amount="42,50",
+            direction=" DEBIT ",
+            account_id=account_id,
+            category=category,
+        )
+        source_key = created.source_key
+        assert created.amount == Decimal("-42.50")
+        assert created.description == "Compra no mercado sintético"
+        assert created.classification_origin == "manual"
+        assert created.transaction_subcategory == "Supermercado"
+
+        stored = listing.get(created.id)
+        assert stored == created
+        account = next(
+            item
+            for item in repository.list_accounts()
+            if item["account_id"] == account_id
+        )
+        assert account["source"] == "manual"
+        assert account["api_name"] == account_id
+        assert account["currency"] == "BRL"
+        assert account["alias"] is None
+
+        aliases = PostgresAccountAliasRepository(database, OWNER_A)
+        aliases.set_account_alias(account_id, "Conta sintética")
+        repository.save_account(
+            {
+                "account_id": account_id,
+                "source": "manual",
+                "api_name": "Conta atualizada",
+                "currency": "USD",
+            }
+        )
+        refreshed_account = next(
+            item
+            for item in repository.list_accounts()
+            if item["account_id"] == account_id
+        )
+        assert refreshed_account["alias"] == "Conta sintética"
+        assert refreshed_account["api_name"] == "Conta atualizada"
+
+        service.create(
+            occurred_on=date(2026, 3, 10),
+            description="Compra no mercado sintético",
+            amount="42,50",
+            direction="debit",
+            account_id=account_id,
+            category=None,
+        )
+        stored_after_duplicate = listing.get(created.id)
+        assert stored_after_duplicate is not None
+        assert stored_after_duplicate.classification_origin == "manual"
+        assert stored_after_duplicate.transaction_subcategory == "Supermercado"
+        assert (
+            len(
+                [
+                    item
+                    for item in listing.list(
+                        include_replaced=True,
+                        include_source_deleted=True,
+                    )
+                    if item.source_key == created.source_key
+                ]
+            )
+            == 1
+        )
+
+        other_owner_repository = PostgresManualTransactionRepository(database, OWNER_B)
+        assert other_owner_repository.list_accounts() == []
+        assert (
+            PostgresTransactionListingRepository(database, OWNER_B).get(created.id)
+            is None
+        )
+    finally:
+        with database.owner_transaction(OWNER_A) as connection:
+            if source_key is not None:
+                connection.execute(
+                    "DELETE FROM finance.transactions WHERE owner_id = %s AND source_key = %s",
+                    (OWNER_A, source_key),
+                )
+            connection.execute(
+                "DELETE FROM finance.accounts WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, account_id),
+            )
+
+    with database.owner_transaction(OWNER_A) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.accounts "
+                "WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, account_id),
+            ).fetchone()[0]
+            == 0
+        )
+        if source_key is not None:
+            assert (
+                connection.execute(
+                    "SELECT count(*) FROM finance.transactions "
+                    "WHERE owner_id = %s AND source_key = %s",
+                    (OWNER_A, source_key),
                 ).fetchone()[0]
                 == 0
             )
