@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 import pytest
 from dotenv import dotenv_values
 
+from financial_interpreter.classification_rules import RuleCondition
 from financial_interpreter.infrastructure.postgres.account_alias import (
     PostgresAccountAliasRepository,
 )
@@ -19,12 +20,27 @@ from financial_interpreter.infrastructure.postgres.transaction_decisions import 
 from financial_interpreter.infrastructure.postgres.transaction_listing import (
     PostgresTransactionListingRepository,
 )
+from financial_interpreter.infrastructure.postgres.transaction_rules import (
+    PostgresTransactionRuleRepository,
+)
 from financial_interpreter.infrastructure.postgres.transaction_tags import (
     PostgresTransactionTagRepository,
 )
 from financial_interpreter.modules.finance.account_alias import AccountAliasService
 from financial_interpreter.modules.finance.classification import (
     TransactionClassificationService,
+)
+from financial_interpreter.modules.finance.exclusion_rule_management import (
+    ExclusionRuleManagementService,
+)
+from financial_interpreter.modules.finance.rule_application import (
+    TransactionRuleApplicationService,
+)
+from financial_interpreter.modules.finance.rule_management import (
+    ClassificationRuleManagementService,
+)
+from financial_interpreter.modules.finance.rule_reapplication import (
+    TransactionRuleReapplicationService,
 )
 from financial_interpreter.modules.finance.transaction_detail import (
     TransactionDetailNotFound,
@@ -650,3 +666,216 @@ def test_postgres_transaction_decisions_match_classification_and_lifecycle_servi
             ).fetchone()[0]
             == 0
         )
+
+
+def test_postgres_rule_management_reapplies_automatic_decisions():
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+
+    connection_string = _configured_dsn("FINANCE_POSTGRES_TEST_DSN")
+    if not connection_string:
+        pytest.skip("FINANCE_POSTGRES_TEST_DSN is not configured")
+
+    database = PostgresDatabase(connection_string)
+    transaction_ids = [f"fi-rule-{uuid4().hex}" for _ in range(3)]
+    rules = PostgresTransactionRuleRepository(database, OWNER_A)
+    decisions = PostgresTransactionDecisionRepository(database, OWNER_A)
+    reapplication = TransactionRuleReapplicationService(
+        decisions,
+        TransactionRuleApplicationService(rules),
+    )
+    catalog = {"Despesas fixas": {"Moradia": ["Energia"]}}
+    classification_management = ClassificationRuleManagementService(
+        rules,
+        catalog,
+        reapplication,
+    )
+    exclusion_management = ExclusionRuleManagementService(rules, reapplication)
+    descriptions = [
+        "Conta de luz sintética de teste",
+        "Tarifa interna sintética de teste",
+        "Compra com decisão manual sintética",
+    ]
+    with database.owner_transaction(OWNER_A) as connection:
+        baseline_classification_rule_ids = {
+            row[0]
+            for row in connection.execute(
+                "SELECT id FROM finance.classification_rules WHERE owner_id = %s",
+                (OWNER_A,),
+            ).fetchall()
+        }
+        baseline_exclusion_rule_ids = {
+            row[0]
+            for row in connection.execute(
+                "SELECT id FROM finance.exclusion_rules WHERE owner_id = %s",
+                (OWNER_A,),
+            ).fetchall()
+        }
+
+    try:
+        with database.owner_transaction(OWNER_A) as connection:
+            connection.cursor().executemany(
+                """
+                INSERT INTO finance.transactions (
+                    owner_id, id, source, account_id, occurred_on, description,
+                    amount, currency, source_key, kind, status, category,
+                    expense_category, transaction_category, transaction_subcategory,
+                    classification_origin
+                ) VALUES (
+                    %s, %s, 'pluggy_api', 'synthetic-account', DATE '2026-03-09',
+                    %s, -15.00, 'BRL', %s, 'debit', 'pending', %s, %s, %s, %s, %s
+                )
+                """,
+                [
+                    (
+                        OWNER_A,
+                        transaction_ids[0],
+                        descriptions[0],
+                        transaction_ids[0],
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                    ),
+                    (
+                        OWNER_A,
+                        transaction_ids[1],
+                        descriptions[1],
+                        transaction_ids[1],
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                    ),
+                    (
+                        OWNER_A,
+                        transaction_ids[2],
+                        descriptions[2],
+                        transaction_ids[2],
+                        "Mercado",
+                        "Despesas variáveis",
+                        "Alimentação",
+                        "Mercado",
+                        "manual",
+                    ),
+                ],
+            )
+
+        classification_change = classification_management.create(
+            name="Conta de luz sintética",
+            conditions=(RuleCondition("contains", "Conta de luz sintética"),),
+            expense_category="Despesas fixas",
+            transaction_category="Moradia",
+            transaction_subcategory="Energia",
+        )
+        assert classification_change.created is True
+        assert classification_change.affected == 1
+        classified = decisions.get(transaction_ids[0])
+        assert classified is not None
+        assert classified.classification_origin == "rule"
+        assert classified.expense_category == "Despesas fixas"
+        assert classified.transaction_subcategory == "Energia"
+
+        exclusion_change = exclusion_management.create(
+            name="Ignorar tarifa sintética",
+            conditions=(RuleCondition("contains", "Tarifa interna sintética"),),
+        )
+        assert exclusion_change.affected == 1
+        excluded = decisions.get(transaction_ids[1])
+        assert excluded is not None
+        assert excluded.excluded is True
+        assert excluded.status == "excluded"
+        assert excluded.classification_origin == "exclusion_rule"
+        manually_classified = decisions.get(transaction_ids[2])
+        assert manually_classified is not None
+        assert manually_classified.category == "Mercado"
+
+        assert exclusion_management.delete(exclusion_change.rule.id) == 1
+        restored = decisions.get(transaction_ids[1])
+        assert restored is not None
+        assert restored.excluded is False
+        assert restored.status == "pending"
+        assert restored.classification_origin is None
+
+        assert classification_management.delete(classification_change.rule.id) == 1
+        unclassified = decisions.get(transaction_ids[0])
+        assert unclassified is not None
+        assert unclassified.classification_origin is None
+        assert unclassified.expense_category is None
+        assert unclassified.transaction_subcategory is None
+
+        other_owner_rules = PostgresTransactionRuleRepository(database, OWNER_B)
+        assert other_owner_rules.list_rules() == []
+        assert other_owner_rules.list_exclusion_rules() == []
+        assert other_owner_rules.delete_rule(classification_change.rule.id) is False
+        assert (
+            other_owner_rules.delete_exclusion_rule(exclusion_change.rule.id) is False
+        )
+        manual = decisions.get(transaction_ids[2])
+        assert manual is not None
+        assert manual.classification_origin == "manual"
+        assert manual.category == "Mercado"
+    finally:
+        with database.owner_transaction(OWNER_A) as connection:
+            classification_rule_ids = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT id FROM finance.classification_rules WHERE owner_id = %s",
+                    (OWNER_A,),
+                ).fetchall()
+            } - baseline_classification_rule_ids
+            exclusion_rule_ids = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT id FROM finance.exclusion_rules WHERE owner_id = %s",
+                    (OWNER_A,),
+                ).fetchall()
+            } - baseline_exclusion_rule_ids
+            if classification_rule_ids:
+                connection.execute(
+                    "DELETE FROM finance.classification_rules "
+                    "WHERE owner_id = %s AND id = ANY(%s)",
+                    (OWNER_A, list(classification_rule_ids)),
+                )
+            if exclusion_rule_ids:
+                connection.execute(
+                    "DELETE FROM finance.exclusion_rules "
+                    "WHERE owner_id = %s AND id = ANY(%s)",
+                    (OWNER_A, list(exclusion_rule_ids)),
+                )
+            connection.execute(
+                "DELETE FROM finance.transactions WHERE owner_id = %s AND id = ANY(%s)",
+                (OWNER_A, transaction_ids),
+            )
+
+    with database.owner_transaction(OWNER_A) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.transactions "
+                "WHERE owner_id = %s AND id = ANY(%s)",
+                (OWNER_A, transaction_ids),
+            ).fetchone()[0]
+            == 0
+        )
+        if classification_rule_ids:
+            assert (
+                connection.execute(
+                    "SELECT count(*) FROM finance.classification_rules "
+                    "WHERE owner_id = %s AND id = ANY(%s)",
+                    (OWNER_A, list(classification_rule_ids)),
+                ).fetchone()[0]
+                == 0
+            )
+        if exclusion_rule_ids:
+            assert (
+                connection.execute(
+                    "SELECT count(*) FROM finance.exclusion_rules "
+                    "WHERE owner_id = %s AND id = ANY(%s)",
+                    (OWNER_A, list(exclusion_rule_ids)),
+                ).fetchone()[0]
+                == 0
+            )

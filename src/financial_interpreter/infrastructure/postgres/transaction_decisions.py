@@ -9,14 +9,17 @@ from ...domain import Transaction
 from ...modules.finance.ports import (
     TransactionClassificationRepository,
     TransactionLifecycleRepository,
+    TransactionRuleReapplicationRepository,
 )
 from .mappers import TRANSACTION_SELECT_COLUMNS, transaction_from_postgres_row
 from .session import PostgresDatabase
+from .transaction_listing import PostgresTransactionListingRepository
 
 
 class PostgresTransactionDecisionRepository(
     TransactionClassificationRepository,
     TransactionLifecycleRepository,
+    TransactionRuleReapplicationRepository,
 ):
     """Persist only user-owned decision fields in the authenticated owner's scope.
 
@@ -38,6 +41,12 @@ class PostgresTransactionDecisionRepository(
                 (self._owner_id, transaction_id),
             ).fetchone()
         return transaction_from_postgres_row(row) if row is not None else None
+
+    def list(self) -> list[Transaction]:
+        """Return operational transactions eligible for rule reapplication."""
+        return PostgresTransactionListingRepository(
+            self._database, self._owner_id
+        ).list()
 
     def upsert(self, transaction: Transaction, *, preserve_local: bool = True) -> None:
         """Update decision fields on an existing row without replacing provider data."""
