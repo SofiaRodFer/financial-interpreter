@@ -16,7 +16,7 @@ from financial_interpreter.infrastructure.postgres.transaction_listing import (
     PostgresTransactionListingRepository,
 )
 from financial_interpreter.infrastructure.postgres.transaction_tags import (
-    PostgresTransactionTagReader,
+    PostgresTransactionTagRepository,
 )
 from financial_interpreter.modules.finance.account_alias import AccountAliasService
 from financial_interpreter.modules.finance.transaction_detail import (
@@ -25,6 +25,11 @@ from financial_interpreter.modules.finance.transaction_detail import (
 )
 from financial_interpreter.modules.finance.transaction_listing import (
     TransactionListingService,
+)
+from financial_interpreter.modules.finance.transaction_tags import (
+    TransactionTagService,
+    TransactionTagsNotFound,
+    TransactionTagsValidationError,
 )
 
 pytestmark = pytest.mark.integration
@@ -420,7 +425,7 @@ def test_transaction_detail_service_loads_postgres_account_tags_and_relations():
     parent_id = f"fi-detail-parent-{uuid4().hex}"
     child_id = f"fi-detail-child-{uuid4().hex}"
     repository = PostgresTransactionListingRepository(database, OWNER_A)
-    tags = PostgresTransactionTagReader(database, OWNER_A)
+    tags = TransactionTagService(PostgresTransactionTagRepository(database, OWNER_A))
 
     try:
         AccountAliasService(PostgresAccountAliasRepository(database, OWNER_A)).update(
@@ -454,13 +459,15 @@ def test_transaction_detail_service_loads_postgres_account_tags_and_relations():
                 """,
                 (OWNER_A, child_id, child_id, parent_id),
             )
-            connection.cursor().executemany(
-                """
-                INSERT INTO finance.transaction_tags (owner_id, transaction_id, tag)
-                VALUES (%s, %s, %s)
-                """,
-                [(OWNER_A, parent_id, "conferida"), (OWNER_A, parent_id, "Ajuste")],
-            )
+        assert tags.replace(parent_id, ["conferida", " Ajuste ", "CONFERIDA", ""]) == [
+            "Ajuste",
+            "conferida",
+        ]
+        with pytest.raises(TransactionTagsValidationError, match="no máximo 20"):
+            tags.replace(parent_id, [f"tag-{index}" for index in range(21)])
+        with pytest.raises(TransactionTagsNotFound):
+            tags.replace("missing-transaction", ["não salva"])
+        assert tags.list(parent_id) == ["Ajuste", "conferida"]
 
         service = TransactionDetailService(repository, {}, tags)
         detail = service.get(parent_id)
@@ -478,7 +485,7 @@ def test_transaction_detail_service_loads_postgres_account_tags_and_relations():
         other_owner_service = TransactionDetailService(
             PostgresTransactionListingRepository(database, OWNER_B),
             {},
-            PostgresTransactionTagReader(database, OWNER_B),
+            TransactionTagService(PostgresTransactionTagRepository(database, OWNER_B)),
         )
         with pytest.raises(TransactionDetailNotFound):
             other_owner_service.get(parent_id)
