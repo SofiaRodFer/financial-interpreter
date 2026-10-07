@@ -15,7 +15,14 @@ from financial_interpreter.infrastructure.postgres.session import PostgresDataba
 from financial_interpreter.infrastructure.postgres.transaction_listing import (
     PostgresTransactionListingRepository,
 )
+from financial_interpreter.infrastructure.postgres.transaction_tags import (
+    PostgresTransactionTagReader,
+)
 from financial_interpreter.modules.finance.account_alias import AccountAliasService
+from financial_interpreter.modules.finance.transaction_detail import (
+    TransactionDetailNotFound,
+    TransactionDetailService,
+)
 from financial_interpreter.modules.finance.transaction_listing import (
     TransactionListingService,
 )
@@ -385,6 +392,130 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
                 "SELECT count(*) FROM finance.transactions "
                 "WHERE owner_id = %s AND id = ANY(%s)",
                 (OWNER_A, transaction_ids),
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.accounts "
+                "WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, account_id),
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def test_transaction_detail_service_loads_postgres_account_tags_and_relations():
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+
+    connection_string = _configured_dsn("FINANCE_POSTGRES_TEST_DSN")
+    if not connection_string:
+        pytest.skip("FINANCE_POSTGRES_TEST_DSN is not configured")
+
+    database = PostgresDatabase(connection_string)
+    account_id = f"fi-detail-account-{uuid4().hex}"
+    parent_id = f"fi-detail-parent-{uuid4().hex}"
+    child_id = f"fi-detail-child-{uuid4().hex}"
+    repository = PostgresTransactionListingRepository(database, OWNER_A)
+    tags = PostgresTransactionTagReader(database, OWNER_A)
+
+    try:
+        AccountAliasService(PostgresAccountAliasRepository(database, OWNER_A)).update(
+            account_id, "Compras conciliadas"
+        )
+        with database.owner_transaction(OWNER_A) as connection:
+            connection.execute(
+                """
+                INSERT INTO finance.transactions (
+                    owner_id, id, source, account_id, occurred_on, description,
+                    amount, currency, source_key, raw_json, kind, status
+                ) VALUES (
+                    %s, %s, 'derived', %s, DATE '2026-03-01',
+                    'Compra consolidada', -80.00, 'BRL', %s,
+                    '{"children": []}'::jsonb, 'consolidated', 'pending'
+                )
+                """,
+                (OWNER_A, parent_id, account_id, parent_id),
+            )
+            connection.execute(
+                """
+                INSERT INTO finance.transactions (
+                    owner_id, id, source, account_id, occurred_on, description,
+                    amount, currency, source_key, raw_json, kind, status,
+                    excluded, parent_id
+                ) VALUES (
+                    %s, %s, 'pluggy_api', 'synthetic-card', DATE '2026-03-01',
+                    'Compra original', -100.00, 'BRL', %s, '{}'::jsonb,
+                    'card', 'consolidated', TRUE, %s
+                )
+                """,
+                (OWNER_A, child_id, child_id, parent_id),
+            )
+            connection.cursor().executemany(
+                """
+                INSERT INTO finance.transaction_tags (owner_id, transaction_id, tag)
+                VALUES (%s, %s, %s)
+                """,
+                [(OWNER_A, parent_id, "conferida"), (OWNER_A, parent_id, "Ajuste")],
+            )
+
+        service = TransactionDetailService(repository, {}, tags)
+        detail = service.get(parent_id)
+        assert detail.transaction.amount == Decimal("-80.00")
+        assert detail.account is not None
+        assert detail.account["alias"] == "Compras conciliadas"
+        assert detail.tags == ["Ajuste", "conferida"]
+        assert detail.parent is None
+        assert [item.id for item in detail.children] == [child_id]
+
+        child_detail = service.get(child_id)
+        assert child_detail.parent is not None
+        assert child_detail.parent.id == parent_id
+
+        other_owner_service = TransactionDetailService(
+            PostgresTransactionListingRepository(database, OWNER_B),
+            {},
+            PostgresTransactionTagReader(database, OWNER_B),
+        )
+        with pytest.raises(TransactionDetailNotFound):
+            other_owner_service.get(parent_id)
+    finally:
+        with database.owner_transaction(OWNER_A) as connection:
+            connection.execute(
+                "DELETE FROM finance.transaction_tags "
+                "WHERE owner_id = %s AND transaction_id = %s",
+                (OWNER_A, parent_id),
+            )
+            connection.execute(
+                "DELETE FROM finance.transactions WHERE owner_id = %s AND id = %s",
+                (OWNER_A, child_id),
+            )
+            connection.execute(
+                "DELETE FROM finance.transactions WHERE owner_id = %s AND id = %s",
+                (OWNER_A, parent_id),
+            )
+            connection.execute(
+                "DELETE FROM finance.accounts WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, account_id),
+            )
+
+    with database.owner_transaction(OWNER_A) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.transactions "
+                "WHERE owner_id = %s AND id = ANY(%s)",
+                (OWNER_A, [parent_id, child_id]),
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.transaction_tags "
+                "WHERE owner_id = %s AND transaction_id = %s",
+                (OWNER_A, parent_id),
             ).fetchone()[0]
             == 0
         )

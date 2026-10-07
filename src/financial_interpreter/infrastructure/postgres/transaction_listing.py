@@ -26,6 +26,15 @@ class PostgresTransactionListingRepository(TransactionListingRepository):
         self._database = database
         self._owner_id = UUID(str(owner_id))
 
+    def get(self, transaction_id: str) -> Transaction | None:
+        with self._database.owner_transaction(self._owner_id) as connection:
+            row = connection.execute(
+                f"SELECT {TRANSACTION_SELECT_COLUMNS} FROM finance.transactions "
+                "WHERE owner_id = %s AND id = %s",
+                (self._owner_id, transaction_id),
+            ).fetchone()
+        return transaction_from_postgres_row(row) if row is not None else None
+
     def list(
         self,
         start: date | None = None,
