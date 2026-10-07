@@ -1950,7 +1950,7 @@ def test_bradesco_upload_api_persists_only_to_authenticated_owner():
         )
 
 
-def test_postgres_sheet_export_preview_api_scopes_to_authenticated_owner():
+def test_postgres_sheet_export_api_scopes_to_authenticated_owner():
     if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
         pytest.skip(
             "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
@@ -1970,9 +1970,11 @@ def test_postgres_sheet_export_preview_api_scopes_to_authenticated_owner():
 
     class SyntheticSheets:
         previewed: list[Transaction]
+        synced: list[Transaction]
 
         def __init__(self) -> None:
             self.previewed = []
+            self.synced = []
 
         @staticmethod
         def export_hash(transaction: Transaction) -> str:
@@ -1992,7 +1994,17 @@ def test_postgres_sheet_export_preview_api_scopes_to_authenticated_owner():
             }
 
         def sync_transactions(self, transactions) -> dict[str, object]:
-            raise AssertionError("A prévia não pode gravar na planilha")
+            self.synced = list(transactions)
+            ids = [item.id for item in self.synced if item.exportable]
+            return {
+                "inserted": len(ids),
+                "updated": 0,
+                "unchanged": 0,
+                "failed": 0,
+                "errors": [],
+                "would_initialize": bool(ids),
+                "changes": {"inserted": ids, "updated": [], "unchanged": []},
+            }
 
     def transaction(item_id: str, item_account: str, description: str) -> Transaction:
         return Transaction(
@@ -2051,6 +2063,11 @@ def test_postgres_sheet_export_preview_api_scopes_to_authenticated_owner():
                 for route in app.routes
                 if getattr(route, "path", None) == "/api/export/preview"
             )
+            export_endpoint = next(
+                route.endpoint
+                for route in app.routes
+                if getattr(route, "path", None) == "/api/export"
+            )
             result = endpoint(
                 request=SimpleNamespace(transaction_ids=[]),
                 http_request=SimpleNamespace(
@@ -2061,12 +2078,37 @@ def test_postgres_sheet_export_preview_api_scopes_to_authenticated_owner():
         assert result["status"] == "preview"
         assert result["inserted"] == 1
         assert [item.id for item in gateway.previewed] == [transaction_id]
+        persisted_before_export = PostgresTransactionListingRepository(
+            database,
+            owner_id,
+        ).get(transaction_id)
+        assert persisted_before_export is not None
+        assert persisted_before_export.export_hash is None
+        assert persisted_before_export.exported_at is None
+
+        export_result = export_endpoint(
+            request=SimpleNamespace(transaction_ids=[]),
+            http_request=SimpleNamespace(
+                state=SimpleNamespace(principal=AuthenticatedPrincipal(owner_id))
+            ),
+        )
+        assert export_result["status"] == "exported"
+        assert export_result["inserted"] == 1
+        assert [item.id for item in gateway.synced] == [transaction_id]
+
         persisted = PostgresTransactionListingRepository(database, owner_id).get(
             transaction_id
         )
         assert persisted is not None
-        assert persisted.export_hash is None
-        assert persisted.exported_at is None
+        assert persisted.export_hash == gateway.export_hash(persisted)
+        assert persisted.exported_at is not None
+        other_persisted = PostgresTransactionListingRepository(
+            database,
+            other_owner_id,
+        ).get(other_transaction_id)
+        assert other_persisted is not None
+        assert other_persisted.export_hash is None
+        assert other_persisted.exported_at is None
     finally:
         with database.owner_transaction(owner_id) as connection:
             connection.execute(

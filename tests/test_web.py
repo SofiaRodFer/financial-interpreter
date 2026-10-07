@@ -363,7 +363,13 @@ class WebTests(unittest.TestCase):
                 app = isolated_app(store=store, sheets_client=sheets, pluggy_connector=object())
             endpoints = {route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")}
             export = SimpleNamespace(transaction_ids=[legacy.id])
-            self.assertEqual(endpoints["/api/export"](export)["inserted"], 1)
+            self.assertEqual(
+                endpoints["/api/export"](
+                    export,
+                    http_request=local_request(),
+                )["inserted"],
+                1,
+            )
             exported_at = store.get(legacy.id).exported_at
             with patch("financial_interpreter.web.BradescoPDFParser.parse", side_effect=parsed):
                 result = asyncio.run(endpoints["/api/import/bradesco/files"](
@@ -387,7 +393,13 @@ class WebTests(unittest.TestCase):
                 http_request=local_request(),
             )
             self.assertEqual((preview["inserted"], preview["updated"]), (0, 1))
-            self.assertEqual(endpoints["/api/export"](export)["updated"], 1)
+            self.assertEqual(
+                endpoints["/api/export"](
+                    export,
+                    http_request=local_request(),
+                )["updated"],
+                1,
+            )
             self.assertEqual(len(rows), 2)
             self.assertEqual(rows[1][rows[0].index("id")], legacy.id)
             self.assertEqual(rows[1][rows[0].index("data")], (date(2026, 9, 5)-date(1899, 12, 30)).days)
@@ -451,7 +463,13 @@ class WebTests(unittest.TestCase):
             )
             self.assertEqual(rows, [])
             self.assertIsNone(store.get(item.id).exported_at)
-            self.assertEqual(endpoints["/api/export"](request)["inserted"], 1)
+            self.assertEqual(
+                endpoints["/api/export"](
+                    request,
+                    http_request=local_request(),
+                )["inserted"],
+                1,
+            )
             self.assertEqual(rows[1][rows[0].index("conta_nome")], "Meu cartão")
             self.assertEqual(store.get(item.id).status, "pending")
             self.assertEqual(rows[1][rows[0].index("status")], "pending")
@@ -467,7 +485,13 @@ class WebTests(unittest.TestCase):
                 )["unchanged"],
                 1,
             )
-            self.assertEqual(endpoints["/api/export"](request)["unchanged"], 1)
+            self.assertEqual(
+                endpoints["/api/export"](
+                    request,
+                    http_request=local_request(),
+                )["unchanged"],
+                1,
+            )
             store.upsert(replace(store.get(item.id), excluded=True, status="excluded"))
             review = endpoints["/api/transactions"](
                 request=local_request(), start=None, end=None, include_suggestions=False
@@ -480,7 +504,13 @@ class WebTests(unittest.TestCase):
                 )["updated"],
                 1,
             )
-            self.assertEqual(endpoints["/api/export"](request)["updated"], 1)
+            self.assertEqual(
+                endpoints["/api/export"](
+                    request,
+                    http_request=local_request(),
+                )["updated"],
+                1,
+            )
             self.assertEqual(rows[1][rows[0].index("desconsiderada")], "sim")
             self.assertEqual(store.get(item.id).status, "excluded")
             review = endpoints["/api/transactions"](
@@ -521,7 +551,10 @@ class WebTests(unittest.TestCase):
                 app = isolated_app(store=store, sheets_client=sheets, pluggy_connector=object())
             endpoints = {route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")}
 
-            result = endpoints["/api/export"](SimpleNamespace(transaction_ids=[item.id]))
+            result = endpoints["/api/export"](
+                SimpleNamespace(transaction_ids=[item.id]),
+                http_request=local_request(),
+            )
 
             self.assertEqual(result["inserted"], 1)
             self.assertEqual(store.get(item.id).status, "pending")
