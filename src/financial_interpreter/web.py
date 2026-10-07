@@ -1326,9 +1326,14 @@ def create_app(
         return _serialize(updated)
 
     @app.post("/api/transactions/join")
-    def join(request: JoinRequest):
+    def join(request: JoinRequest, http_request: Request):
+        service = transaction_composition_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.transaction_composition_service(
+                get_authenticated_principal(http_request)
+            )
         try:
-            consolidated, _children = transaction_composition_service.join(
+            consolidated, _children = service.join(
                 request.transaction_ids,
                 description=request.description,
                 category=request.category,
@@ -1345,7 +1350,12 @@ def create_app(
         return {"transaction": _serialize(consolidated)}
 
     @app.post("/api/transactions/{transaction_id}/split")
-    def split(transaction_id: str, request: SplitRequest):
+    def split(transaction_id: str, request: SplitRequest, http_request: Request):
+        service = transaction_composition_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.transaction_composition_service(
+                get_authenticated_principal(http_request)
+            )
         parts = tuple(
             SplitPart(
                 description=str(part.get("description") or ""),
@@ -1355,7 +1365,7 @@ def create_app(
             for part in request.parts
         )
         try:
-            updated, children = transaction_composition_service.split(transaction_id, parts)
+            updated, children = service.split(transaction_id, parts)
         except TransactionCompositionNotFound as exc:
             raise HTTPException(
                 status_code=404,

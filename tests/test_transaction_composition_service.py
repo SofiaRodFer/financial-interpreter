@@ -103,6 +103,7 @@ def test_join_split_routes_keep_response_and_http_error_contracts(tmp_path):
         for route in app.routes
         if hasattr(route, "endpoint")
     }
+    request = SimpleNamespace(state=SimpleNamespace())
 
     joined = endpoints["/api/transactions/join"](
         SimpleNamespace(
@@ -111,7 +112,8 @@ def test_join_split_routes_keep_response_and_http_error_contracts(tmp_path):
             category=None,
             reporting_amount=None,
             reporting_currency=None,
-        )
+        ),
+        http_request=request,
     )
     split = endpoints["/api/transactions/{transaction_id}/split"](
         joined["transaction"]["id"],
@@ -121,6 +123,7 @@ def test_join_split_routes_keep_response_and_http_error_contracts(tmp_path):
                 {"description": "Duas", "amount": "-20", "category": None},
             ]
         ),
+        http_request=request,
     )
 
     assert joined["transaction"]["amount"] == "-50.00"
@@ -134,6 +137,7 @@ def test_join_split_routes_keep_response_and_http_error_contracts(tmp_path):
                 category=None,
                 reporting_amount=None,
                 reporting_currency=None,
-            )
+            ),
+            http_request=request,
         )
     assert missing.value.status_code == 404

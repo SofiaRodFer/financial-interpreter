@@ -351,6 +351,7 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
     transaction_ids = [f"fi-list-{index}-{uuid4().hex}" for index in range(7)]
     classification_rule_ids: list[str] = []
     exclusion_rule_ids: list[str] = []
+    composition_ids: list[str] = []
     date_in_range = date(2026, 2, 1)
     entries = [
         (
@@ -809,6 +810,53 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
             )
             assert deleted_exclusion_rule["status"] == "deleted"
 
+            joined = api_endpoint("/api/transactions/join", "POST")(
+                SimpleNamespace(
+                    transaction_ids=[transaction_ids[0], transaction_ids[3]],
+                    description="Composição sintética pela API",
+                    category=None,
+                    reporting_amount=None,
+                    reporting_currency=None,
+                ),
+                http_request=owner_request,
+            )
+            joined_transaction = joined["transaction"]
+            composition_ids.append(joined_transaction["id"])
+            assert joined_transaction["amount"] == "50.50"
+            assert joined_transaction["kind"] == "consolidated"
+            split_result = api_endpoint(
+                "/api/transactions/{transaction_id}/split", "POST"
+            )(
+                joined_transaction["id"],
+                SimpleNamespace(
+                    parts=[
+                        {"description": "Parte sintética A", "amount": "20.20"},
+                        {"description": "Parte sintética B", "amount": "30.30"},
+                    ]
+                ),
+                http_request=owner_request,
+            )
+            composition_ids.extend(item["id"] for item in split_result["items"][1:])
+            assert split_result["items"][0]["status"] == "split"
+            assert [item["amount"] for item in split_result["items"][1:]] == [
+                "20.20",
+                "30.30",
+            ]
+            with pytest.raises(HTTPException) as composition_not_found:
+                api_endpoint("/api/transactions/{transaction_id}/split", "POST")(
+                    joined_transaction["id"],
+                    SimpleNamespace(
+                        parts=[
+                            {"description": "Parte A", "amount": "20.20"},
+                            {"description": "Parte B", "amount": "30.30"},
+                        ]
+                    ),
+                    http_request=SimpleNamespace(
+                        state=SimpleNamespace(principal=AuthenticatedPrincipal(OWNER_B))
+                    ),
+                )
+            assert composition_not_found.value.status_code == 404
+
         other_owner_repository = PostgresTransactionListingRepository(database, OWNER_B)
         assert other_owner_repository.list(date_in_range, date_in_range) == []
         assert other_owner_repository.list_accounts() == []
@@ -818,6 +866,7 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
         assert other_owner_listing == []
     finally:
         with database.owner_transaction(OWNER_A) as connection:
+            fixture_transaction_ids = [*transaction_ids, *composition_ids]
             for rule_id in classification_rule_ids:
                 connection.execute(
                     "DELETE FROM finance.classification_rules "
@@ -836,8 +885,9 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
                 (OWNER_A, transaction_ids),
             )
             connection.execute(
-                "DELETE FROM finance.transactions WHERE owner_id = %s AND id = ANY(%s)",
-                (OWNER_A, transaction_ids),
+                "DELETE FROM finance.transactions "
+                "WHERE owner_id = %s AND id = ANY(%s)",
+                (OWNER_A, fixture_transaction_ids),
             )
             connection.execute(
                 "DELETE FROM finance.accounts WHERE owner_id = %s AND account_id = %s",
@@ -857,7 +907,7 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
             connection.execute(
                 "SELECT count(*) FROM finance.transactions "
                 "WHERE owner_id = %s AND id = ANY(%s)",
-                (OWNER_A, transaction_ids),
+                (OWNER_A, [*transaction_ids, *composition_ids]),
             ).fetchone()[0]
             == 0
         )

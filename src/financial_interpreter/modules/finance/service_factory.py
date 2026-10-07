@@ -10,6 +10,7 @@ from .classification import (
 )
 from .exclusion_rule_management import ExclusionRuleManagementService
 from .rule_management import ClassificationRuleManagementService
+from .transaction_composition import TransactionCompositionService
 from .transaction_detail import TransactionDetailService
 from .transaction_lifecycle import TransactionLifecycleService
 from .transaction_listing import TransactionListingService
@@ -67,3 +68,8 @@ class FinanceServiceFactory(Protocol):
         self,
         principal: AuthenticatedPrincipal,
     ) -> ExclusionRuleManagementService: ...
+
+    def transaction_composition_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> TransactionCompositionService: ...
