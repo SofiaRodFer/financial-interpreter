@@ -829,21 +829,29 @@ def create_app(
         return {"categories": category_catalog}
 
     @app.get("/api/classification-rules")
-    def classification_rules():
+    def classification_rules(request: Request):
+        service = classification_rule_management_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.classification_rule_management_service(
+                get_authenticated_principal(request)
+            )
         return {
-            "items": [
-                rule.__dict__ for rule in classification_rule_management_service.list()
-            ]
+            "items": [rule.__dict__ for rule in service.list()]
         }
 
     @app.post("/api/classification-rules")
-    def create_classification_rule(request: RuleRequest):
+    def create_classification_rule(request: RuleRequest, http_request: Request):
+        service = classification_rule_management_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.classification_rule_management_service(
+                get_authenticated_principal(http_request)
+            )
         name = request.name.strip()
         if not name:
             raise HTTPException(status_code=400, detail="Informe o nome da regra")
         conditions = rule_conditions_from_request(request)
         try:
-            change = classification_rule_management_service.create(
+            change = service.create(
                 name=name,
                 conditions=conditions,
                 expense_category=request.expense_category,
@@ -859,8 +867,17 @@ def create_app(
         }
 
     @app.put("/api/classification-rules/{rule_id}")
-    def update_classification_rule(rule_id: str, request: RuleRequest):
-        previous = classification_rule_management_service.get(rule_id)
+    def update_classification_rule(
+        rule_id: str,
+        request: RuleRequest,
+        http_request: Request,
+    ):
+        service = classification_rule_management_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.classification_rule_management_service(
+                get_authenticated_principal(http_request)
+            )
+        previous = service.get(rule_id)
         if previous is None:
             raise HTTPException(status_code=404, detail="Regra não encontrada")
         name = request.name.strip()
@@ -868,7 +885,7 @@ def create_app(
             raise HTTPException(status_code=400, detail="Informe o nome da regra")
         conditions = rule_conditions_from_request(request)
         try:
-            change = classification_rule_management_service.update(
+            change = service.update(
                 previous,
                 name=name,
                 conditions=conditions,
@@ -881,17 +898,27 @@ def create_app(
         return {"rule": change.rule.__dict__, "affected": change.affected, "updated": True}
 
     @app.delete("/api/classification-rules/{rule_id}")
-    def delete_classification_rule(rule_id: str):
+    def delete_classification_rule(rule_id: str, request: Request):
+        service = classification_rule_management_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.classification_rule_management_service(
+                get_authenticated_principal(request)
+            )
         try:
-            affected = classification_rule_management_service.delete(rule_id)
+            affected = service.delete(rule_id)
         except ClassificationRuleNotFound as exc:
             raise HTTPException(status_code=404, detail="Regra não encontrada") from exc
         return {"status": "deleted", "affected": affected}
 
     @app.get("/api/exclusion-rules")
-    def exclusion_rules():
+    def exclusion_rules(request: Request):
+        service = exclusion_rule_management_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.exclusion_rule_management_service(
+                get_authenticated_principal(request)
+            )
         return {
-            "items": [rule.__dict__ for rule in exclusion_rule_management_service.list()],
+            "items": [rule.__dict__ for rule in service.list()],
             "system_items": [
                 {
                     "id": "system-self-transfer",
@@ -917,22 +944,36 @@ def create_app(
         return name, conditions
 
     @app.post("/api/exclusion-rules")
-    def create_exclusion_rule(request: ExclusionRuleRequest):
+    def create_exclusion_rule(request: ExclusionRuleRequest, http_request: Request):
+        service = exclusion_rule_management_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.exclusion_rule_management_service(
+                get_authenticated_principal(http_request)
+            )
         name, conditions = exclusion_rule_payload(request)
         try:
-            change = exclusion_rule_management_service.create(name=name, conditions=conditions)
+            change = service.create(name=name, conditions=conditions)
         except InvalidExclusionRule as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"rule": change.rule.__dict__, "affected": change.affected}
 
     @app.put("/api/exclusion-rules/{rule_id}")
-    def update_exclusion_rule(rule_id: str, request: ExclusionRuleRequest):
-        previous = exclusion_rule_management_service.get(rule_id)
+    def update_exclusion_rule(
+        rule_id: str,
+        request: ExclusionRuleRequest,
+        http_request: Request,
+    ):
+        service = exclusion_rule_management_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.exclusion_rule_management_service(
+                get_authenticated_principal(http_request)
+            )
+        previous = service.get(rule_id)
         if previous is None:
             raise HTTPException(status_code=404, detail="Regra não encontrada")
         name, conditions = exclusion_rule_payload(request)
         try:
-            change = exclusion_rule_management_service.update(
+            change = service.update(
                 previous,
                 name=name,
                 conditions=conditions,
@@ -942,9 +983,14 @@ def create_app(
         return {"rule": change.rule.__dict__, "affected": change.affected}
 
     @app.delete("/api/exclusion-rules/{rule_id}")
-    def delete_exclusion_rule(rule_id: str):
+    def delete_exclusion_rule(rule_id: str, request: Request):
+        service = exclusion_rule_management_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.exclusion_rule_management_service(
+                get_authenticated_principal(request)
+            )
         try:
-            affected = exclusion_rule_management_service.delete(rule_id)
+            affected = service.delete(rule_id)
         except ExclusionRuleNotFound as exc:
             raise HTTPException(status_code=404, detail="Regra não encontrada") from exc
         return {"status": "deleted", "affected": affected}

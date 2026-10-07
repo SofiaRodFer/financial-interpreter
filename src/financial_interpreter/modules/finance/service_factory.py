@@ -8,6 +8,8 @@ from .classification import (
     TransactionClassificationService,
     TransactionClassificationStageService,
 )
+from .exclusion_rule_management import ExclusionRuleManagementService
+from .rule_management import ClassificationRuleManagementService
 from .transaction_detail import TransactionDetailService
 from .transaction_lifecycle import TransactionLifecycleService
 from .transaction_listing import TransactionListingService
@@ -55,3 +57,13 @@ class FinanceServiceFactory(Protocol):
         self,
         principal: AuthenticatedPrincipal,
     ) -> TransactionLifecycleService: ...
+
+    def classification_rule_management_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> ClassificationRuleManagementService: ...
+
+    def exclusion_rule_management_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> ExclusionRuleManagementService: ...

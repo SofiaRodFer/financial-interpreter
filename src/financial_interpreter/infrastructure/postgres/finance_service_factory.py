@@ -6,6 +6,10 @@ from ...modules.finance.classification import (
     TransactionClassificationService,
     TransactionClassificationStageService,
 )
+from ...modules.finance.exclusion_rule_management import ExclusionRuleManagementService
+from ...modules.finance.rule_application import TransactionRuleApplicationService
+from ...modules.finance.rule_management import ClassificationRuleManagementService
+from ...modules.finance.rule_reapplication import TransactionRuleReapplicationService
 from ...modules.finance.service_factory import FinanceServiceFactory
 from ...modules.finance.transaction_detail import TransactionDetailService
 from ...modules.finance.transaction_lifecycle import TransactionLifecycleService
@@ -15,6 +19,7 @@ from .account_alias import PostgresAccountAliasRepository
 from .session import PostgresDatabase
 from .transaction_decisions import PostgresTransactionDecisionRepository
 from .transaction_listing import PostgresTransactionListingRepository
+from .transaction_rules import PostgresTransactionRuleRepository
 from .transaction_tags import PostgresTransactionTagRepository
 
 
@@ -108,3 +113,31 @@ class PostgresFinanceServiceFactory(FinanceServiceFactory):
                 principal.owner_id,
             )
         )
+
+    def classification_rule_management_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> ClassificationRuleManagementService:
+        owner_id = principal.owner_id
+        repository = PostgresTransactionRuleRepository(self._database, owner_id)
+        reapplication = TransactionRuleReapplicationService(
+            PostgresTransactionDecisionRepository(self._database, owner_id),
+            TransactionRuleApplicationService(repository),
+        )
+        return ClassificationRuleManagementService(
+            repository,
+            self._category_catalog,
+            reapplication,
+        )
+
+    def exclusion_rule_management_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> ExclusionRuleManagementService:
+        owner_id = principal.owner_id
+        repository = PostgresTransactionRuleRepository(self._database, owner_id)
+        reapplication = TransactionRuleReapplicationService(
+            PostgresTransactionDecisionRepository(self._database, owner_id),
+            TransactionRuleApplicationService(repository),
+        )
+        return ExclusionRuleManagementService(repository, reapplication)

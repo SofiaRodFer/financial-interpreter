@@ -971,7 +971,8 @@ class WebTests(unittest.TestCase):
                     expense_category="Despesas variáveis",
                     transaction_category="Alimentação",
                     transaction_subcategory="Supermercado",
-                )
+                ),
+                http_request=local_request(),
             )
             list_rules_endpoint = next(
                 route.endpoint
@@ -980,7 +981,7 @@ class WebTests(unittest.TestCase):
                 and "GET" in (route.methods or set())
             )
             self.assertEqual(
-                list_rules_endpoint()["items"],
+                list_rules_endpoint(request=local_request())["items"],
                 [created["rule"]],
             )
             duplicate = endpoints["/api/classification-rules"](
@@ -991,7 +992,8 @@ class WebTests(unittest.TestCase):
                     expense_category="Despesas variáveis",
                     transaction_category="Alimentação",
                     transaction_subcategory="Supermercado",
-                )
+                ),
+                http_request=local_request(),
             )
             self.assertFalse(duplicate["created"])
 
@@ -1013,6 +1015,7 @@ class WebTests(unittest.TestCase):
                     transaction_category="Alimentação",
                     transaction_subcategory="Supermercado",
                 ),
+                http_request=local_request(),
             )
             self.assertTrue(updated["updated"])
             self.assertEqual(len(store.list_rules()[0].conditions), 2)
@@ -1038,7 +1041,9 @@ class WebTests(unittest.TestCase):
             )
             self.assertTrue(store.get("tx-manual").exportable)
 
-            endpoints["/api/classification-rules/{rule_id}"](created["rule"]["id"])
+            endpoints["/api/classification-rules/{rule_id}"](
+                created["rule"]["id"], request=local_request()
+            )
             self.assertIsNone(store.get("tx-rule").classification_origin)
 
     def test_manual_templates_and_category_are_available_to_manual_entries(self):

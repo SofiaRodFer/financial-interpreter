@@ -349,6 +349,8 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
     database = PostgresDatabase(connection_string)
     account_id = f"fi-list-account-{uuid4().hex}"
     transaction_ids = [f"fi-list-{index}-{uuid4().hex}" for index in range(7)]
+    classification_rule_ids: list[str] = []
+    exclusion_rule_ids: list[str] = []
     date_in_range = date(2026, 2, 1)
     entries = [
         (
@@ -687,6 +689,126 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
             assert restored["excluded"] is False
             assert restored["status"] == "pending"
 
+            def api_endpoint(path: str, method: str):
+                return next(
+                    route.endpoint
+                    for route in api.routes
+                    if getattr(route, "path", None) == path
+                    and method in (getattr(route, "methods", None) or set())
+                )
+
+            rule_payload = SimpleNamespace(
+                name="Regra sintética API",
+                conditions=[
+                    SimpleNamespace(match_type="contains", pattern="__never_match__")
+                ],
+                expense_category=expense_category,
+                transaction_category=transaction_category,
+                transaction_subcategory=subcategory,
+            )
+            created_classification_rule = api_endpoint(
+                "/api/classification-rules", "POST"
+            )(
+                rule_payload,
+                http_request=owner_request,
+            )
+            classification_rule_id = created_classification_rule["rule"]["id"]
+            classification_rule_ids.append(classification_rule_id)
+            assert created_classification_rule["created"] is True
+            assert created_classification_rule["affected"] == 0
+            classification_rules_for_owner = api_endpoint(
+                "/api/classification-rules", "GET"
+            )(request=owner_request)["items"]
+            assert any(
+                item["id"] == classification_rule_id
+                for item in classification_rules_for_owner
+            )
+            rules_for_other_owner = api_endpoint(
+                "/api/classification-rules", "GET"
+            )(
+                request=SimpleNamespace(
+                    state=SimpleNamespace(principal=AuthenticatedPrincipal(OWNER_B))
+                )
+            )["items"]
+            assert not any(
+                item["id"] == classification_rule_id for item in rules_for_other_owner
+            )
+            with pytest.raises(HTTPException) as rule_not_found:
+                api_endpoint("/api/classification-rules/{rule_id}", "DELETE")(
+                    classification_rule_id,
+                    request=SimpleNamespace(
+                        state=SimpleNamespace(principal=AuthenticatedPrincipal(OWNER_B))
+                    ),
+                )
+            assert rule_not_found.value.status_code == 404
+            updated_classification_rule = api_endpoint(
+                "/api/classification-rules/{rule_id}", "PUT"
+            )(
+                classification_rule_id,
+                SimpleNamespace(
+                    name="Regra sintética API atualizada",
+                    conditions=rule_payload.conditions,
+                    expense_category=expense_category,
+                    transaction_category=transaction_category,
+                    transaction_subcategory=subcategory,
+                ),
+                http_request=owner_request,
+            )
+            assert updated_classification_rule["updated"] is True
+            deleted_classification_rule = api_endpoint(
+                "/api/classification-rules/{rule_id}", "DELETE"
+            )(
+                classification_rule_id,
+                request=owner_request,
+            )
+            assert deleted_classification_rule["status"] == "deleted"
+
+            exclusion_payload = SimpleNamespace(
+                name="Exclusão sintética API",
+                conditions=[
+                    {"match_type": "contains", "pattern": "__never_match__"}
+                ],
+            )
+            created_exclusion_rule = api_endpoint("/api/exclusion-rules", "POST")(
+                exclusion_payload,
+                http_request=owner_request,
+            )
+            exclusion_rule_id = created_exclusion_rule["rule"]["id"]
+            exclusion_rule_ids.append(exclusion_rule_id)
+            assert created_exclusion_rule["affected"] == 0
+            exclusion_rules_for_owner = api_endpoint(
+                "/api/exclusion-rules", "GET"
+            )(request=owner_request)["items"]
+            assert any(
+                item["id"] == exclusion_rule_id for item in exclusion_rules_for_owner
+            )
+            rules_for_other_owner = api_endpoint("/api/exclusion-rules", "GET")(
+                request=SimpleNamespace(
+                    state=SimpleNamespace(principal=AuthenticatedPrincipal(OWNER_B))
+                )
+            )["items"]
+            assert not any(
+                item["id"] == exclusion_rule_id for item in rules_for_other_owner
+            )
+            updated_exclusion_rule = api_endpoint(
+                "/api/exclusion-rules/{rule_id}", "PUT"
+            )(
+                exclusion_rule_id,
+                SimpleNamespace(
+                    name="Exclusão sintética API atualizada",
+                    conditions=exclusion_payload.conditions,
+                ),
+                http_request=owner_request,
+            )
+            assert updated_exclusion_rule["rule"]["id"] == exclusion_rule_id
+            deleted_exclusion_rule = api_endpoint(
+                "/api/exclusion-rules/{rule_id}", "DELETE"
+            )(
+                exclusion_rule_id,
+                request=owner_request,
+            )
+            assert deleted_exclusion_rule["status"] == "deleted"
+
         other_owner_repository = PostgresTransactionListingRepository(database, OWNER_B)
         assert other_owner_repository.list(date_in_range, date_in_range) == []
         assert other_owner_repository.list_accounts() == []
@@ -696,6 +818,18 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
         assert other_owner_listing == []
     finally:
         with database.owner_transaction(OWNER_A) as connection:
+            for rule_id in classification_rule_ids:
+                connection.execute(
+                    "DELETE FROM finance.classification_rules "
+                    "WHERE owner_id = %s AND id = %s",
+                    (OWNER_A, rule_id),
+                )
+            for rule_id in exclusion_rule_ids:
+                connection.execute(
+                    "DELETE FROM finance.exclusion_rules "
+                    "WHERE owner_id = %s AND id = %s",
+                    (OWNER_A, rule_id),
+                )
             connection.execute(
                 "DELETE FROM finance.transaction_tags "
                 "WHERE owner_id = %s AND transaction_id = ANY(%s)",
