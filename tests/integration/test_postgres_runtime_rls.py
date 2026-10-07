@@ -539,6 +539,38 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
             )
             assert other_accounts_response == {"items": []}
 
+            analysis_endpoint = next(
+                route.endpoint
+                for route in api.routes
+                if getattr(route, "path", None) == "/api/analysis"
+                and "GET" in (getattr(route, "methods", None) or set())
+            )
+            analysis_response = analysis_endpoint(
+                request=SimpleNamespace(
+                    state=SimpleNamespace(principal=AuthenticatedPrincipal(OWNER_A))
+                ),
+                start=date_in_range,
+                end=date_in_range,
+                compare_start=None,
+                compare_end=None,
+            )
+            assert (
+                analysis_response["current"]["summary"]["income_total"] == "50.50"
+            )
+            other_analysis_response = analysis_endpoint(
+                request=SimpleNamespace(
+                    state=SimpleNamespace(principal=AuthenticatedPrincipal(OWNER_B))
+                ),
+                start=date_in_range,
+                end=date_in_range,
+                compare_start=None,
+                compare_end=None,
+            )
+            assert (
+                other_analysis_response["current"]["summary"]["transaction_count"]
+                == 0
+            )
+
             detail_endpoint = next(
                 route.endpoint
                 for route in api.routes

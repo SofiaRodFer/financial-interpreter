@@ -11,6 +11,7 @@ from ...modules.finance.rule_application import TransactionRuleApplicationServic
 from ...modules.finance.rule_management import ClassificationRuleManagementService
 from ...modules.finance.rule_reapplication import TransactionRuleReapplicationService
 from ...modules.finance.service_factory import FinanceServiceFactory
+from ...modules.finance.transaction_analysis import TransactionAnalysisService
 from ...modules.finance.transaction_composition import TransactionCompositionService
 from ...modules.finance.transaction_detail import TransactionDetailService
 from ...modules.finance.transaction_lifecycle import TransactionLifecycleService
@@ -18,6 +19,7 @@ from ...modules.finance.transaction_listing import TransactionListingService
 from ...modules.finance.transaction_tags import TransactionTagService
 from .account_alias import PostgresAccountAliasRepository
 from .session import PostgresDatabase
+from .transaction_analysis import PostgresTransactionAnalysisRepository
 from .transaction_composition import PostgresTransactionCompositionRepository
 from .transaction_decisions import PostgresTransactionDecisionRepository
 from .transaction_listing import PostgresTransactionListingRepository
@@ -150,6 +152,17 @@ class PostgresFinanceServiceFactory(FinanceServiceFactory):
     ) -> TransactionCompositionService:
         return TransactionCompositionService(
             PostgresTransactionCompositionRepository(
+                self._database,
+                principal.owner_id,
+            )
+        )
+
+    def transaction_analysis_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> TransactionAnalysisService:
+        return TransactionAnalysisService(
+            PostgresTransactionAnalysisRepository(
                 self._database,
                 principal.owner_id,
             )

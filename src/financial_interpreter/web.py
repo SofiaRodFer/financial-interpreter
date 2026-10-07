@@ -809,13 +809,19 @@ def create_app(
 
     @app.get("/api/analysis")
     def analysis(
+        request: Request,
         start: date | None = Query(default=None),
         end: date | None = Query(default=None),
         compare_start: date | None = Query(default=None),
         compare_end: date | None = Query(default=None),
     ):
+        service = transaction_analysis_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.transaction_analysis_service(
+                get_authenticated_principal(request)
+            )
         try:
-            return transaction_analysis_service.analyze(
+            return service.analyze(
                 start=start,
                 end=end,
                 compare_start=compare_start,
