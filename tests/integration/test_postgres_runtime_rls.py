@@ -7,7 +7,11 @@ from uuid import UUID, uuid4
 import pytest
 from dotenv import dotenv_values
 
+from financial_interpreter.infrastructure.postgres.account_alias import (
+    PostgresAccountAliasRepository,
+)
 from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
+from financial_interpreter.modules.finance.account_alias import AccountAliasService
 
 pytestmark = pytest.mark.integration
 
@@ -40,7 +44,9 @@ def test_runtime_role_observes_owner_rls_and_rolls_back_synthetic_row(
     domain: str,
 ):
     if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
-        pytest.skip("Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes")
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
 
     connection_string = _configured_dsn(dsn_variable)
     if not connection_string:
@@ -114,19 +120,28 @@ def test_runtime_role_observes_owner_rls_and_rolls_back_synthetic_row(
                 "SELECT set_config('app.owner_id', %s, true)",
                 (str(OWNER_B),),
             )
-            assert connection.execute(
-                f"SELECT count(*) FROM {table} WHERE {key_column} = %s",
-                (probe_id,),
-            ).fetchone()[0] == 0
-            assert connection.execute(
-                f"UPDATE {table} SET {value_column} = {value_column} "
-                f"WHERE {key_column} = %s",
-                (probe_id,),
-            ).rowcount == 0
-            assert connection.execute(
-                f"DELETE FROM {table} WHERE {key_column} = %s",
-                (probe_id,),
-            ).rowcount == 0
+            assert (
+                connection.execute(
+                    f"SELECT count(*) FROM {table} WHERE {key_column} = %s",
+                    (probe_id,),
+                ).fetchone()[0]
+                == 0
+            )
+            assert (
+                connection.execute(
+                    f"UPDATE {table} SET {value_column} = {value_column} "
+                    f"WHERE {key_column} = %s",
+                    (probe_id,),
+                ).rowcount
+                == 0
+            )
+            assert (
+                connection.execute(
+                    f"DELETE FROM {table} WHERE {key_column} = %s",
+                    (probe_id,),
+                ).rowcount
+                == 0
+            )
 
             connection.execute(
                 "SELECT set_config('app.owner_id', %s, true)",
@@ -136,13 +151,62 @@ def test_runtime_role_observes_owner_rls_and_rolls_back_synthetic_row(
                 f"SELECT {value_column} FROM {table} WHERE {key_column} = %s",
                 (probe_id,),
             ).fetchone()[0]
-            assert owner_value == (Decimal("12.34") if domain == "finance" else "application/pdf")
+            assert owner_value == (
+                Decimal("12.34") if domain == "finance" else "application/pdf"
+            )
             raise _RollbackProbe
     except _RollbackProbe:
         pass
 
     with database.owner_transaction(OWNER_A) as connection:
-        assert connection.execute(
-            f"SELECT count(*) FROM {table} WHERE {key_column} = %s",
-            (probe_id,),
-        ).fetchone()[0] == 0
+        assert (
+            connection.execute(
+                f"SELECT count(*) FROM {table} WHERE {key_column} = %s",
+                (probe_id,),
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def test_account_alias_use_case_runs_on_postgres_and_scopes_by_owner():
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+
+    connection_string = _configured_dsn("FINANCE_POSTGRES_TEST_DSN")
+    if not connection_string:
+        pytest.skip("FINANCE_POSTGRES_TEST_DSN is not configured")
+
+    database = PostgresDatabase(connection_string)
+    account_id = f"fi-alias-probe-{uuid4().hex}"
+    repository = PostgresAccountAliasRepository(database, OWNER_A)
+    service = AccountAliasService(repository)
+
+    try:
+        account = service.update(account_id, "  Conta sintética  ")
+        assert account["account_id"] == account_id
+        assert account["source"] == "local"
+        assert account["alias"] == "Conta sintética"
+        assert account["raw"] == {}
+
+        other_owner_repository = PostgresAccountAliasRepository(database, OWNER_B)
+        assert other_owner_repository.get_account(account_id) is None
+
+        account = service.update(account_id, "   ")
+        assert account["alias"] is None
+    finally:
+        with database.owner_transaction(OWNER_A) as connection:
+            connection.execute(
+                "DELETE FROM finance.accounts WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, account_id),
+            )
+
+    with database.owner_transaction(OWNER_A) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.accounts WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, account_id),
+            ).fetchone()[0]
+            == 0
+        )
