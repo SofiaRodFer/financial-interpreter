@@ -13,7 +13,9 @@ from .exclusion_rule_management import ExclusionRuleManagementService
 from .historical_entries import HistoricalEntriesService
 from .manual_template_management import ManualTemplateManagementService
 from .manual_transaction import ManualTransactionService
+from .ports import GoogleSheetsHistoryReader
 from .rule_management import ClassificationRuleManagementService
+from .sheet_history_import import GoogleSheetHistoryImportService
 from .transaction_analysis import TransactionAnalysisService
 from .transaction_composition import TransactionCompositionService
 from .transaction_detail import TransactionDetailService
@@ -45,6 +47,12 @@ class FinanceServiceFactory(Protocol):
         self,
         principal: AuthenticatedPrincipal,
     ) -> HistoricalEntriesService: ...
+
+    def sheet_history_import_service(
+        self,
+        principal: AuthenticatedPrincipal,
+        sheets: GoogleSheetsHistoryReader,
+    ) -> GoogleSheetHistoryImportService: ...
 
     def transaction_detail(
         self,

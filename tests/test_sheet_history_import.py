@@ -92,7 +92,10 @@ def test_history_import_route_keeps_config_defaults_and_response_shape(tmp_path)
         if getattr(route, "path", None) == "/api/import/google-sheet-history"
     )
 
-    result = endpoint(SimpleNamespace(worksheet=None, year=None))
+    result = endpoint(
+        SimpleNamespace(worksheet=None, year=None),
+        http_request=SimpleNamespace(state=SimpleNamespace()),
+    )
 
     assert reader.calls == [("Planilha de teste", 2025)]
     assert result["status"] == "imported"

@@ -16,10 +16,12 @@ from ...modules.finance.manual_template_management import (
     ManualTemplateManagementService,
 )
 from ...modules.finance.manual_transaction import ManualTransactionService
+from ...modules.finance.ports import GoogleSheetsHistoryReader
 from ...modules.finance.rule_application import TransactionRuleApplicationService
 from ...modules.finance.rule_management import ClassificationRuleManagementService
 from ...modules.finance.rule_reapplication import TransactionRuleReapplicationService
 from ...modules.finance.service_factory import FinanceServiceFactory
+from ...modules.finance.sheet_history_import import GoogleSheetHistoryImportService
 from ...modules.finance.transaction_analysis import TransactionAnalysisService
 from ...modules.finance.transaction_composition import TransactionCompositionService
 from ...modules.finance.transaction_detail import TransactionDetailService
@@ -34,6 +36,7 @@ from .historical_entries import PostgresHistoricalEntriesRepository
 from .manual_templates import PostgresManualTemplateRepository
 from .manual_transactions import PostgresManualTransactionRepository
 from .session import PostgresDatabase
+from .sheet_history_import import PostgresHistoricalSheetImportRepository
 from .transaction_analysis import PostgresTransactionAnalysisRepository
 from .transaction_composition import PostgresTransactionCompositionRepository
 from .transaction_decisions import PostgresTransactionDecisionRepository
@@ -92,6 +95,19 @@ class PostgresFinanceServiceFactory(FinanceServiceFactory):
                 self._database,
                 principal.owner_id,
             )
+        )
+
+    def sheet_history_import_service(
+        self,
+        principal: AuthenticatedPrincipal,
+        sheets: GoogleSheetsHistoryReader,
+    ) -> GoogleSheetHistoryImportService:
+        return GoogleSheetHistoryImportService(
+            PostgresHistoricalSheetImportRepository(
+                self._database,
+                principal.owner_id,
+            ),
+            sheets,
         )
 
     def transaction_detail(

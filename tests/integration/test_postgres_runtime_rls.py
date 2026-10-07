@@ -1587,12 +1587,11 @@ def test_historical_entries_api_reads_only_authenticated_owner():
         formula="=125.7",
         effective_cell_value=Decimal("125.70"),
     )
-    writer = PostgresHistoricalSheetImportRepository(database, owner_id)
-    assert writer.sync_historical_entries([entry]) == {
-        "inserted": 1,
-        "updated": 0,
-        "removed": 0,
-    }
+    class SyntheticHistoryReader:
+        def read_history(self, *, worksheet: str, year: int) -> HistoryParseResult:
+            assert worksheet == "Histórico API sintético"
+            assert year == 2026
+            return HistoryParseResult(entries=(entry,), issues=())
 
     factory = PostgresFinanceServiceFactory(database, load_category_catalog())
     with TemporaryDirectory() as app_data_dir:
@@ -1602,8 +1601,14 @@ def test_historical_entries_api_reads_only_authenticated_owner():
                 auth_verifier=object(),
                 finance_service_factory=factory,
                 pluggy_connector=object(),
+                sheets_client=SyntheticHistoryReader(),
                 secret_store=MemorySecretStore(),
             )
+        import_endpoint = next(
+            route.endpoint
+            for route in app.routes
+            if getattr(route, "path", None) == "/api/import/google-sheet-history"
+        )
         endpoint = next(
             route.endpoint
             for route in app.routes
@@ -1613,6 +1618,13 @@ def test_historical_entries_api_reads_only_authenticated_owner():
         try:
             owner_request = SimpleNamespace(
                 state=SimpleNamespace(principal=AuthenticatedPrincipal(owner_id))
+            )
+            import_result = import_endpoint(
+                SimpleNamespace(
+                    worksheet="Histórico API sintético",
+                    year=2026,
+                ),
+                http_request=owner_request,
             )
             owner_result = endpoint(
                 request=owner_request,
@@ -1634,6 +1646,8 @@ def test_historical_entries_api_reads_only_authenticated_owner():
                 source_document_id=document_id,
             )
             assert owner_result["items"] == [entry.as_dict()]
+            assert import_result["status"] == "imported"
+            assert import_result["summary"]["inserted"] == 1
             assert len(all_owner_entries) == 1
             assert filtered_empty == {"items": []}
             assert other_result == {"items": []}

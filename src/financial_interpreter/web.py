@@ -638,19 +638,25 @@ def create_app(
             raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     @app.post("/api/import/google-sheet-history")
-    def import_google_sheet_history(request: HistoryImportRequest):
+    def import_google_sheet_history(
+        request: HistoryImportRequest,
+        http_request: Request,
+    ):
         if sheets_client is None:
             raise HTTPException(
                 status_code=503,
                 detail="Google Sheets ainda não está configurado. Defina GOOGLE_SHEETS_ID.",
-            )
+        )
         worksheet = request.worksheet or getattr(settings, "historical_worksheet", "Listas de itens")
         year = request.year or getattr(settings, "historical_year", 2026)
-        try:
-            imported = GoogleSheetHistoryImportService(store, sheets_client).import_history(
-                worksheet=worksheet,
-                year=year,
+        service = GoogleSheetHistoryImportService(store, sheets_client)
+        if finance_service_factory is not None:
+            service = finance_service_factory.sheet_history_import_service(
+                get_authenticated_principal(http_request),
+                sheets_client,
             )
+        try:
+            imported = service.import_history(worksheet=worksheet, year=year)
         except Exception as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         parsed = imported.parsed
