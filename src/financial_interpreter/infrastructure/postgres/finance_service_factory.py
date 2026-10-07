@@ -11,6 +11,7 @@ from ...modules.finance.classification import (
 )
 from ...modules.finance.csv_import import TransactionCSVImportService
 from ...modules.finance.exclusion_rule_management import ExclusionRuleManagementService
+from ...modules.finance.historical_entries import HistoricalEntriesService
 from ...modules.finance.manual_template_management import (
     ManualTemplateManagementService,
 )
@@ -29,6 +30,7 @@ from ...modules.finance.transaction_sync import TransactionSyncService
 from ...modules.finance.transaction_tags import TransactionTagService
 from .account_alias import PostgresAccountAliasRepository
 from .csv_import import PostgresCSVTransactionImportRepository
+from .historical_entries import PostgresHistoricalEntriesRepository
 from .manual_templates import PostgresManualTemplateRepository
 from .manual_transactions import PostgresManualTransactionRepository
 from .session import PostgresDatabase
@@ -76,6 +78,17 @@ class PostgresFinanceServiceFactory(FinanceServiceFactory):
     ) -> TransactionHealthService:
         return TransactionHealthService(
             PostgresTransactionListingRepository(
+                self._database,
+                principal.owner_id,
+            )
+        )
+
+    def historical_entries_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> HistoricalEntriesService:
+        return HistoricalEntriesService(
+            PostgresHistoricalEntriesRepository(
                 self._database,
                 principal.owner_id,
             )

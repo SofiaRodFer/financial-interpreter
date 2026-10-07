@@ -10,6 +10,7 @@ from .classification import (
 )
 from .csv_import import TransactionCSVImportService
 from .exclusion_rule_management import ExclusionRuleManagementService
+from .historical_entries import HistoricalEntriesService
 from .manual_template_management import ManualTemplateManagementService
 from .manual_transaction import ManualTransactionService
 from .rule_management import ClassificationRuleManagementService
@@ -39,6 +40,11 @@ class FinanceServiceFactory(Protocol):
         self,
         principal: AuthenticatedPrincipal,
     ) -> TransactionHealthService: ...
+
+    def historical_entries_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> HistoricalEntriesService: ...
 
     def transaction_detail(
         self,

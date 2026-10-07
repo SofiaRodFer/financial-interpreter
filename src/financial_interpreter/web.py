@@ -56,6 +56,7 @@ from .modules.finance.exclusion_rule_management import (
     ExclusionRuleNotFound,
     InvalidExclusionRule,
 )
+from .modules.finance.historical_entries import HistoricalEntriesService
 from .modules.finance.legacy_classification_repair import (
     LegacyManualClassificationRepairService,
 )
@@ -694,8 +695,16 @@ def create_app(
         }
 
     @app.get("/api/historical-entries")
-    def historical_entries(source_document_id: str | None = Query(default=None)):
-        return {"items": store.list_historical_entries(source_document_id)}
+    def historical_entries(
+        request: Request,
+        source_document_id: str | None = Query(default=None),
+    ):
+        service = HistoricalEntriesService(store)
+        if finance_service_factory is not None:
+            service = finance_service_factory.historical_entries_service(
+                get_authenticated_principal(request)
+            )
+        return {"items": service.list(source_document_id)}
 
     @app.middleware("http")
     async def disable_ui_cache(request, call_next):

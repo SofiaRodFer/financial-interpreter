@@ -222,6 +222,14 @@ class HistoricalSheetImportRepository(Protocol):
     ) -> dict[str, int]: ...
 
 
+class HistoricalEntriesRepository(Protocol):
+    """Lists persisted historical-sheet rows for one owner."""
+
+    def list_historical_entries(
+        self, source_document_id: str | None = None
+    ) -> list[dict[str, Any]]: ...
+
+
 class GoogleSheetsHistoryReader(Protocol):
     """Reads and parses the configured historical worksheet."""
 

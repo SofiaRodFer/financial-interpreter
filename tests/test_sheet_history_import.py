@@ -3,6 +3,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from financial_interpreter.config import Settings
+from financial_interpreter.modules.finance.historical_entries import (
+    HistoricalEntriesService,
+)
 from financial_interpreter.modules.finance.sheet_history_import import (
     GoogleSheetHistoryImportService,
 )
@@ -63,6 +66,9 @@ def test_import_service_persists_and_reimports_entries_idempotently(tmp_path):
     assert first.persistence == {"inserted": 1, "updated": 0, "removed": 0}
     assert second.persistence == {"inserted": 0, "updated": 1, "removed": 0}
     assert store.list_historical_entries("test-spreadsheet")[0]["amount"] == "243.00"
+    assert HistoricalEntriesService(store).list("test-spreadsheet")[0]["amount"] == (
+        "243.00"
+    )
 
 
 def test_history_import_route_keeps_config_defaults_and_response_shape(tmp_path):
@@ -100,3 +106,13 @@ def test_history_import_route_keeps_config_defaults_and_response_shape(tmp_path)
         "removed": 0,
     }
     assert result["issues"][0]["source_cell"] == "F2"
+    entries_endpoint = next(
+        route.endpoint
+        for route in app.routes
+        if getattr(route, "path", None) == "/api/historical-entries"
+    )
+    entries = entries_endpoint(
+        request=SimpleNamespace(state=SimpleNamespace()),
+        source_document_id="test-spreadsheet",
+    )
+    assert entries["items"] == store.list_historical_entries("test-spreadsheet")

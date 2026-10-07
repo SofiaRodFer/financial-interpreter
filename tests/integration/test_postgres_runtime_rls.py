@@ -1558,6 +1558,104 @@ def test_postgres_sheets_history_import_updates_and_removes_document_snapshot():
         )
 
 
+def test_historical_entries_api_reads_only_authenticated_owner():
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+
+    connection_string = _configured_dsn("FINANCE_POSTGRES_TEST_DSN")
+    if not connection_string:
+        pytest.skip("FINANCE_POSTGRES_TEST_DSN is not configured")
+
+    database = PostgresDatabase(connection_string)
+    owner_id = uuid4()
+    other_owner_id = uuid4()
+    document_id = f"fi-history-api-{uuid4().hex}"
+    entry = HistoricalEntry(
+        source_document_id=document_id,
+        source_sheet_id=f"fi-sheet-{uuid4().hex}",
+        source_sheet_name="Histórico API sintético",
+        source_cell="C8",
+        period="2026-05",
+        date_precision="month",
+        expense_category="Despesas fixas",
+        transaction_category="Habitação",
+        transaction_subcategory="Energia elétrica",
+        component_index=0,
+        amount=Decimal("125.70"),
+        formula="=125.7",
+        effective_cell_value=Decimal("125.70"),
+    )
+    writer = PostgresHistoricalSheetImportRepository(database, owner_id)
+    assert writer.sync_historical_entries([entry]) == {
+        "inserted": 1,
+        "updated": 0,
+        "removed": 0,
+    }
+
+    factory = PostgresFinanceServiceFactory(database, load_category_catalog())
+    with TemporaryDirectory() as app_data_dir:
+        settings = Settings(database_path=Path(app_data_dir) / "synthetic.sqlite3")
+        with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            app = create_app(
+                auth_verifier=object(),
+                finance_service_factory=factory,
+                pluggy_connector=object(),
+                secret_store=MemorySecretStore(),
+            )
+        endpoint = next(
+            route.endpoint
+            for route in app.routes
+            if getattr(route, "path", None) == "/api/historical-entries"
+        )
+
+        try:
+            owner_request = SimpleNamespace(
+                state=SimpleNamespace(principal=AuthenticatedPrincipal(owner_id))
+            )
+            owner_result = endpoint(
+                request=owner_request,
+                source_document_id=document_id,
+            )
+            all_owner_entries = factory.historical_entries_service(
+                AuthenticatedPrincipal(owner_id)
+            ).list()
+            filtered_empty = endpoint(
+                request=owner_request,
+                source_document_id=f"missing-{document_id}",
+            )
+            other_result = endpoint(
+                request=SimpleNamespace(
+                    state=SimpleNamespace(
+                        principal=AuthenticatedPrincipal(other_owner_id)
+                    )
+                ),
+                source_document_id=document_id,
+            )
+            assert owner_result["items"] == [entry.as_dict()]
+            assert len(all_owner_entries) == 1
+            assert filtered_empty == {"items": []}
+            assert other_result == {"items": []}
+        finally:
+            with database.owner_transaction(owner_id) as connection:
+                connection.execute(
+                    "DELETE FROM finance.historical_entries "
+                    "WHERE owner_id = %s AND source_document_id = %s",
+                    (owner_id, document_id),
+                )
+
+    with database.owner_transaction(owner_id) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.historical_entries "
+                "WHERE owner_id = %s AND source_document_id = %s",
+                (owner_id, document_id),
+            ).fetchone()[0]
+            == 0
+        )
+
+
 def test_postgres_csv_import_is_idempotent_and_preserves_manual_classification():
     if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
         pytest.skip(
