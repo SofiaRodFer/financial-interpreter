@@ -21,6 +21,9 @@ from financial_interpreter.infrastructure.postgres.account_alias import (
 from financial_interpreter.infrastructure.postgres.account_persistence import (
     PostgresAccountPersistenceRepository,
 )
+from financial_interpreter.infrastructure.postgres.csv_import import (
+    PostgresCSVTransactionImportRepository,
+)
 from financial_interpreter.infrastructure.postgres.manual_templates import (
     PostgresManualTemplateRepository,
 )
@@ -64,6 +67,10 @@ from financial_interpreter.modules.finance.category_path import (
 )
 from financial_interpreter.modules.finance.classification import (
     TransactionClassificationService,
+)
+from financial_interpreter.modules.finance.csv_import import (
+    CSVImportFile,
+    TransactionCSVImportService,
 )
 from financial_interpreter.modules.finance.exclusion_rule_management import (
     ExclusionRuleManagementService,
@@ -603,6 +610,117 @@ def test_postgres_sheets_history_import_updates_and_removes_document_snapshot():
                 "SELECT count(*) FROM finance.historical_entries "
                 "WHERE owner_id = %s AND source_document_id = %s",
                 (OWNER_A, document_id),
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def test_postgres_csv_import_is_idempotent_and_preserves_manual_classification():
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+
+    connection_string = _configured_dsn("FINANCE_POSTGRES_TEST_DSN")
+    if not connection_string:
+        pytest.skip("FINANCE_POSTGRES_TEST_DSN is not configured")
+
+    database = PostgresDatabase(connection_string)
+    repository = PostgresCSVTransactionImportRepository(database, OWNER_A)
+    listing = PostgresTransactionListingRepository(database, OWNER_A)
+    writer = PostgresTransactionWriteRepository(database, OWNER_A)
+    account_id = f"fi-csv-account-{uuid4().hex}"
+    content = (
+        "Data;Descrição;Valor;Tipo;Conta\n"
+        f"31/08/2026;Mercado sintético;42,50;débito;{account_id}\n"
+        f"31/08/2026;Mercado sintético;42,50;débito;{account_id}\n"
+    ).encode()
+    service = TransactionCSVImportService(
+        repository,
+        TransactionRuleApplicationService(
+            PostgresTransactionRuleRepository(database, OWNER_A)
+        ),
+    )
+
+    def imported_rows():
+        return [
+            item
+            for item in listing.list(include_replaced=True)
+            if item.source == "csv" and item.account_id == account_id
+        ]
+
+    try:
+        first_import = service.import_files([CSVImportFile("sintetico.csv", content)])
+        first_rows = imported_rows()
+        assert first_import.count == 2
+        assert first_import.issues == []
+        assert len(first_rows) == 2
+        assert {item.amount for item in first_rows} == {Decimal("-42.50")}
+        stable_ids = {item.id for item in first_rows}
+        assert any(
+            item["account_id"] == account_id for item in repository.list_accounts()
+        )
+
+        manually_classified = replace(
+            first_rows[0],
+            category="Despesas variáveis",
+            expense_category="Despesas variáveis",
+            transaction_category="Alimentação",
+            transaction_subcategory="Mercado",
+            classification_origin="manual",
+        )
+        writer.upsert(manually_classified, preserve_local=False)
+
+        repeated_import = service.import_files(
+            [CSVImportFile("sintetico.csv", content)]
+        )
+        repeated_rows = imported_rows()
+        assert repeated_import.count == 2
+        assert {item.id for item in repeated_rows} == stable_ids
+        assert len(repeated_rows) == 2
+        kept_decision = next(
+            item for item in repeated_rows if item.id == manually_classified.id
+        )
+        assert kept_decision.classification_origin == "manual"
+        assert kept_decision.transaction_subcategory == "Mercado"
+        other_owner = PostgresTransactionListingRepository(database, OWNER_B)
+        assert all(item.account_id != account_id for item in other_owner.list())
+        assert all(
+            item["account_id"] != account_id for item in other_owner.list_accounts()
+        )
+    finally:
+        with database.owner_transaction(OWNER_A) as connection:
+            connection.execute(
+                "DELETE FROM finance.transaction_tags "
+                "WHERE owner_id = %s AND transaction_id IN ("
+                "SELECT id FROM finance.transactions "
+                "WHERE owner_id = %s AND source = 'csv' AND account_id = %s)",
+                (OWNER_A, OWNER_A, account_id),
+            )
+            connection.execute(
+                "DELETE FROM finance.transactions "
+                "WHERE owner_id = %s AND source = 'csv' AND account_id = %s",
+                (OWNER_A, account_id),
+            )
+            connection.execute(
+                "DELETE FROM finance.accounts WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, account_id),
+            )
+
+    with database.owner_transaction(OWNER_A) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.transactions "
+                "WHERE owner_id = %s AND source = 'csv' AND account_id = %s",
+                (OWNER_A, account_id),
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.accounts "
+                "WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, account_id),
             ).fetchone()[0]
             == 0
         )
