@@ -18,6 +18,10 @@ SECRET_SETTING_KEYS = {
 class Settings:
     database_path: Path = Path("data/financial_interpreter.sqlite3")
     documents_database_path: Path | None = None
+    runtime_mode: str = "local"
+    supabase_auth_url: str | None = None
+    supabase_auth_issuer: str | None = None
+    supabase_auth_publishable_key: str | None = None
     meu_pluggy_url: str = "https://meu.pluggy.ai/overview"
     meu_pluggy_login_method: str = "code"
     meu_pluggy_user_key: str = "meu-pluggy-email"
@@ -50,6 +54,10 @@ class Settings:
             worksheet = cls.google_worksheet
         return cls(
             database_path=Path(os.getenv("FINANCIAL_DATABASE_PATH", str(cls.database_path))),
+            runtime_mode=os.getenv("APP_RUNTIME_MODE", cls.runtime_mode).strip().lower(),
+            supabase_auth_url=os.getenv("SUPABASE_AUTH_URL") or None,
+            supabase_auth_issuer=os.getenv("SUPABASE_AUTH_ISSUER") or None,
+            supabase_auth_publishable_key=os.getenv("SUPABASE_AUTH_PUBLISHABLE_KEY") or None,
             documents_database_path=(
                 Path(os.environ["FINANCIAL_DOCUMENT_DATABASE_PATH"])
                 if os.getenv("FINANCIAL_DOCUMENT_DATABASE_PATH")

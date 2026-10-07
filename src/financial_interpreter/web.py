@@ -27,6 +27,7 @@ from .domain import (
     Transaction,
 )
 from .manual_templates import ManualTemplate
+from .modules.authentication import AccessTokenVerifier, APIAuthenticationMiddleware
 from .modules.finance.account_alias import AccountAliasService
 from .modules.finance.bradesco_import import (
     BradescoImportDocumentError,
@@ -229,6 +230,7 @@ def create_app(
     drive_test_service: Any | None = None,
     secret_store: SecretStore | None = None,
     transaction_listing_service: TransactionListingService | None = None,
+    auth_verifier: AccessTokenVerifier | None = None,
 ):
     try:
         from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
@@ -318,6 +320,14 @@ def create_app(
         transaction_subcategory: str
 
     base_settings = Settings.from_env()
+    runtime_mode = getattr(base_settings, "runtime_mode", "local")
+    if runtime_mode == "hosted":
+        raise RuntimeError(
+            "Hosted runtime is not ready: request-scoped PostgreSQL composition and backup/restore are required"
+        )
+    if runtime_mode != "local":
+        raise RuntimeError("APP_RUNTIME_MODE must be either 'local' or 'hosted'")
+
     category_catalog = load_category_catalog()
     store = store or TransactionStore(base_settings.database_path)
     if transaction_listing_service is None:
@@ -500,6 +510,8 @@ def create_app(
     configure_integrations()
 
     app = FastAPI(title="Interpretador Financeiro", version="0.1.0")
+    if auth_verifier is not None:
+        app.add_middleware(APIAuthenticationMiddleware, verifier=auth_verifier)
     static_dir = Path(__file__).with_name("static")
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 

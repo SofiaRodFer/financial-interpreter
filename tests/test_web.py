@@ -41,6 +41,14 @@ class FakeResult:
 
 
 class WebApplicationTests(unittest.TestCase):
+    def test_hosted_mode_fails_closed_before_opening_local_databases(self):
+        with patch("financial_interpreter.web.Settings.from_env", return_value=Settings(runtime_mode="hosted")), patch(
+            "financial_interpreter.web.TransactionStore",
+            side_effect=AssertionError("hosted mode must not open the local SQLite store"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "request-scoped PostgreSQL composition"):
+                create_app(secret_store=MemorySecretStore())
+
     def test_asgi_entrypoint_defers_composition_until_first_request(self):
         calls = []
         received_scopes = []

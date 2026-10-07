@@ -34,6 +34,27 @@ class ConfigTests(unittest.TestCase):
         with patch.dict(os.environ, {"GOOGLE_ACCOUNT_EMAIL": "drive-test@example.com"}, clear=False):
             self.assertEqual(Settings.from_env().google_account_email, "drive-test@example.com")
 
+    def test_hosted_auth_configuration_is_read_from_environment(self):
+        with patch.dict(
+            os.environ,
+            {
+                "APP_RUNTIME_MODE": "hosted",
+                "SUPABASE_AUTH_URL": "https://synthetic-project.supabase.co",
+                "SUPABASE_AUTH_ISSUER": "https://synthetic-project.supabase.co/auth/v1",
+                "SUPABASE_AUTH_PUBLISHABLE_KEY": "synthetic-publishable-key",
+            },
+            clear=False,
+        ):
+            settings = Settings.from_env()
+
+        self.assertEqual(settings.runtime_mode, "hosted")
+        self.assertEqual(settings.supabase_auth_url, "https://synthetic-project.supabase.co")
+        self.assertEqual(
+            settings.supabase_auth_issuer,
+            "https://synthetic-project.supabase.co/auth/v1",
+        )
+        self.assertEqual(settings.supabase_auth_publishable_key, "synthetic-publishable-key")
+
 
 if __name__ == "__main__":
     unittest.main()
