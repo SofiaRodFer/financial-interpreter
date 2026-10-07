@@ -709,8 +709,13 @@ def create_app(
         return FileResponse(static_dir / "index.html")
 
     @app.get("/api/health")
-    def health():
-        metrics = transaction_health_service.summarize()
+    def health(request: Request):
+        service = transaction_health_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.transaction_health_service(
+                get_authenticated_principal(request)
+            )
+        metrics = service.summarize()
         return {
             "status": "ok",
             "transactions": metrics.transaction_count,

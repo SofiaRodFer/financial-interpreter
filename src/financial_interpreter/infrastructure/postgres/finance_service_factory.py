@@ -22,6 +22,7 @@ from ...modules.finance.service_factory import FinanceServiceFactory
 from ...modules.finance.transaction_analysis import TransactionAnalysisService
 from ...modules.finance.transaction_composition import TransactionCompositionService
 from ...modules.finance.transaction_detail import TransactionDetailService
+from ...modules.finance.transaction_health import TransactionHealthService
 from ...modules.finance.transaction_lifecycle import TransactionLifecycleService
 from ...modules.finance.transaction_listing import TransactionListingService
 from ...modules.finance.transaction_sync import TransactionSyncService
@@ -68,6 +69,17 @@ class PostgresFinanceServiceFactory(FinanceServiceFactory):
             principal.owner_id,
         )
         return TransactionListingService(repository, self._category_catalog)
+
+    def transaction_health_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> TransactionHealthService:
+        return TransactionHealthService(
+            PostgresTransactionListingRepository(
+                self._database,
+                principal.owner_id,
+            )
+        )
 
     def transaction_detail(
         self,

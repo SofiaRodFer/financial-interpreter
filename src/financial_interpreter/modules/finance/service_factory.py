@@ -16,6 +16,7 @@ from .rule_management import ClassificationRuleManagementService
 from .transaction_analysis import TransactionAnalysisService
 from .transaction_composition import TransactionCompositionService
 from .transaction_detail import TransactionDetailService
+from .transaction_health import TransactionHealthService
 from .transaction_lifecycle import TransactionLifecycleService
 from .transaction_listing import TransactionListingService
 from .transaction_sync import TransactionSyncService
@@ -33,6 +34,11 @@ class FinanceServiceFactory(Protocol):
         self,
         principal: AuthenticatedPrincipal,
     ) -> TransactionListingService: ...
+
+    def transaction_health_service(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> TransactionHealthService: ...
 
     def transaction_detail(
         self,

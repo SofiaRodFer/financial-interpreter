@@ -537,6 +537,28 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
                     finance_service_factory=finance_service_factory,
                     pluggy_connector=SyntheticPluggyConnector(),
                 )
+            health_endpoint = next(
+                route.endpoint
+                for route in api.routes
+                if getattr(route, "path", None) == "/api/health"
+            )
+            owner_health = health_endpoint(
+                request=SimpleNamespace(
+                    state=SimpleNamespace(principal=AuthenticatedPrincipal(OWNER_A))
+                )
+            )
+            other_health = health_endpoint(
+                request=SimpleNamespace(
+                    state=SimpleNamespace(principal=AuthenticatedPrincipal(uuid4()))
+                )
+            )
+            assert owner_health["transactions"] == 5
+            assert owner_health["pending"] == 3
+            assert owner_health["exportable"] == 0
+            assert other_health["transactions"] == 0
+            assert other_health["pending"] == 0
+            assert other_health["exportable"] == 0
+
             endpoint = next(
                 route.endpoint
                 for route in api.routes
