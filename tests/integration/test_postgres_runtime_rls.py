@@ -13,9 +13,13 @@ import pytest
 from dotenv import dotenv_values
 
 from financial_interpreter.classification_rules import RuleCondition
+from financial_interpreter.connectors.google_sheets import GoogleSheetsClient
 from financial_interpreter.domain import SplitPart, Transaction
 from financial_interpreter.infrastructure.postgres.account_alias import (
     PostgresAccountAliasRepository,
+)
+from financial_interpreter.infrastructure.postgres.account_persistence import (
+    PostgresAccountPersistenceRepository,
 )
 from financial_interpreter.infrastructure.postgres.manual_templates import (
     PostgresManualTemplateRepository,
@@ -24,6 +28,9 @@ from financial_interpreter.infrastructure.postgres.manual_transactions import (
     PostgresManualTransactionRepository,
 )
 from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
+from financial_interpreter.infrastructure.postgres.sheet_history_import import (
+    PostgresHistoricalSheetImportRepository,
+)
 from financial_interpreter.infrastructure.postgres.transaction_analysis import (
     PostgresTransactionAnalysisRepository,
 )
@@ -38,6 +45,9 @@ from financial_interpreter.infrastructure.postgres.transaction_listing import (
 )
 from financial_interpreter.infrastructure.postgres.transaction_rules import (
     PostgresTransactionRuleRepository,
+)
+from financial_interpreter.infrastructure.postgres.transaction_sheet_export import (
+    PostgresTransactionSheetExportRepository,
 )
 from financial_interpreter.infrastructure.postgres.transaction_sync import (
     PostgresTransactionSyncRepository,
@@ -73,6 +83,12 @@ from financial_interpreter.modules.finance.rule_management import (
 from financial_interpreter.modules.finance.rule_reapplication import (
     TransactionRuleReapplicationService,
 )
+from financial_interpreter.modules.finance.sheet_export import (
+    TransactionSheetExportService,
+)
+from financial_interpreter.modules.finance.sheet_history_import import (
+    GoogleSheetHistoryImportService,
+)
 from financial_interpreter.modules.finance.transaction_analysis import (
     TransactionAnalysisService,
 )
@@ -100,6 +116,7 @@ from financial_interpreter.modules.finance.transaction_tags import (
     TransactionTagsNotFound,
     TransactionTagsValidationError,
 )
+from financial_interpreter.sheet_history import HistoricalEntry, HistoryParseResult
 
 pytestmark = pytest.mark.integration
 
@@ -474,6 +491,118 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
                 "SELECT count(*) FROM finance.accounts "
                 "WHERE owner_id = %s AND account_id = %s",
                 (OWNER_A, account_id),
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def test_postgres_sheets_history_import_updates_and_removes_document_snapshot():
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+
+    connection_string = _configured_dsn("FINANCE_POSTGRES_TEST_DSN")
+    if not connection_string:
+        pytest.skip("FINANCE_POSTGRES_TEST_DSN is not configured")
+
+    database = PostgresDatabase(connection_string)
+    repository = PostgresHistoricalSheetImportRepository(database, OWNER_A)
+    document_id = f"fi-sheet-history-{uuid4().hex}"
+    sheet_id = f"fi-sheet-{uuid4().hex}"
+    first = HistoricalEntry(
+        source_document_id=document_id,
+        source_sheet_id=sheet_id,
+        source_sheet_name="Histórico sintético",
+        source_cell="B4",
+        period="2026-04",
+        date_precision="month",
+        expense_category="Despesas variáveis",
+        transaction_category="Alimentação",
+        transaction_subcategory="Mercado",
+        component_index=0,
+        amount=Decimal("42.50"),
+        formula="=20+22.5",
+        effective_cell_value=Decimal("42.50"),
+    )
+    second = replace(
+        first,
+        source_cell="B5",
+        transaction_subcategory="Farmácia",
+        amount=Decimal("18.25"),
+        formula="=20-1.75",
+        effective_cell_value=Decimal("18.25"),
+    )
+
+    class _SyntheticHistoryReader:
+        result = HistoryParseResult(entries=(first, second), issues=())
+
+        def read_history(self, *, worksheet: str, year: int) -> HistoryParseResult:
+            assert worksheet == "Histórico sintético"
+            assert year == 2026
+            return self.result
+
+    reader = _SyntheticHistoryReader()
+    service = GoogleSheetHistoryImportService(repository, reader)
+
+    try:
+        first_import = service.import_history(
+            worksheet="Histórico sintético", year=2026
+        )
+        assert first_import.persistence == {"inserted": 2, "updated": 0, "removed": 0}
+
+        revised_first = replace(
+            first,
+            amount=Decimal("45.00"),
+            formula="=20+25",
+            effective_cell_value=Decimal("45.00"),
+        )
+        reader.result = HistoryParseResult(entries=(revised_first,), issues=())
+        revised_import = service.import_history(
+            worksheet="Histórico sintético", year=2026
+        )
+        assert revised_import.persistence == {
+            "inserted": 0,
+            "updated": 1,
+            "removed": 1,
+        }
+
+        with database.owner_transaction(OWNER_A) as connection:
+            rows = connection.execute(
+                "SELECT fingerprint, amount, formula, effective_cell_value "
+                "FROM finance.historical_entries "
+                "WHERE owner_id = %s AND source_document_id = %s",
+                (OWNER_A, document_id),
+            ).fetchall()
+        assert len(rows) == 1
+        assert rows[0][0] == first.fingerprint
+        assert rows[0][1] == Decimal("45.00")
+        assert rows[0][2] == "=20+25"
+        assert rows[0][3] == "45.00"
+
+        with database.owner_transaction(OWNER_B) as connection:
+            assert (
+                connection.execute(
+                    "SELECT count(*) FROM finance.historical_entries "
+                    "WHERE owner_id = %s AND source_document_id = %s",
+                    (OWNER_B, document_id),
+                ).fetchone()[0]
+                == 0
+            )
+    finally:
+        with database.owner_transaction(OWNER_A) as connection:
+            connection.execute(
+                "DELETE FROM finance.historical_entries "
+                "WHERE owner_id = %s AND source_document_id = %s",
+                (OWNER_A, document_id),
+            )
+
+    with database.owner_transaction(OWNER_A) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.historical_entries "
+                "WHERE owner_id = %s AND source_document_id = %s",
+                (OWNER_A, document_id),
             ).fetchone()[0]
             == 0
         )
@@ -1680,6 +1809,186 @@ def test_postgres_transaction_sync_preserves_decisions_fallback_and_snapshots(
                 "SELECT count(*) FROM finance.transaction_tags "
                 "WHERE owner_id = %s AND transaction_id = ANY(%s)",
                 (OWNER_A, transaction_ids),
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def test_postgres_sheet_export_service_persists_only_successful_sync_state():
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+
+    connection_string = _configured_dsn("FINANCE_POSTGRES_TEST_DSN")
+    if not connection_string:
+        pytest.skip("FINANCE_POSTGRES_TEST_DSN is not configured")
+
+    database = PostgresDatabase(connection_string)
+    repository = PostgresTransactionSheetExportRepository(database, OWNER_A)
+    writer = PostgresTransactionWriteRepository(database, OWNER_A)
+    account_persistence = PostgresAccountPersistenceRepository(database, OWNER_A)
+    account_repository = PostgresTransactionListingRepository(database, OWNER_A)
+    account_id = f"fi-sheets-account-{uuid4().hex}"
+    parent_id = f"fi-sheets-parent-{uuid4().hex}"
+    child_id = f"fi-sheets-child-{uuid4().hex}"
+    transaction_ids = [parent_id, child_id]
+
+    class _SyntheticSheets:
+        def __init__(self):
+            self.remote_hashes: dict[str, str] = {}
+            self.previewed: list[Transaction] = []
+
+        @staticmethod
+        def export_hash(transaction: Transaction) -> str:
+            return GoogleSheetsClient.export_hash(transaction)
+
+        def _result(self, transactions, *, persist: bool) -> dict:
+            changes = {"inserted": [], "updated": [], "unchanged": []}
+            hashes = {}
+            for transaction in transactions:
+                export_hash = self.export_hash(transaction)
+                hashes[transaction.id] = export_hash
+                previous_hash = self.remote_hashes.get(transaction.id)
+                if previous_hash is None:
+                    changes["inserted"].append(transaction.id)
+                elif previous_hash == export_hash:
+                    changes["unchanged"].append(transaction.id)
+                else:
+                    changes["updated"].append(transaction.id)
+            if persist:
+                self.remote_hashes.update(hashes)
+            return {
+                "inserted": len(changes["inserted"]),
+                "updated": len(changes["updated"]),
+                "unchanged": len(changes["unchanged"]),
+                "changes": changes,
+            }
+
+        def preview_transactions(self, transactions) -> dict:
+            self.previewed = list(transactions)
+            return self._result(self.previewed, persist=False)
+
+        def sync_transactions(self, transactions) -> dict:
+            return self._result(list(transactions), persist=True)
+
+    parent = Transaction(
+        id=parent_id,
+        source="manual",
+        account_id=account_id,
+        occurred_on=date(2026, 4, 1),
+        description="Composição sintética",
+        amount=Decimal("-100.00"),
+        category="Despesas variáveis",
+        classification_origin="manual",
+        kind="debit",
+        raw={"children": [child_id]},
+    )
+    child = Transaction(
+        id=child_id,
+        source="manual",
+        account_id=account_id,
+        occurred_on=date(2026, 4, 1),
+        description="Parcela sintética",
+        amount=Decimal("-40.00"),
+        category="Despesas variáveis",
+        classification_origin="manual",
+        kind="debit",
+        parent_id=parent_id,
+    )
+    gateway = _SyntheticSheets()
+
+    try:
+        account_persistence.save_account(
+            {
+                "account_id": account_id,
+                "source": "manual",
+                "alias": "Cartão sintético",
+                "raw": {},
+            }
+        )
+        writer.upsert_many((parent, child))
+
+        service = TransactionSheetExportService(repository, gateway)
+        preview = service.preview([child_id])
+        assert preview["inserted"] == 2
+        assert {item.id for item in gateway.previewed} == set(transaction_ids)
+        assert all(
+            item.raw.get("_account_alias") == "Cartão sintético"
+            for item in gateway.previewed
+        )
+        before_export = account_repository.get(child_id)
+        assert before_export is not None
+        assert before_export.export_hash is None
+        assert before_export.exported_at is None
+
+        exported = service.export([child_id])
+        assert exported["inserted"] == 2
+        saved_parent = next(
+            item
+            for item in repository.list(include_replaced=True)
+            if item.id == parent_id
+        )
+        saved_child = next(
+            item
+            for item in repository.list(include_replaced=True)
+            if item.id == child_id
+        )
+        assert saved_parent.export_hash == gateway.remote_hashes[parent_id]
+        assert saved_child.export_hash == gateway.remote_hashes[child_id]
+        assert saved_parent.exported_at is not None
+        assert saved_child.exported_at is not None
+        assert saved_child.raw["_account_alias"] == "Cartão sintético"
+
+        unchanged = service.preview([child_id])
+        assert unchanged["unchanged"] == 2
+        assert unchanged["inserted"] == 0
+
+        writer.upsert(
+            replace(saved_child, excluded=True, status="excluded"),
+            preserve_local=False,
+        )
+        updated = service.export([child_id])
+        assert updated["updated"] == 1
+        assert updated["changes"]["updated"] == [child_id]
+        refreshed_child = next(
+            item
+            for item in repository.list(include_replaced=True)
+            if item.id == child_id
+        )
+        assert refreshed_child.status == "excluded"
+        assert refreshed_child.export_hash == gateway.remote_hashes[child_id]
+        assert PostgresTransactionListingRepository(database, OWNER_B).list() == []
+    finally:
+        with database.owner_transaction(OWNER_A) as connection:
+            connection.execute(
+                "DELETE FROM finance.transaction_tags "
+                "WHERE owner_id = %s AND transaction_id = ANY(%s)",
+                (OWNER_A, transaction_ids),
+            )
+            connection.execute(
+                "DELETE FROM finance.transactions WHERE owner_id = %s AND id = ANY(%s)",
+                (OWNER_A, transaction_ids),
+            )
+            connection.execute(
+                "DELETE FROM finance.accounts WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, account_id),
+            )
+
+    with database.owner_transaction(OWNER_A) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.transactions "
+                "WHERE owner_id = %s AND id = ANY(%s)",
+                (OWNER_A, transaction_ids),
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.accounts "
+                "WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, account_id),
             ).fetchone()[0]
             == 0
         )
