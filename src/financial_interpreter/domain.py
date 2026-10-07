@@ -18,6 +18,33 @@ def money(value: Decimal | int | float | str) -> Decimal:
     return Decimal(str(value)).quantize(CENT, rounding=ROUND_HALF_UP)
 
 
+def recover_legacy_exported_status(raw: Any) -> str:
+    """Recover the transaction status from rows where older exports stored 'exported'."""
+    if not isinstance(raw, dict):
+        return "pending"
+
+    nested_raw = raw.get("raw") if isinstance(raw.get("raw"), dict) else {}
+    transaction = raw.get("transaction") if isinstance(raw.get("transaction"), dict) else {}
+    nested_transaction = (
+        nested_raw.get("transaction")
+        if isinstance(nested_raw.get("transaction"), dict)
+        else {}
+    )
+    for candidate in (
+        raw.get("status"),
+        transaction.get("status"),
+        nested_transaction.get("status"),
+    ):
+        if candidate is None:
+            continue
+        status = str(candidate).strip().lower()
+        if status and status != "exported":
+            return status
+    # Manual and derived transactions defaulted to pending before export status
+    # was overloaded into the same column.
+    return "pending"
+
+
 def normalize_description(value: str) -> str:
     text = unicodedata.normalize("NFKD", value or "")
     text = "".join(char for char in text if not unicodedata.combining(char))

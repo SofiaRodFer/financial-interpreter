@@ -5,11 +5,12 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+from .mappers import ACCOUNT_SELECT_COLUMNS, account_from_postgres_row
 from .session import PostgresDatabase
 
 
 class PostgresAccountAliasRepository:
-    """Persist account aliases inside a trusted owner's RLS-scoped session."""
+    """Persist aliases for an owner resolved from server-side authentication."""
 
     __slots__ = ("_database", "_owner_id")
 
@@ -40,9 +41,8 @@ class PostgresAccountAliasRepository:
     def get_account(self, account_id: str) -> dict[str, Any] | None:
         with self._database.owner_transaction(self._owner_id) as connection:
             row = connection.execute(
-                """
-                SELECT account_id, source, item_id, institution, type, subtype,
-                       number, api_name, marketing_name, currency, alias, raw_json
+                f"""
+                SELECT {ACCOUNT_SELECT_COLUMNS}
                 FROM finance.accounts
                 WHERE owner_id = %s AND account_id = %s
                 """,
@@ -51,18 +51,4 @@ class PostgresAccountAliasRepository:
 
         if row is None:
             return None
-
-        return {
-            "account_id": row[0],
-            "source": row[1],
-            "item_id": row[2],
-            "institution": row[3],
-            "type": row[4],
-            "subtype": row[5],
-            "number": row[6],
-            "api_name": row[7],
-            "marketing_name": row[8],
-            "currency": row[9],
-            "alias": row[10],
-            "raw": row[11],
-        }
+        return account_from_postgres_row(row)

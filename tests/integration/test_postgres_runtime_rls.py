@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from datetime import date
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -11,7 +12,13 @@ from financial_interpreter.infrastructure.postgres.account_alias import (
     PostgresAccountAliasRepository,
 )
 from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
+from financial_interpreter.infrastructure.postgres.transaction_listing import (
+    PostgresTransactionListingRepository,
+)
 from financial_interpreter.modules.finance.account_alias import AccountAliasService
+from financial_interpreter.modules.finance.transaction_listing import (
+    TransactionListingService,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -206,6 +213,185 @@ def test_account_alias_use_case_runs_on_postgres_and_scopes_by_owner():
         assert (
             connection.execute(
                 "SELECT count(*) FROM finance.accounts WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, account_id),
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filters():
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+
+    connection_string = _configured_dsn("FINANCE_POSTGRES_TEST_DSN")
+    if not connection_string:
+        pytest.skip("FINANCE_POSTGRES_TEST_DSN is not configured")
+
+    database = PostgresDatabase(connection_string)
+    account_id = f"fi-list-account-{uuid4().hex}"
+    transaction_ids = [f"fi-list-{index}-{uuid4().hex}" for index in range(7)]
+    date_in_range = date(2026, 2, 1)
+    entries = [
+        (
+            date_in_range,
+            "Early transaction",
+            "10.10",
+            "pending",
+            "09:00:00",
+            None,
+            "{}",
+        ),
+        (
+            date_in_range,
+            "Consolidated transaction",
+            "20.20",
+            "consolidated",
+            "10:00:00",
+            None,
+            "{}",
+        ),
+        (date_in_range, "Split transaction", "30.30", "split", "11:00:00", None, "{}"),
+        (
+            date_in_range,
+            "Legacy exported transaction",
+            "40.40",
+            "exported",
+            "12:00:00",
+            None,
+            '{"status":"pending"}',
+        ),
+        (
+            date_in_range,
+            "Replaced transaction",
+            "50.50",
+            "replaced",
+            "13:00:00",
+            None,
+            "{}",
+        ),
+        (
+            date_in_range,
+            "Source deleted transaction",
+            "60.60",
+            "pending",
+            "14:00:00",
+            "2026-02-02T00:00:00Z",
+            "{}",
+        ),
+        (
+            date(2026, 2, 2),
+            "Outside date range",
+            "70.70",
+            "pending",
+            "09:00:00",
+            None,
+            "{}",
+        ),
+    ]
+    repository = PostgresTransactionListingRepository(database, OWNER_A)
+    AccountAliasService(PostgresAccountAliasRepository(database, OWNER_A)).update(
+        account_id, "Conta de teste"
+    )
+
+    try:
+        with database.owner_transaction(OWNER_A) as connection:
+            connection.cursor().executemany(
+                """
+                INSERT INTO finance.transactions (
+                    owner_id, id, source, account_id, occurred_on, description,
+                    amount, currency, source_key, raw_json, kind, status,
+                    occurred_at, source_deleted_at
+                ) VALUES (
+                    %s, %s, 'pluggy_api', %s, %s, %s, %s, 'BRL', %s,
+                    %s::jsonb, 'card', %s, %s, %s
+                )
+                """,
+                [
+                    (
+                        OWNER_A,
+                        transaction_id,
+                        account_id,
+                        occurred_on,
+                        description,
+                        amount,
+                        transaction_id,
+                        raw_json,
+                        status,
+                        f"{occurred_on.isoformat()}T{occurred_at}Z",
+                        source_deleted_at,
+                    )
+                    for transaction_id, (
+                        occurred_on,
+                        description,
+                        amount,
+                        status,
+                        occurred_at,
+                        source_deleted_at,
+                        raw_json,
+                    ) in zip(transaction_ids, entries, strict=True)
+                ],
+            )
+
+        visible = repository.list(date_in_range, date_in_range)
+        assert [item.id for item in visible] == [
+            transaction_ids[0],
+            transaction_ids[1],
+            transaction_ids[2],
+            transaction_ids[3],
+        ]
+        assert visible[0].amount == Decimal("10.10")
+        assert visible[3].amount == Decimal("40.40")
+        assert visible[3].status == "pending"
+
+        all_rows = repository.list(
+            date_in_range,
+            date_in_range,
+            include_replaced=True,
+            include_source_deleted=True,
+        )
+        assert [item.id for item in all_rows] == transaction_ids[:6]
+
+        listed = TransactionListingService(repository, {}).list_transactions(
+            date_in_range,
+            date_in_range,
+            include_suggestions=False,
+        )
+        assert [item.transaction.id for item in listed] == [
+            transaction_ids[0],
+            transaction_ids[3],
+        ]
+        assert listed[0].account_alias == "Conta de teste"
+        assert listed[0].account_exists is True
+
+        other_owner_repository = PostgresTransactionListingRepository(database, OWNER_B)
+        assert other_owner_repository.list(date_in_range, date_in_range) == []
+        assert other_owner_repository.list_accounts() == []
+    finally:
+        with database.owner_transaction(OWNER_A) as connection:
+            connection.execute(
+                "DELETE FROM finance.transactions WHERE owner_id = %s AND id = ANY(%s)",
+                (OWNER_A, transaction_ids),
+            )
+            connection.execute(
+                "DELETE FROM finance.accounts WHERE owner_id = %s AND account_id = %s",
+                (OWNER_A, account_id),
+            )
+
+    with database.owner_transaction(OWNER_A) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.transactions "
+                "WHERE owner_id = %s AND id = ANY(%s)",
+                (OWNER_A, transaction_ids),
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.accounts "
+                "WHERE owner_id = %s AND account_id = %s",
                 (OWNER_A, account_id),
             ).fetchone()[0]
             == 0

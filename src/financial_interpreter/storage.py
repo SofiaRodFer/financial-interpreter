@@ -11,7 +11,12 @@ from pathlib import Path
 from typing import Any
 
 from .classification_rules import ClassificationRule, ExclusionRule, RuleCondition
-from .domain import Transaction, earliest_transaction, normalize_description
+from .domain import (
+    Transaction,
+    earliest_transaction,
+    normalize_description,
+    recover_legacy_exported_status,
+)
 from .manual_templates import ManualTemplate
 from .normalization import (
     AUTO_TRANSFER_CATEGORY,
@@ -21,33 +26,6 @@ from .normalization import (
     is_same_person_transfer,
 )
 from .sheet_history import HistoricalEntry
-
-
-def _recover_legacy_exported_status(raw: Any) -> str:
-    """Recover the transaction status from rows where older exports stored 'exported'."""
-    if not isinstance(raw, dict):
-        return "pending"
-
-    nested_raw = raw.get("raw") if isinstance(raw.get("raw"), dict) else {}
-    transaction = raw.get("transaction") if isinstance(raw.get("transaction"), dict) else {}
-    nested_transaction = (
-        nested_raw.get("transaction")
-        if isinstance(nested_raw.get("transaction"), dict)
-        else {}
-    )
-    for candidate in (
-        raw.get("status"),
-        transaction.get("status"),
-        nested_transaction.get("status"),
-    ):
-        if candidate is None:
-            continue
-        status = str(candidate).strip().lower()
-        if status and status != "exported":
-            return status
-    # Manual and derived transactions defaulted to pending before export status
-    # was overloaded into the same column.
-    return "pending"
 
 
 class TransactionStore:
@@ -1299,7 +1277,7 @@ class TransactionStore:
         raw = json.loads(row["raw_json"])
         status = row["status"]
         if status == "exported":
-            status = _recover_legacy_exported_status(raw)
+            status = recover_legacy_exported_status(raw)
         return Transaction(
             id=row["id"],
             source=row["source"],
