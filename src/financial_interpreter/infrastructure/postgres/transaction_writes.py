@@ -61,21 +61,36 @@ class PostgresTransactionWriteRepository:
         if not items:
             return
 
+        with self._database.owner_transaction(self._owner_id) as connection:
+            self.upsert_many_in_connection(
+                connection, items, preserve_local=preserve_local
+            )
+
+    def upsert_many_in_connection(
+        self,
+        connection: Any,
+        transactions: Iterable[Transaction],
+        *,
+        preserve_local: bool = True,
+    ) -> None:
+        """Upsert a batch inside a caller-owned, owner-scoped transaction."""
+        items = list(transactions)
+        if not items:
+            return
         lock_keys = sorted(
             {f"{self._owner_id}:{transaction.source_key}" for transaction in items}
         )
-        with self._database.owner_transaction(self._owner_id) as connection:
-            for lock_key in lock_keys:
-                connection.execute(
-                    "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                    (lock_key,),
-                )
-            for transaction in items:
-                self._upsert_in_transaction(
-                    connection,
-                    transaction,
-                    preserve_local=preserve_local,
-                )
+        for lock_key in lock_keys:
+            connection.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                (lock_key,),
+            )
+        for transaction in items:
+            self._upsert_in_transaction(
+                connection,
+                transaction,
+                preserve_local=preserve_local,
+            )
 
     def _upsert_in_transaction(
         self,

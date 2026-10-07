@@ -21,6 +21,9 @@ from financial_interpreter.infrastructure.postgres.account_alias import (
 from financial_interpreter.infrastructure.postgres.account_persistence import (
     PostgresAccountPersistenceRepository,
 )
+from financial_interpreter.infrastructure.postgres.bradesco_import import (
+    PostgresBradescoTransactionImportRepository,
+)
 from financial_interpreter.infrastructure.postgres.csv_import import (
     PostgresCSVTransactionImportRepository,
 )
@@ -498,6 +501,197 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
                 "SELECT count(*) FROM finance.accounts "
                 "WHERE owner_id = %s AND account_id = %s",
                 (OWNER_A, account_id),
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def test_postgres_bradesco_reimport_corrects_dates_without_losing_relations_or_decisions():
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+
+    connection_string = _configured_dsn("FINANCE_POSTGRES_TEST_DSN")
+    if not connection_string:
+        pytest.skip("FINANCE_POSTGRES_TEST_DSN is not configured")
+
+    database = PostgresDatabase(connection_string)
+    repository = PostgresBradescoTransactionImportRepository(database, OWNER_A)
+    listing = PostgresTransactionListingRepository(database, OWNER_A)
+    writer = PostgresTransactionWriteRepository(database, OWNER_A)
+    tags = PostgresTransactionTagRepository(database, OWNER_A)
+    account_id = f"fi-bradesco-account-{uuid4().hex}"
+    token = uuid4().hex
+    first_id = f"fi-bradesco-first-{token}"
+    second_id = f"fi-bradesco-second-{token}"
+    first_external_id = f"fi-bradesco-row-first-{token}"
+    second_external_id = f"fi-bradesco-row-second-{token}"
+
+    def transaction(
+        transaction_id: str,
+        external_id: str,
+        *,
+        occurred_on: date,
+        purchase_date: str,
+        description: str,
+        amount: Decimal,
+    ) -> Transaction:
+        return Transaction(
+            id=transaction_id,
+            source="bradesco_pdf",
+            account_id=account_id,
+            occurred_on=occurred_on,
+            occurred_at=occurred_on.isoformat(),
+            purchase_date=purchase_date,
+            installment_number=3,
+            total_installments=5,
+            description=description,
+            amount=amount,
+            external_id=external_id,
+            kind="expense",
+            raw={
+                "date": occurred_on.isoformat(),
+                "purchase_date": purchase_date,
+                "installment_month_offset": 3,
+            },
+        )
+
+    legacy_rows = [
+        transaction(
+            first_id,
+            first_external_id,
+            occurred_on=date(2026, 6, 5),
+            purchase_date="2026-06-05",
+            description="LOJA SINTÉTICA A (03/05)",
+            amount=Decimal("-120.00"),
+        ),
+        transaction(
+            second_id,
+            second_external_id,
+            occurred_on=date(2026, 6, 8),
+            purchase_date="2026-06-08",
+            description="LOJA SINTÉTICA B (03/05)",
+            amount=Decimal("-40.00"),
+        ),
+    ]
+    fixture_ids = {first_id, second_id}
+
+    try:
+        initial = repository.import_bradesco_transactions(legacy_rows)
+        assert initial["inserted"] == 2
+        assert initial["backup_path"] is None
+
+        source_rows = [listing.get(item.id) for item in legacy_rows]
+        assert all(item is not None for item in source_rows)
+        first = replace(
+            source_rows[0],
+            category="Compras gerais",
+            expense_category="Despesas adicionais",
+            transaction_category="Outros",
+            transaction_subcategory="Compras gerais",
+            classification_origin="manual",
+            exported_at="2026-10-01T00:00:00Z",
+            export_hash="sintetico-export-hash",
+        )
+        writer.upsert(first, preserve_local=False)
+        tags.set_tags(first_id, ["decisão preservada"])
+
+        composition = TransactionCompositionService(
+            PostgresTransactionCompositionRepository(database, OWNER_A)
+        )
+        joined, _ = composition.join(
+            [first_id, second_id], description="Fatura sintética consolidada"
+        )
+        fixture_ids.add(joined.id)
+        split, parts = composition.split(
+            joined.id,
+            [
+                SplitPart("Parcela A sintética", Decimal("-60.00")),
+                SplitPart("Parcela B sintética", Decimal("-100.00")),
+            ],
+        )
+        fixture_ids.update(item.id for item in parts)
+
+        corrected_rows = [
+            transaction(
+                f"fi-bradesco-refreshed-{token}-1",
+                first_external_id,
+                occurred_on=date(2026, 9, 5),
+                purchase_date="2026-06-05",
+                description="LOJA SINTÉTICA A (03/05)",
+                amount=Decimal("-120.00"),
+            ),
+            transaction(
+                f"fi-bradesco-refreshed-{token}-2",
+                second_external_id,
+                occurred_on=date(2026, 9, 8),
+                purchase_date="2026-06-08",
+                description="LOJA SINTÉTICA B (03/05)",
+                amount=Decimal("-40.00"),
+            ),
+        ]
+        corrected = repository.import_bradesco_transactions(corrected_rows)
+        assert corrected["inserted"] == 0
+        assert corrected["updated"] == 2
+        assert corrected["corrected_dates"] == 2
+        assert corrected["related_updated"] == 3
+        assert corrected["backup_path"] is None
+
+        refreshed_first = listing.get(first_id)
+        assert refreshed_first is not None
+        assert refreshed_first.occurred_on == date(2026, 9, 5)
+        assert refreshed_first.status == "consolidated"
+        assert refreshed_first.classification_origin == "manual"
+        assert refreshed_first.transaction_subcategory == "Compras gerais"
+        assert refreshed_first.export_hash == "sintetico-export-hash"
+        assert tags.list_tags(first_id) == ["decisão preservada"]
+
+        refreshed_split = listing.get(split.id)
+        assert refreshed_split is not None
+        assert refreshed_split.occurred_on == date(2026, 9, 5)
+        refreshed_parts = [listing.get(item.id) for item in parts]
+        assert all(item is not None for item in refreshed_parts)
+        assert {item.occurred_on for item in refreshed_parts if item is not None} == {
+            date(2026, 9, 5)
+        }
+
+        repeated = repository.import_bradesco_transactions(corrected_rows)
+        assert repeated["updated"] == 0
+        assert repeated["unchanged"] == 2
+        assert repeated["corrected_dates"] == 0
+        assert repeated["backup_path"] is None
+        assert all(
+            item.account_id != account_id
+            for item in PostgresTransactionListingRepository(database, OWNER_B).list()
+        )
+    finally:
+        with database.owner_transaction(OWNER_A) as connection:
+            fixture_transaction_ids = list(fixture_ids)
+            connection.execute(
+                "DELETE FROM finance.transaction_tags "
+                "WHERE owner_id = %s AND transaction_id = ANY(%s)",
+                (OWNER_A, fixture_transaction_ids),
+            )
+            connection.execute(
+                "DELETE FROM finance.transactions WHERE owner_id = %s AND id = ANY(%s)",
+                (OWNER_A, fixture_transaction_ids),
+            )
+
+    with database.owner_transaction(OWNER_A) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.transactions "
+                "WHERE owner_id = %s AND id = ANY(%s)",
+                (OWNER_A, list(fixture_ids)),
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.transaction_tags "
+                "WHERE owner_id = %s AND transaction_id = ANY(%s)",
+                (OWNER_A, list(fixture_ids)),
             ).fetchone()[0]
             == 0
         )

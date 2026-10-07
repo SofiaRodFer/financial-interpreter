@@ -13,7 +13,6 @@ from typing import Any
 from .classification_rules import ClassificationRule, ExclusionRule, RuleCondition
 from .domain import (
     Transaction,
-    earliest_transaction,
     normalize_description,
     recover_legacy_exported_status,
 )
@@ -21,6 +20,7 @@ from .manual_templates import ManualTemplate
 from .modules.finance.provider_transaction_matching import (
     match_provider_transaction_candidates,
 )
+from .modules.finance.temporal_backfill import reconcile_derived_temporal_fields
 from .normalization import (
     AUTO_TRANSFER_CATEGORY,
     AUTO_TRANSFER_PATH,
@@ -500,39 +500,7 @@ class TransactionStore:
         """Alinha datas das junções e separações às originais, com backup."""
         with self._connect() as connection:
             rows = connection.execute("SELECT * FROM transactions").fetchall()
-        by_id = {row["id"]: self._from_row(row) for row in rows}
-        children: dict[str, list[Transaction]] = {}
-        for item in by_id.values():
-            if item.parent_id and item.status == "consolidated":
-                children.setdefault(item.parent_id, []).append(item)
-        fields = ("occurred_on", "occurred_at", "purchase_date", "source_created_at", "source_updated_at")
-        resolved: dict[str, Transaction] = {}
-
-        def resolve(item: Transaction, visiting: frozenset[str]) -> Transaction:
-            if item.id in resolved:
-                return resolved[item.id]
-            if item.id in visiting:
-                return item
-            split_parent = item.raw.get("parent")
-            if item.source == "derived" and isinstance(split_parent, str) and split_parent in by_id:
-                parent = resolve(by_id[split_parent], visiting | {item.id})
-                item = replace(item, **{name: getattr(parent, name) for name in fields})
-            elif item.source == "derived" and item.kind == "consolidated":
-                originals = children.get(item.id, [])
-                if originals:
-                    oldest = earliest_transaction(resolve(child, visiting | {item.id}) for child in originals)
-                    item = replace(item, **{name: getattr(oldest, name) for name in fields})
-            resolved[item.id] = item
-            return item
-
-        updates = []
-        for item in by_id.values():
-            if item.source != "derived" or (item.kind != "consolidated" and not item.raw.get("parent")):
-                continue
-            fixed = resolve(item, frozenset())
-            if any(getattr(item, name) != getattr(fixed, name) for name in fields):
-                updates.append(fixed)
-
+        updates = reconcile_derived_temporal_fields(self._from_row(row) for row in rows)
         if not updates:
             return 0
 
