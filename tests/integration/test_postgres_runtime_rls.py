@@ -10,6 +10,7 @@ import pytest
 from dotenv import dotenv_values
 
 from financial_interpreter.classification_rules import RuleCondition
+from financial_interpreter.domain import SplitPart, Transaction
 from financial_interpreter.infrastructure.postgres.account_alias import (
     PostgresAccountAliasRepository,
 )
@@ -23,6 +24,9 @@ from financial_interpreter.infrastructure.postgres.session import PostgresDataba
 from financial_interpreter.infrastructure.postgres.transaction_analysis import (
     PostgresTransactionAnalysisRepository,
 )
+from financial_interpreter.infrastructure.postgres.transaction_composition import (
+    PostgresTransactionCompositionRepository,
+)
 from financial_interpreter.infrastructure.postgres.transaction_decisions import (
     PostgresTransactionDecisionRepository,
 )
@@ -34,6 +38,9 @@ from financial_interpreter.infrastructure.postgres.transaction_rules import (
 )
 from financial_interpreter.infrastructure.postgres.transaction_tags import (
     PostgresTransactionTagRepository,
+)
+from financial_interpreter.infrastructure.postgres.transaction_writes import (
+    PostgresTransactionWriteRepository,
 )
 from financial_interpreter.modules.finance.account_alias import AccountAliasService
 from financial_interpreter.modules.finance.category_path import (
@@ -62,6 +69,9 @@ from financial_interpreter.modules.finance.rule_reapplication import (
 )
 from financial_interpreter.modules.finance.transaction_analysis import (
     TransactionAnalysisService,
+)
+from financial_interpreter.modules.finance.transaction_composition import (
+    TransactionCompositionService,
 )
 from financial_interpreter.modules.finance.transaction_detail import (
     TransactionDetailNotFound,
@@ -1276,6 +1286,99 @@ def test_postgres_analysis_service_reads_transactions_and_investment_snapshots()
                 "SELECT count(*) FROM finance.transactions "
                 "WHERE owner_id = %s AND id = ANY(%s)",
                 (OWNER_A, transaction_ids),
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def test_postgres_transaction_composition_joins_and_splits_atomically():
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+
+    connection_string = _configured_dsn("FINANCE_POSTGRES_TEST_DSN")
+    if not connection_string:
+        pytest.skip("FINANCE_POSTGRES_TEST_DSN is not configured")
+
+    database = PostgresDatabase(connection_string)
+    source_ids = [f"fi-compose-{uuid4().hex}" for _ in range(2)]
+    fixture_ids = list(source_ids)
+    writer = PostgresTransactionWriteRepository(database, OWNER_A)
+    repository = PostgresTransactionCompositionRepository(database, OWNER_A)
+    service = TransactionCompositionService(repository)
+
+    try:
+        for transaction_id, amount, description in zip(
+            source_ids,
+            (Decimal("-30.00"), Decimal("-20.00")),
+            ("Compra sintética A", "Compra sintética B"),
+            strict=True,
+        ):
+            writer.upsert(
+                Transaction(
+                    id=transaction_id,
+                    source="manual",
+                    account_id="synthetic-composition-account",
+                    occurred_on=date(2026, 3, 12),
+                    description=description,
+                    amount=amount,
+                    external_id=transaction_id,
+                    kind="debit",
+                )
+            )
+
+        consolidated, joined_children = service.join(
+            source_ids, description="Compra consolidada sintética"
+        )
+        fixture_ids.append(consolidated.id)
+        assert consolidated.amount == Decimal("-50.00")
+        assert consolidated.kind == "consolidated"
+        assert {child.id for child in joined_children} == set(source_ids)
+        for child in joined_children:
+            stored_child = repository.get(child.id)
+            assert stored_child is not None
+            assert stored_child.status == "consolidated"
+            assert stored_child.excluded is True
+            assert stored_child.parent_id == consolidated.id
+
+        updated_parent, split_children = service.split(
+            consolidated.id,
+            [
+                SplitPart("Parcela sintética A", Decimal("-30.00")),
+                SplitPart("Parcela sintética B", Decimal("-20.00")),
+            ],
+        )
+        fixture_ids.extend(child.id for child in split_children)
+        assert updated_parent.status == "split"
+        assert updated_parent.excluded is True
+        assert len(split_children) == 2
+        assert sum((child.amount for child in split_children), Decimal(0)) == Decimal(
+            "-50.00"
+        )
+        for child in split_children:
+            stored_child = repository.get(child.id)
+            assert stored_child is not None
+            assert stored_child.parent_id == consolidated.id
+            assert stored_child.amount == child.amount
+
+        other_owner_repository = PostgresTransactionCompositionRepository(
+            database, OWNER_B
+        )
+        assert other_owner_repository.get(consolidated.id) is None
+    finally:
+        with database.owner_transaction(OWNER_A) as connection:
+            connection.execute(
+                "DELETE FROM finance.transactions WHERE owner_id = %s AND id = ANY(%s)",
+                (OWNER_A, fixture_ids),
+            )
+
+    with database.owner_transaction(OWNER_A) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.transactions "
+                "WHERE owner_id = %s AND id = ANY(%s)",
+                (OWNER_A, fixture_ids),
             ).fetchone()[0]
             == 0
         )

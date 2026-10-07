@@ -1,0 +1,28 @@
+"""PostgreSQL adapter for atomic transaction join and split persistence."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from uuid import UUID
+
+from ...domain import Transaction
+from ...modules.finance.ports import TransactionCompositionRepository
+from .session import PostgresDatabase
+from .transaction_listing import PostgresTransactionListingRepository
+from .transaction_writes import PostgresTransactionWriteRepository
+
+
+class PostgresTransactionCompositionRepository(TransactionCompositionRepository):
+    """Read and atomically persist related transaction rows for one owner."""
+
+    __slots__ = ("_listing", "_writer")
+
+    def __init__(self, database: PostgresDatabase, owner_id: UUID | str) -> None:
+        self._listing = PostgresTransactionListingRepository(database, owner_id)
+        self._writer = PostgresTransactionWriteRepository(database, owner_id)
+
+    def get(self, transaction_id: str) -> Transaction | None:
+        return self._listing.get(transaction_id)
+
+    def upsert_many(self, transactions: Iterable[Transaction]) -> None:
+        self._writer.upsert_many(transactions, preserve_local=True)
