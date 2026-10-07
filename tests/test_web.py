@@ -367,6 +367,7 @@ class WebTests(unittest.TestCase):
             exported_at = store.get(legacy.id).exported_at
             with patch("financial_interpreter.web.BradescoPDFParser.parse", side_effect=parsed):
                 result = asyncio.run(endpoints["/api/import/bradesco/files"](
+                    request=SimpleNamespace(state=SimpleNamespace()),
                     files=[UploadFile(io.BytesIO(content), filename="fatura-2026.pdf")], password=None))
                 self.assertEqual((result["inserted"], result["updated"], result["corrected_dates"]), (0, 1, 1))
                 self.assertTrue(Path(result["backup_path"]).is_file())
@@ -378,6 +379,7 @@ class WebTests(unittest.TestCase):
                 self.assertEqual(fixed.exported_at, exported_at)
                 self.assertEqual(store.list_tags(legacy.id), ["preservada"])
                 repeated = asyncio.run(endpoints["/api/import/bradesco/files"](
+                    request=SimpleNamespace(state=SimpleNamespace()),
                     files=[UploadFile(io.BytesIO(content), filename="fatura-2026.pdf")], password=None))
                 self.assertEqual((repeated["updated"], repeated["unchanged"]), (0, 1))
             preview = endpoints["/api/export/preview"](export)

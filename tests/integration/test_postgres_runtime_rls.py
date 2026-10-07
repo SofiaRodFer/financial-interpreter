@@ -1813,6 +1813,143 @@ def test_spreadsheet_reconciliation_api_reads_only_authenticated_owner():
         )
 
 
+def test_bradesco_upload_api_persists_only_to_authenticated_owner():
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+
+    connection_string = _configured_dsn("FINANCE_POSTGRES_TEST_DSN")
+    if not connection_string:
+        pytest.skip("FINANCE_POSTGRES_TEST_DSN is not configured")
+
+    database = PostgresDatabase(connection_string)
+    owner_id = uuid4()
+    other_owner_id = uuid4()
+    file_content = b"synthetic Bradesco PDF bytes"
+
+    class SyntheticBradescoParser:
+        def parse(
+            self,
+            path: str | Path,
+            *,
+            source_name: str | None = None,
+            document_id: str | None = None,
+            password: str | None = None,
+        ) -> list[dict[str, object]]:
+            assert Path(path).read_bytes() == file_content
+            assert source_name == "fatura-sintetica.pdf"
+            assert document_id is not None and document_id.startswith(
+                "bradesco-upload:"
+            )
+            assert password is None
+            return [
+                {
+                    "external_id": document_id,
+                    "account_id": "bradesco-card",
+                    "date": "2026-06-05",
+                    "description": "LOJA SINTÉTICA",
+                    "amount": "-125.70",
+                    "direction": "debit",
+                    "purchase_date": "2026-03-05",
+                    "installment_number": 3,
+                    "total_installments": 5,
+                    "raw": {
+                        "purchase_date": "2026-03-05",
+                        "installment_month_offset": 3,
+                    },
+                }
+            ]
+
+    class SyntheticPDFUpload:
+        filename = "fatura-sintetica.pdf"
+
+        async def read(self) -> bytes:
+            return file_content
+
+    factory = PostgresFinanceServiceFactory(database, load_category_catalog())
+    parser = SyntheticBradescoParser()
+    with TemporaryDirectory() as app_data_dir:
+        settings = Settings(database_path=Path(app_data_dir) / "synthetic.sqlite3")
+        with (
+            patch("financial_interpreter.web.Settings.from_env", return_value=settings),
+            patch("financial_interpreter.web.BradescoPDFParser", return_value=parser),
+        ):
+            app = create_app(
+                auth_verifier=object(),
+                finance_service_factory=factory,
+                pluggy_connector=object(),
+                secret_store=MemorySecretStore(),
+            )
+        endpoint = next(
+            route.endpoint
+            for route in app.routes
+            if getattr(route, "path", None) == "/api/import/bradesco/files"
+        )
+
+        try:
+            owner_result = asyncio.run(
+                endpoint(
+                    request=SimpleNamespace(
+                        state=SimpleNamespace(
+                            principal=AuthenticatedPrincipal(owner_id)
+                        )
+                    ),
+                    files=[SyntheticPDFUpload()],
+                    password=None,
+                )
+            )
+            owner_transactions = PostgresTransactionListingRepository(
+                database,
+                owner_id,
+            ).list()
+            other_transactions = PostgresTransactionListingRepository(
+                database,
+                other_owner_id,
+            ).list()
+            assert owner_result["status"] == "imported"
+            assert owner_result["count"] == 1
+            assert owner_result["inserted"] == 1
+            assert owner_result["backup_path"] is None
+            assert len(owner_transactions) == 1
+            assert owner_transactions[0].source == "bradesco_pdf"
+            assert owner_transactions[0].amount == Decimal("-125.70")
+            assert owner_transactions[0].raw["raw"]["uploaded_filename"] == (
+                "fatura-sintetica.pdf"
+            )
+            assert other_transactions == []
+        finally:
+            with database.owner_transaction(owner_id) as connection:
+                connection.execute(
+                    "DELETE FROM finance.transactions "
+                    "WHERE owner_id = %s AND source = 'bradesco_pdf'",
+                    (owner_id,),
+                )
+                connection.execute(
+                    "DELETE FROM finance.accounts "
+                    "WHERE owner_id = %s AND account_id = 'bradesco-card'",
+                    (owner_id,),
+                )
+
+    with database.owner_transaction(owner_id) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.transactions "
+                "WHERE owner_id = %s AND source = 'bradesco_pdf'",
+                (owner_id,),
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.accounts "
+                "WHERE owner_id = %s AND account_id = 'bradesco-card'",
+                (owner_id,),
+            ).fetchone()[0]
+            == 0
+        )
+
+
 def test_postgres_csv_import_is_idempotent_and_preserves_manual_classification():
     if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
         pytest.skip(

@@ -4,6 +4,7 @@ from functools import partial
 
 from ...modules.authentication import AuthenticatedPrincipal
 from ...modules.finance.account_alias import AccountAliasService
+from ...modules.finance.bradesco_import import BradescoImportService, BradescoPDFReader
 from ...modules.finance.category_path import resolve_manual_category_path
 from ...modules.finance.classification import (
     TransactionClassificationService,
@@ -34,6 +35,7 @@ from ...modules.finance.transaction_listing import TransactionListingService
 from ...modules.finance.transaction_sync import TransactionSyncService
 from ...modules.finance.transaction_tags import TransactionTagService
 from .account_alias import PostgresAccountAliasRepository
+from .bradesco_import import PostgresBradescoTransactionImportRepository
 from .csv_import import PostgresCSVTransactionImportRepository
 from .historical_entries import PostgresHistoricalEntriesRepository
 from .manual_templates import PostgresManualTemplateRepository
@@ -67,6 +69,21 @@ class PostgresFinanceServiceFactory(FinanceServiceFactory):
             self._database,
             principal.owner_id,
         ).list_accounts()
+
+    def bradesco_import_service(
+        self,
+        principal: AuthenticatedPrincipal,
+        parser: BradescoPDFReader,
+    ) -> BradescoImportService:
+        owner_id = principal.owner_id
+        repository = PostgresBradescoTransactionImportRepository(
+            self._database,
+            owner_id,
+        )
+        rules = TransactionRuleApplicationService(
+            PostgresTransactionRuleRepository(self._database, owner_id)
+        )
+        return BradescoImportService(repository, rules, parser)
 
     def transaction_listing(
         self,

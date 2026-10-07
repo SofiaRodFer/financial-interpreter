@@ -4,6 +4,7 @@ from typing import Protocol
 
 from ..authentication import AuthenticatedPrincipal
 from .account_alias import AccountAliasService
+from .bradesco_import import BradescoImportService, BradescoPDFReader
 from .classification import (
     TransactionClassificationService,
     TransactionClassificationStageService,
@@ -33,6 +34,12 @@ class FinanceServiceFactory(Protocol):
     def accounts(
         self, principal: AuthenticatedPrincipal
     ) -> list[dict[str, object]]: ...
+
+    def bradesco_import_service(
+        self,
+        principal: AuthenticatedPrincipal,
+        parser: BradescoPDFReader,
+    ) -> BradescoImportService: ...
 
     def transaction_listing(
         self,

@@ -371,10 +371,11 @@ def create_app(
         store,
         transaction_rule_application_service,
     )
+    bradesco_parser = BradescoPDFParser()
     bradesco_import_service = BradescoImportService(
         store,
         transaction_rule_application_service,
-        BradescoPDFParser(),
+        bradesco_parser,
     )
     transaction_rule_reapplication_service = TransactionRuleReapplicationService(
         store,
@@ -1156,6 +1157,7 @@ def create_app(
 
     @app.post("/api/import/bradesco/files")
     async def import_bradesco_files(
+        request: Request,
         files: list[UploadFile] = File(...),
         password: str | None = Form(default=None),
     ):
@@ -1177,8 +1179,14 @@ def create_app(
                     document_id=document_id,
                 )
             )
+        service = bradesco_import_service
+        if finance_service_factory is not None:
+            service = finance_service_factory.bradesco_import_service(
+                get_authenticated_principal(request),
+                bradesco_parser,
+            )
         try:
-            summary = bradesco_import_service.import_files(
+            summary = service.import_files(
                 import_files,
                 password=password,
             )
