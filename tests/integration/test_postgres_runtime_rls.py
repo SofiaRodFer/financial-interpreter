@@ -20,6 +20,9 @@ from financial_interpreter.infrastructure.postgres.manual_transactions import (
     PostgresManualTransactionRepository,
 )
 from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
+from financial_interpreter.infrastructure.postgres.transaction_analysis import (
+    PostgresTransactionAnalysisRepository,
+)
 from financial_interpreter.infrastructure.postgres.transaction_decisions import (
     PostgresTransactionDecisionRepository,
 )
@@ -56,6 +59,9 @@ from financial_interpreter.modules.finance.rule_management import (
 )
 from financial_interpreter.modules.finance.rule_reapplication import (
     TransactionRuleReapplicationService,
+)
+from financial_interpreter.modules.finance.transaction_analysis import (
+    TransactionAnalysisService,
 )
 from financial_interpreter.modules.finance.transaction_detail import (
     TransactionDetailNotFound,
@@ -1094,3 +1100,182 @@ def test_postgres_manual_template_service_supports_update_and_owner_scope():
                 ).fetchone()[0]
                 == 0
             )
+
+
+def test_postgres_analysis_service_reads_transactions_and_investment_snapshots():
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+
+    connection_string = _configured_dsn("FINANCE_POSTGRES_TEST_DSN")
+    if not connection_string:
+        pytest.skip("FINANCE_POSTGRES_TEST_DSN is not configured")
+
+    database = PostgresDatabase(connection_string)
+    transaction_ids = [f"fi-analysis-{uuid4().hex}" for _ in range(2)]
+    investment_ids = [
+        f"fi-analysis-investment-{uuid4().hex}",
+        f"pluggy-account:fi-analysis-{uuid4().hex}",
+    ]
+    service = TransactionAnalysisService(
+        PostgresTransactionAnalysisRepository(database, OWNER_A)
+    )
+
+    try:
+        with database.owner_transaction(OWNER_A) as connection:
+            connection.cursor().executemany(
+                """
+                INSERT INTO finance.transactions (
+                    owner_id, id, source, account_id, occurred_on, description,
+                    amount, currency, source_key, kind, status, classification_origin,
+                    expense_category, transaction_category, transaction_subcategory
+                ) VALUES (
+                    %s, %s, 'manual', 'synthetic-analysis-account', DATE '2026-03-10',
+                    %s, %s, 'BRL', %s, %s, 'pending', 'manual', %s, %s, %s
+                )
+                """,
+                [
+                    (
+                        OWNER_A,
+                        transaction_ids[0],
+                        "Aluguel sintético",
+                        -40.00,
+                        transaction_ids[0],
+                        "debit",
+                        "Despesas fixas",
+                        "Moradia",
+                        "Aluguel",
+                    ),
+                    (
+                        OWNER_A,
+                        transaction_ids[1],
+                        "Salário sintético",
+                        100.00,
+                        transaction_ids[1],
+                        "credit",
+                        "Receitas",
+                        "Salário",
+                        "Salário",
+                    ),
+                ],
+            )
+            connection.cursor().executemany(
+                """
+                INSERT INTO finance.investment_snapshots (
+                    owner_id, investment_id, captured_on, item_id, name, type,
+                    subtype, institution, balance, currency, amount_profit,
+                    amount_withdrawal, due_date, investment_status, raw_json
+                ) VALUES (
+                    %s, %s, %s, 'synthetic-item', %s, %s, %s, 'Banco sintético',
+                    %s, 'BRL', %s, %s, %s, 'ACTIVE', %s::jsonb
+                )
+                """,
+                [
+                    (
+                        OWNER_A,
+                        investment_ids[0],
+                        date(2026, 3, 10),
+                        "CDB sintético",
+                        "FIXED_INCOME",
+                        "CDB",
+                        100.00,
+                        5.00,
+                        2.00,
+                        "2026-04-01",
+                        '{"synthetic":true}',
+                    ),
+                    (
+                        OWNER_A,
+                        investment_ids[0],
+                        date(2026, 3, 11),
+                        "CDB sintético",
+                        "FIXED_INCOME",
+                        "CDB",
+                        125.00,
+                        5.00,
+                        2.00,
+                        "2026-04-01",
+                        '{"synthetic":true}',
+                    ),
+                    (
+                        OWNER_A,
+                        investment_ids[1],
+                        date(2026, 3, 11),
+                        "Saldo automático sintético",
+                        "ACCOUNT_BALANCE",
+                        "SAVINGS",
+                        80.00,
+                        0.00,
+                        0.00,
+                        None,
+                        (
+                            '{"snapshot_kind":"account_reported_balance",'
+                            '"reported_kind":"savings","account_name":"Poupança"}'
+                        ),
+                    ),
+                ],
+            )
+
+        result = service.analyze(
+            start=date(2026, 3, 10),
+            end=date(2026, 3, 11),
+            compare_start=date(2026, 3, 10),
+            compare_end=date(2026, 3, 10),
+        )
+        current = result["current"]
+        assert current["summary"]["transaction_count"] == 2
+        assert current["summary"]["expense_total"] == "40.00"
+        assert current["summary"]["income_total"] == "100.00"
+        assert current["investments"]["portfolio"]["balance"] == "125.00"
+        assert current["investments"]["portfolio"]["profit"] == "5.00"
+        assert current["investments"]["portfolio"]["withdrawal_available"] == "2.00"
+        assert current["investments"]["portfolio"]["snapshot_date"] == "2026-03-11"
+        assert current["investments"]["portfolio_change"] == "25.00"
+        reported_balances = current["investments"]["account_reported_balances"]
+        assert reported_balances["balance"] == "80.00"
+        assert reported_balances["positions"][0]["reported_kind"] == "savings"
+
+        other_owner_result = TransactionAnalysisService(
+            PostgresTransactionAnalysisRepository(database, OWNER_B)
+        ).analyze(start=date(2026, 3, 10), end=date(2026, 3, 11))
+        assert other_owner_result["current"]["summary"]["transaction_count"] == 0
+        assert (
+            other_owner_result["current"]["investments"]["portfolio"]["available"]
+            is False
+        )
+        assert (
+            other_owner_result["current"]["investments"]["account_reported_balances"][
+                "available"
+            ]
+            is False
+        )
+    finally:
+        with database.owner_transaction(OWNER_A) as connection:
+            connection.execute(
+                "DELETE FROM finance.investment_snapshots "
+                "WHERE owner_id = %s AND investment_id = ANY(%s)",
+                (OWNER_A, investment_ids),
+            )
+            connection.execute(
+                "DELETE FROM finance.transactions WHERE owner_id = %s AND id = ANY(%s)",
+                (OWNER_A, transaction_ids),
+            )
+
+    with database.owner_transaction(OWNER_A) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.investment_snapshots "
+                "WHERE owner_id = %s AND investment_id = ANY(%s)",
+                (OWNER_A, investment_ids),
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM finance.transactions "
+                "WHERE owner_id = %s AND id = ANY(%s)",
+                (OWNER_A, transaction_ids),
+            ).fetchone()[0]
+            == 0
+        )
