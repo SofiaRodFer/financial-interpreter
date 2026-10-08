@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Barrier
@@ -14,12 +15,14 @@ from financial_interpreter.connectors.google_drive_blob_store import DriveStored
 from financial_interpreter.infrastructure.job_store import (
     JobIdempotencyConflict,
 )
+from financial_interpreter.infrastructure.postgres.drive_move_approvals import (
+    PostgresDriveMoveApprovalStore,
+)
 from financial_interpreter.infrastructure.postgres.job_store import PostgresJobStore
 from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
 from financial_interpreter.infrastructure.worker import PersistedJobWorker
 from financial_interpreter.modules.documents.drive_move_jobs import (
     ApprovedDriveMove,
-    enqueue_approved_drive_move,
 )
 
 pytestmark = pytest.mark.integration
@@ -217,14 +220,17 @@ def test_postgres_document_job_store_lifecycle_is_owner_scoped_and_concurrent():
         assert completed == [worker_job.id]
         assert store.get(worker_job.id).status == "succeeded"
 
+        document_id = f"synthetic-document-{uuid4().hex}"
+        blob_id = f"synthetic-blob-{uuid4().hex}"
+        file_id = f"synthetic-file-{uuid4().hex}"
         drive_move = ApprovedDriveMove(
             plan_id=str(uuid4()),
             plan_item_id=str(uuid4()),
             approval_id=str(uuid4()),
-            approved_by=str(uuid4()),
+            approved_by=str(owner_id),
             approved_at=now,
             approval_expires_at=now + timedelta(hours=1),
-            document_id=f"synthetic-document-{uuid4().hex}",
+            document_id=document_id,
             document_revision=2,
             drive_connection_id="synthetic-drive-connection",
             root_folder_id="synthetic-test-root",
@@ -234,23 +240,87 @@ def test_postgres_document_job_store_lifecycle_is_owner_scoped_and_concurrent():
                 sha256="a" * 64,
                 size_bytes=17,
                 detected_mime="application/pdf",
-                storage_key="gdrive:synthetic-file-001",
-                file_id="synthetic-file-001",
+                storage_key=f"gdrive:{file_id}",
+                file_id=file_id,
                 name="synthetic-document.pdf",
                 created=False,
             ),
         )
-        drive_job, drive_job_created = enqueue_approved_drive_move(
-            store, drive_move, now=now
+        with database.owner_transaction(owner_id) as connection:
+            connection.execute(
+                """INSERT INTO docstore.document_blobs
+                   (owner_id,id,sha256,size_bytes,detected_mime,storage_key,created_at)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                (
+                    owner_id,
+                    blob_id,
+                    drive_move.blob.sha256,
+                    drive_move.blob.size_bytes,
+                    drive_move.blob.detected_mime,
+                    drive_move.blob.storage_key,
+                    now.isoformat(),
+                ),
+            )
+            connection.execute(
+                """INSERT INTO docstore.documents
+                   (owner_id,id,blob_id,primary_original_name,current_revision,
+                    ingest_state,extraction_state,created_at,updated_at)
+                   VALUES (%s,%s,%s,%s,%s,'stored','succeeded',%s,%s)""",
+                (
+                    owner_id,
+                    document_id,
+                    blob_id,
+                    drive_move.blob.name,
+                    drive_move.document_revision,
+                    now.isoformat(),
+                    now.isoformat(),
+                ),
+            )
+            connection.execute(
+                """INSERT INTO docstore.document_revisions
+                   (owner_id,document_id,revision,values_json,field_origins_json,
+                    actor,reason,created_at)
+                   VALUES (%s,%s,%s,'{}'::jsonb,'{}'::jsonb,'synthetic-test',
+                           'synthetic approval test',%s)""",
+                (owner_id, document_id, drive_move.document_revision, now.isoformat()),
+            )
+
+        approvals = PostgresDriveMoveApprovalStore(
+            database, owner_id, clock=lambda: now
+        )
+        drive_job, drive_job_created = approvals.approve_and_enqueue(
+            drive_move, now=now
         )
         ids.append(drive_job.id)
         assert drive_job_created
+        repeated_job, repeated_created = approvals.approve_and_enqueue(
+            drive_move, now=now
+        )
+        assert repeated_job.id == drive_job.id
+        assert not repeated_created
+        assert approvals.is_current(drive_move, now=now)
+        assert not approvals.authorize_write(
+            drive_move, now=drive_move.approval_expires_at + timedelta(seconds=1)
+        )
+        assert approvals.authorize_write(drive_move, now=now)
+        assert approvals.is_current(
+            drive_move, now=drive_move.approval_expires_at + timedelta(seconds=1)
+        )
         assert PostgresJobStore(database, other_owner_id).get(drive_job.id) is None
+        with database.owner_transaction(other_owner_id) as connection:
+            assert not connection.execute(
+                """SELECT EXISTS (
+                       SELECT 1 FROM docstore.drive_move_approvals
+                       WHERE owner_id=%s AND id=%s
+                   )""",
+                (owner_id, drive_move.approval_id),
+            ).fetchone()[0]
         restored_snapshots: list[str] = []
 
         def validate_drive_snapshot(job, context) -> None:
             restored = ApprovedDriveMove.from_job(job)
             assert restored == drive_move
+            assert approvals.is_current(restored, now=now)
             context.assert_lease()
             restored_snapshots.append(restored.plan_hash)
 
@@ -266,5 +336,30 @@ def test_postgres_document_job_store_lifecycle_is_owner_scoped_and_concurrent():
         assert drive_worker.run_once()
         assert restored_snapshots == [drive_move.plan_hash]
         assert store.get(drive_job.id).status == "succeeded"
+
+        conflicting_command = replace(
+            drive_move,
+            plan_id=str(uuid4()),
+            plan_item_id=str(uuid4()),
+            approval_id=str(uuid4()),
+            target_path=("Contas", "Energia", "2026", "10"),
+        )
+        conflicting_job, _ = store.enqueue(
+            "execute_plan",
+            {"synthetic_conflict": True},
+            conflicting_command.idempotency_key,
+            now=now,
+        )
+        ids.append(conflicting_job.id)
+        with pytest.raises(JobIdempotencyConflict):
+            approvals.approve_and_enqueue(conflicting_command, now=now)
+        with database.owner_transaction(owner_id) as connection:
+            assert not connection.execute(
+                """SELECT EXISTS (
+                       SELECT 1 FROM docstore.drive_move_approvals
+                       WHERE owner_id=%s AND id=%s
+                   )""",
+                (owner_id, conflicting_command.approval_id),
+            ).fetchone()[0]
     finally:
         cleanup()

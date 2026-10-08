@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -28,7 +28,6 @@ from financial_interpreter.infrastructure.worker import (
 from financial_interpreter.modules.documents.drive_move_jobs import (
     ApprovedDriveMove,
     DriveMoveJobHandler,
-    enqueue_approved_drive_move,
 )
 
 _OWNER = UUID("b5a77131-e056-477c-bc08-37b4ca810f48")
@@ -139,17 +138,19 @@ class _LeaseLostBeforeFirstWrite(_Context):
 
 def _command(
     *,
+    owner_id: UUID = _OWNER,
+    document_id: str = "document-synthetic-001",
     approved_at: datetime = _NOW - timedelta(hours=1),
     expires_at: datetime = _NOW + timedelta(hours=1),
 ) -> ApprovedDriveMove:
     return ApprovedDriveMove(
-        plan_id="d7db6015-e502-4bb7-bf3e-00884dd61c83",
-        plan_item_id="17fa1c86-8794-43c5-a59d-a474a3a87ed0",
-        approval_id="e107fc86-414f-499b-9d52-1b292e84f759",
-        approved_by="b1662015-15a9-4efc-8c6f-f076ae75a7c7",
+        plan_id=str(uuid4()),
+        plan_item_id=str(uuid4()),
+        approval_id=str(uuid4()),
+        approved_by=str(owner_id),
         approved_at=approved_at,
         approval_expires_at=expires_at,
-        document_id="document-synthetic-001",
+        document_id=document_id,
         document_revision=3,
         drive_connection_id=_CONNECTION,
         root_folder_id=_ROOT,
@@ -173,24 +174,54 @@ def _store(directory: str) -> JobStore:
     return JobStore(database)
 
 
-def _handler(drive: _Drive, *, root: str = _ROOT) -> DriveMoveJobHandler:
+def _handler(
+    drive: _Drive,
+    *,
+    root: str = _ROOT,
+    started_approvals: set[str] | None = None,
+) -> DriveMoveJobHandler:
+    started = started_approvals if started_approvals is not None else set()
+
+    def approval_is_current(owner: UUID, command: ApprovedDriveMove) -> bool:
+        return _NOW < command.approval_expires_at or command.approval_id in started
+
+    def authorize_write(owner: UUID, command: ApprovedDriveMove) -> bool:
+        if _NOW < command.approval_expires_at:
+            started.add(command.approval_id)
+            return True
+        return command.approval_id in started
+
     return DriveMoveJobHandler(
         owner_id=_OWNER,
         drive_resource_for_connection=lambda owner, connection: drive,
         root_folder_for_connection=lambda owner, connection: root,
+        approval_is_current=approval_is_current,
+        authorize_write=authorize_write,
         clock=lambda: _NOW,
     )
 
 
-def test_approved_move_is_persisted_as_an_idempotent_job_without_credentials():
+def _enqueue(
+    store: JobStore,
+    command: ApprovedDriveMove,
+    *,
+    now: datetime = _NOW,
+):
+    return store.enqueue(
+        "execute_plan",
+        command.to_payload(),
+        command.idempotency_key,
+        now=now,
+    )
+
+
+def test_move_snapshot_is_persisted_as_an_idempotent_job_without_credentials():
     with TemporaryDirectory() as directory:
         store = _store(directory)
         command = _command()
 
-        first, inserted = enqueue_approved_drive_move(store, command, now=_NOW)
-        repeated, repeated_inserted = enqueue_approved_drive_move(
-            store, command, now=_NOW
-        )
+        first, inserted = _enqueue(store, command)
+        repeated, repeated_inserted = _enqueue(store, command)
 
         assert first.kind == "execute_plan"
         assert first.status == "queued"
@@ -208,7 +239,7 @@ def test_persisted_worker_moves_same_file_and_replays_as_reconciliation():
         store = _store(directory)
         drive = _Drive()
         command = _command()
-        job, inserted = enqueue_approved_drive_move(store, command, now=_NOW)
+        job, inserted = _enqueue(store, command)
         assert inserted
 
         claimed = store.claim("test-worker", now=_NOW)
@@ -233,7 +264,7 @@ def test_worker_runs_durable_job_against_drive_adapter_and_records_success():
     with TemporaryDirectory() as directory:
         store = _store(directory)
         drive = _Drive()
-        job, _ = enqueue_approved_drive_move(store, _command(), now=_NOW)
+        job, _ = _enqueue(store, _command())
         worker = PersistedJobWorker(
             store,
             {"execute_plan": _handler(drive)},
@@ -266,7 +297,7 @@ def test_changed_source_conflicts_before_creating_any_target_folder():
         }
         drive.files_resource.items["other-source"] = other
         drive.files_resource.items[_FILE_ID]["parents"] = ["other-source"]
-        job, _ = enqueue_approved_drive_move(store, _command(), now=_NOW)
+        job, _ = _enqueue(store, _command())
         claimed = store.claim("test-worker", now=_NOW)
         assert claimed is not None and claimed.id == job.id
 
@@ -286,11 +317,11 @@ def test_expired_first_attempt_fails_before_any_drive_write():
             expires_at=_NOW - timedelta(minutes=1),
         )
         queued_at = _NOW - timedelta(minutes=2)
-        job, _ = enqueue_approved_drive_move(store, command, now=queued_at)
+        job, _ = _enqueue(store, command, now=queued_at)
         claimed = store.claim("first-worker", now=_NOW)
         assert claimed is not None and claimed.id == job.id
 
-        with pytest.raises(PermanentJobError, match="approval_expired"):
+        with pytest.raises(PermanentJobError, match="approval_missing_or_stale"):
             _handler(drive)(claimed, _Context())  # type: ignore[arg-type]
 
         assert drive.files_resource.create_calls == []
@@ -306,7 +337,7 @@ def test_expired_retry_can_finish_the_same_item_after_it_started():
             expires_at=_NOW - timedelta(minutes=1),
         )
         queued_at = _NOW - timedelta(minutes=2)
-        job, _ = enqueue_approved_drive_move(store, command, now=queued_at)
+        job, _ = _enqueue(store, command, now=queued_at)
         claimed = store.claim("first-worker", now=queued_at)
         assert claimed is not None and claimed.id == job.id
         store.fail(
@@ -321,7 +352,7 @@ def test_expired_retry_can_finish_the_same_item_after_it_started():
         GoogleDriveFolderOrganizer(drive, _ROOT).ensure_path(command.target_path)
         worker = PersistedJobWorker(
             store,
-            {"execute_plan": _handler(drive)},
+            {"execute_plan": _handler(drive, started_approvals={command.approval_id})},
             worker_id="retry-worker",
             lease_seconds=5,
             heartbeat_seconds=1,
@@ -341,7 +372,7 @@ def test_worker_does_not_write_after_losing_lease_before_folder_creation():
         store = _store(directory)
         drive = _Drive()
         command = _command()
-        job, _ = enqueue_approved_drive_move(store, command, now=_NOW)
+        job, _ = _enqueue(store, command)
         claimed = store.claim("test-worker", now=_NOW)
         assert claimed is not None and claimed.id == job.id
 
@@ -352,11 +383,34 @@ def test_worker_does_not_write_after_losing_lease_before_folder_creation():
         assert drive.files_resource.update_calls == []
 
 
+def test_worker_refuses_job_without_matching_persisted_approval():
+    with TemporaryDirectory() as directory:
+        store = _store(directory)
+        drive = _Drive()
+        job, _ = _enqueue(store, _command())
+        claimed = store.claim("test-worker", now=_NOW)
+        assert claimed is not None and claimed.id == job.id
+        handler = DriveMoveJobHandler(
+            owner_id=_OWNER,
+            drive_resource_for_connection=lambda owner, connection: drive,
+            root_folder_for_connection=lambda owner, connection: _ROOT,
+            approval_is_current=lambda owner, command: False,
+            authorize_write=lambda owner, command: False,
+            clock=lambda: _NOW,
+        )
+
+        with pytest.raises(PermanentJobError, match="approval_missing_or_stale"):
+            handler(claimed, _Context())  # type: ignore[arg-type]
+
+        assert drive.files_resource.create_calls == []
+        assert drive.files_resource.update_calls == []
+
+
 def test_job_payload_hash_detects_changes_before_any_drive_access():
     with TemporaryDirectory() as directory:
         store = _store(directory)
         drive = _Drive()
-        job, _ = enqueue_approved_drive_move(store, _command(), now=_NOW)
+        job, _ = _enqueue(store, _command())
         modified = dict(job.payload)
         modified["document_revision"] = 4
         bad_job = replace(job, payload=modified)

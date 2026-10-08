@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 from datetime import datetime, timedelta
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from uuid import UUID, uuid4
 
 from ..job_store import (
@@ -22,6 +22,9 @@ from ..job_store import (
     _timestamp,
 )
 from .session import PostgresDatabase
+
+if TYPE_CHECKING:
+    from psycopg import Connection
 
 _JOB_COLUMNS = """
     id, kind, payload_json, idempotency_key, status, attempts, retry_cycle,
@@ -78,6 +81,25 @@ class PostgresJobStore:
         *,
         now: datetime | None = None,
     ) -> tuple[Job, bool]:
+        with self.database.owner_transaction(self.owner_id) as connection:
+            return self.enqueue_in_transaction(
+                connection, kind, payload, idempotency_key, now=now
+            )
+
+    def enqueue_in_transaction(
+        self,
+        connection: Connection,
+        kind: JobKind,
+        payload: dict[str, object],
+        idempotency_key: str,
+        *,
+        now: datetime | None = None,
+    ) -> tuple[Job, bool]:
+        """Insert a job into a caller-owned transaction scoped to this owner.
+
+        Call only inside ``database.owner_transaction(self.owner_id)`` so the
+        job can commit atomically with the domain decision that created it.
+        """
         if kind not in _JOB_KINDS:
             raise ValueError(f"Tipo de job não permitido: {kind}")
         if not isinstance(payload, dict):
@@ -88,42 +110,41 @@ class PostgresJobStore:
         payload_json = _serialize_payload(payload)
         moment = _now_utc(now)
 
-        with self.database.owner_transaction(self.owner_id) as connection:
-            inserted = connection.execute(
-                f"""
-                INSERT INTO docstore.jobs(
-                    owner_id, id, kind, payload_json, idempotency_key, status,
-                    attempts, retry_cycle, next_run_at, created_at
-                ) VALUES (%s, %s, %s, %s::jsonb, %s, 'queued', 0, 0, %s, %s)
-                ON CONFLICT (owner_id, idempotency_key) DO NOTHING
-                RETURNING {_JOB_COLUMNS}
-                """,
-                (
-                    self.owner_id,
-                    str(uuid4()),
-                    kind,
-                    payload_json,
-                    key,
-                    _timestamp(moment),
-                    _timestamp(moment),
-                ),
-            ).fetchone()
-            if inserted is not None:
-                return _from_row(inserted), True
+        inserted = connection.execute(
+            f"""
+            INSERT INTO docstore.jobs(
+                owner_id, id, kind, payload_json, idempotency_key, status,
+                attempts, retry_cycle, next_run_at, created_at
+            ) VALUES (%s, %s, %s, %s::jsonb, %s, 'queued', 0, 0, %s, %s)
+            ON CONFLICT (owner_id, idempotency_key) DO NOTHING
+            RETURNING {_JOB_COLUMNS}
+            """,
+            (
+                self.owner_id,
+                str(uuid4()),
+                kind,
+                payload_json,
+                key,
+                _timestamp(moment),
+                _timestamp(moment),
+            ),
+        ).fetchone()
+        if inserted is not None:
+            return _from_row(inserted), True
 
-            existing_row = connection.execute(
-                f"""SELECT {_JOB_COLUMNS} FROM docstore.jobs
-                    WHERE owner_id=%s AND idempotency_key=%s""",
-                (self.owner_id, key),
-            ).fetchone()
-            if existing_row is None:
-                raise JobStoreError("Job não foi persistido")
-            existing = _from_row(existing_row)
-            if existing.kind != kind or existing.payload != payload:
-                raise JobIdempotencyConflict(
-                    "A chave de idempotência já foi usada com outro tipo ou payload"
-                )
-            return existing, False
+        existing_row = connection.execute(
+            f"""SELECT {_JOB_COLUMNS} FROM docstore.jobs
+                WHERE owner_id=%s AND idempotency_key=%s""",
+            (self.owner_id, key),
+        ).fetchone()
+        if existing_row is None:
+            raise JobStoreError("Job não foi persistido")
+        existing = _from_row(existing_row)
+        if existing.kind != kind or existing.payload != payload:
+            raise JobIdempotencyConflict(
+                "A chave de idempotência já foi usada com outro tipo ou payload"
+            )
+        return existing, False
 
     def get(self, job_id: str) -> Job | None:
         with self.database.owner_transaction(self.owner_id) as connection:

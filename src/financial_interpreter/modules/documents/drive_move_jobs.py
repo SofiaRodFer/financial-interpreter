@@ -19,7 +19,7 @@ from ...connectors.google_drive_folder_organizer import (
     GoogleDriveFolderOrganizer,
     normalize_folder_path,
 )
-from ...infrastructure.job_store import Job, JobStorePort
+from ...infrastructure.job_store import Job
 from ...infrastructure.worker import (
     JobExecutionContext,
     PermanentJobError,
@@ -205,24 +205,6 @@ class ApprovedDriveMove:
         return command
 
 
-def enqueue_approved_drive_move(
-    store: JobStorePort,
-    command: ApprovedDriveMove,
-    *,
-    now: datetime | None = None,
-):
-    """Persist an approved per-file operation without storing Drive credentials."""
-    moment = _timestamp(now or datetime.now(UTC), "now")
-    if moment < command.approved_at or moment >= command.approval_expires_at:
-        raise ValueError("A aprovação está vencida ou ainda não está vigente")
-    return store.enqueue(
-        "execute_plan",
-        command.to_payload(),
-        command.idempotency_key,
-        now=moment,
-    )
-
-
 class DriveMoveJobHandler:
     """Execute one approved move with owner-scoped connection resolution.
 
@@ -236,6 +218,8 @@ class DriveMoveJobHandler:
         owner_id: UUID | str,
         drive_resource_for_connection: Callable[[UUID, str], Any],
         root_folder_for_connection: Callable[[UUID, str], str],
+        approval_is_current: Callable[[UUID, ApprovedDriveMove], bool],
+        authorize_write: Callable[[UUID, ApprovedDriveMove], bool],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         try:
@@ -244,6 +228,8 @@ class DriveMoveJobHandler:
             raise ValueError("owner_id precisa ser um UUID válido") from None
         self.drive_resource_for_connection = drive_resource_for_connection
         self.root_folder_for_connection = root_folder_for_connection
+        self.approval_is_current = approval_is_current
+        self.authorize_write = authorize_write
         self.clock = clock
 
     def __call__(self, job: Job, context: JobExecutionContext) -> None:
@@ -251,6 +237,10 @@ class DriveMoveJobHandler:
             command = ApprovedDriveMove.from_job(job)
         except (TypeError, ValueError):
             raise PermanentJobError("invalid_drive_move_plan") from None
+        if command.approved_by != str(self.owner_id):
+            raise PermanentJobError("drive_move_approval_owner_mismatch")
+        if not self.approval_is_current(self.owner_id, command):
+            raise PermanentJobError("drive_move_approval_missing_or_stale")
 
         try:
             resolved_root = normalize_drive_folder_reference(
@@ -276,19 +266,20 @@ class DriveMoveJobHandler:
             if current_parent != command.expected_source_folder_id:
                 raise PermanentJobError("drive_move_source_changed_since_approval")
 
-            now = _timestamp(self.clock(), "worker clock")
-            if now >= command.approval_expires_at and job.attempts <= 1:
-                raise PermanentJobError("drive_move_approval_expired")
+            def assert_write_allowed() -> None:
+                context.assert_lease()
+                if not self.authorize_write(self.owner_id, command):
+                    raise PermanentJobError("drive_move_approval_expired_or_stale")
 
-            context.assert_lease()
+            assert_write_allowed()
             destination = destination or organizer.ensure_path(
-                command.target_path, before_write=context.assert_lease
+                command.target_path, before_write=assert_write_allowed
             )
             organizer.move_blob(
                 command.blob,
                 destination,
                 expected_source_folder_id=command.expected_source_folder_id,
-                before_write=context.assert_lease,
+                before_write=assert_write_allowed,
             )
         except ValueError:
             raise PermanentJobError("invalid_drive_move_path") from None
@@ -372,5 +363,4 @@ def _required_datetime(payload: dict[str, object], key: str) -> datetime:
 __all__ = [
     "ApprovedDriveMove",
     "DriveMoveJobHandler",
-    "enqueue_approved_drive_move",
 ]
