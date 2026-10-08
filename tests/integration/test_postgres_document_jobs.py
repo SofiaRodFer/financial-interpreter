@@ -15,6 +15,7 @@ from financial_interpreter.infrastructure.job_store import (
 )
 from financial_interpreter.infrastructure.postgres.job_store import PostgresJobStore
 from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
+from financial_interpreter.infrastructure.worker import PersistedJobWorker
 
 pytestmark = pytest.mark.integration
 
@@ -184,5 +185,31 @@ def test_postgres_document_job_store_lifecycle_is_owner_scoped_and_concurrent():
             )
         assert all(claim is not None for claim in claims)
         assert {claim.id for claim in claims} == {job.id for job in concurrent_jobs}
+
+        worker_job, _ = store.enqueue(
+            "extract",
+            {"document_id": f"synthetic-{uuid4().hex}"},
+            f"synthetic-idempotency-{uuid4().hex}",
+            now=now,
+        )
+        ids.append(worker_job.id)
+        completed: list[str] = []
+
+        def handler(job, context) -> None:
+            context.assert_lease()
+            completed.append(job.id)
+
+        worker = PersistedJobWorker(
+            store,
+            {"extract": handler},
+            worker_id="synthetic-hosted-worker",
+            lease_seconds=10,
+            heartbeat_seconds=3,
+            idle_seconds=0.01,
+            clock=lambda: now,
+        )
+        assert worker.run_once()
+        assert completed == [worker_job.id]
+        assert store.get(worker_job.id).status == "succeeded"
     finally:
         cleanup()
