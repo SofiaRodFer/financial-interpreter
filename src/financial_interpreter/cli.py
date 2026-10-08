@@ -98,6 +98,12 @@ def main() -> None:
         help="Domínio PostgreSQL isolado para migrate-postgres",
     )
     parser.add_argument(
+        "--env-file",
+        help=(
+            "Arquivo dotenv local para migrate-postgres, por exemplo .env.postgres-test"
+        ),
+    )
+    parser.add_argument(
         "--apply",
         action="store_true",
         help="Aplica migrate-documents ou migrate-postgres; sem isso, apenas mostra a prévia",
@@ -110,7 +116,9 @@ def main() -> None:
         _run_document_intake_worker(parser)
         return
     if args.command == "migrate-postgres":
-        _run_postgres_migrations(parser, args.domain, apply=args.apply)
+        _run_postgres_migrations(
+            parser, args.domain, apply=args.apply, env_file=args.env_file
+        )
         return
     if args.command == "import-csv":
         if not args.file:
@@ -277,7 +285,11 @@ def _run_document_intake_worker(parser: argparse.ArgumentParser) -> None:
 
 
 def _run_postgres_migrations(
-    parser: argparse.ArgumentParser, domain: str | None, *, apply: bool
+    parser: argparse.ArgumentParser,
+    domain: str | None,
+    *,
+    apply: bool,
+    env_file: str | None = None,
 ) -> None:
     """Plan or apply one domain's versioned SQL with a migration-only identity."""
     if domain not in {"documents", "finance"}:
@@ -297,11 +309,19 @@ def _run_postgres_migrations(
         except Exception:
             parser.error("Não foi possível obter a credencial de migração na Vault")
     elif runtime_mode in {"", "local"}:
-        load_dotenv(os.getenv("FINANCIAL_INTERPRETER_ENV_FILE") or None)
+        selected_env_file = (
+            env_file or os.getenv("FINANCIAL_INTERPRETER_ENV_FILE") or None
+        )
+        load_dotenv(selected_env_file)
         dsn = os.getenv(f"{domain_prefix}_MIGRATION_DSN", "").strip()
         if not dsn:
             parser.error(
-                f"{domain_prefix}_MIGRATION_DSN precisa ser configurada no ambiente local"
+                f"{domain_prefix}_MIGRATION_DSN não foi encontrada. No Supabase, "
+                "abra o projeto e use Connect > Session pooler > URI; substitua "
+                "[YOUR-PASSWORD] pela senha do banco (codifique caracteres especiais) "
+                "e garanta sslmode=verify-full na query. Salve a URI no arquivo local "
+                "indicado por --env-file (por exemplo, "
+                ".env.postgres-test). Não use a DSN de runtime fi_app para migrações."
             )
     else:
         parser.error(

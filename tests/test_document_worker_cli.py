@@ -246,7 +246,14 @@ def test_postgres_migration_cli_uses_local_domain_dsn_for_preview(monkeypatch, c
     monkeypatch.setattr(
         sys,
         "argv",
-        ["financial-interpreter", "migrate-postgres", "--domain", "documents"],
+        [
+            "financial-interpreter",
+            "migrate-postgres",
+            "--domain",
+            "documents",
+            "--env-file",
+            ".env.postgres-test",
+        ],
     )
     monkeypatch.setenv("APP_RUNTIME_MODE", "local")
     monkeypatch.setenv(
@@ -261,8 +268,36 @@ def test_postgres_migration_cli_uses_local_domain_dsn_for_preview(monkeypatch, c
         "dsn": "postgresql://synthetic-secret-must-not-print",
         "apply": False,
     }
-    assert len(loaded_env_paths) == 1
+    assert loaded_env_paths == [".env.postgres-test"]
     assert "synthetic-secret-must-not-print" not in capsys.readouterr().out
+
+
+def test_postgres_migration_cli_explains_where_to_find_missing_local_dsn(
+    monkeypatch, capsys
+):
+    monkeypatch.setattr(cli, "load_dotenv", lambda *_args: None)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "financial-interpreter",
+            "migrate-postgres",
+            "--domain",
+            "documents",
+            "--env-file",
+            ".env.postgres-test",
+        ],
+    )
+    monkeypatch.setenv("APP_RUNTIME_MODE", "local")
+    monkeypatch.delenv("FINANCIAL_DOCUMENT_MIGRATION_DSN", raising=False)
+
+    with pytest.raises(SystemExit, match="2"):
+        cli.main()
+
+    error = capsys.readouterr().err
+    assert "Connect > Session pooler > URI" in error
+    assert "[YOUR-PASSWORD]" in error
+    assert "fi_app" in error
 
 
 def test_postgres_migration_cli_reads_domain_secret_from_vault_when_hosted(
