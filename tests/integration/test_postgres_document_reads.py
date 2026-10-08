@@ -14,6 +14,7 @@ from financial_interpreter.infrastructure.postgres.document_reads import (
     PostgresDocumentRepository,
 )
 from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
+from financial_interpreter.modules.documents.errors import DocumentRevisionConflict
 
 pytestmark = pytest.mark.integration
 
@@ -67,25 +68,8 @@ def test_document_read_repository_returns_only_owner_scoped_metadata():
 def test_document_ingest_repository_is_idempotent_and_owner_scoped():
     database = _documents_database()
     owner_id, other_owner_id = uuid4(), uuid4()
-    digest = uuid4().hex * 2
-    blob = StoredBlob(
-        sha256=digest,
-        size_bytes=123,
-        detected_mime="application/pdf",
-        storage_key=f"synthetic/{digest}",
-        path=Path(f"/tmp/{digest}.pdf"),
-        created=True,
-    )
-    extraction = ExtractionResult(
-        status="succeeded",
-        fields=(
-            {"field_key": "document_type", "normalized_value": "bill"},
-            {"field_key": "category", "normalized_value": "Contas"},
-            {"field_key": "issuer.name", "normalized_value": "Energia sintética"},
-            {"field_key": "competence", "normalized_value": "2026-09"},
-            {"field_key": "amount", "normalized_value": "154.20"},
-        ),
-    )
+    blob, extraction = _synthetic_upload()
+    digest = blob.sha256
     repository = PostgresDocumentRepository(database, owner_id)
     document_id = None
     try:
@@ -128,6 +112,122 @@ def test_document_ingest_repository_is_idempotent_and_owner_scoped():
         )
 
 
+def test_document_classification_uses_revision_conflict_and_human_approval():
+    database = _documents_database()
+    owner_id = uuid4()
+    blob, extraction = _synthetic_upload()
+    repository = PostgresDocumentRepository(database, owner_id)
+    document_id = None
+    try:
+        received = repository.record_upload(blob, "conta-sintetica.pdf", extraction)
+        document_id = received["id"]
+        suggestion = {
+            "status": "selected",
+            "ruleset_hash": "a" * 64,
+            "selected": {
+                "target_id": "",
+                "category": "Contas",
+                "document_type": "bill",
+                "period": "2026-09",
+                "period_field": "competence",
+                "destination_preview": ["Contas", "Energia sintética", "2026", "09"],
+                "rule_ids": ["synthetic-rule"],
+                "rule_versions": [1],
+                "strong_identity": True,
+            },
+            "candidates": [
+                {
+                    "rule_id": "synthetic-rule",
+                    "rule_name": "Energia sintética",
+                    "rule_version": 1,
+                    "decision": "match",
+                }
+            ],
+        }
+        reviewed = repository.update_classification(
+            document_id,
+            1,
+            {
+                "document_type": "bill",
+                "category": "Contas",
+                "target_name": "Energia sintética",
+                "target_id": "",
+                "period": "2026-09",
+                "amount": "R$ 154,90",
+            },
+            rule_suggestion=suggestion,
+        )
+
+        assert reviewed["revision"] == 2
+        assert reviewed["classification"]["amount"] == "154.90"
+        assert reviewed["classification"]["competence"] == "2026-09"
+        assert reviewed["classification"]["confirmed"] is True
+        assert reviewed["field_origins"]["amount"]["method"] == "manual"
+        assert reviewed["decision"]["approval_kind"] == "human"
+        assert reviewed["decision"]["result"]["suggestion_applied"] is True
+        assert reviewed["decision"]["result"]["rule_suggestion"]["selected"][
+            "rule_ids"
+        ] == ["synthetic-rule"]
+        with pytest.raises(DocumentRevisionConflict):
+            repository.update_classification(
+                document_id,
+                1,
+                {
+                    "document_type": "bill",
+                    "category": "Contas",
+                    "target_name": "Energia sintética",
+                    "target_id": "",
+                    "period": "2026-09",
+                    "amount": "999,99",
+                },
+            )
+        current = repository.get(document_id)
+        assert current is not None
+        assert current["revision"] == 2
+        assert current["classification"]["amount"] == "154.90"
+        with database.owner_transaction(owner_id) as connection:
+            audit = connection.execute(
+                """SELECT before_revision,after_revision FROM docstore.audit_events
+                   WHERE entity_id=%s AND event_type='classification_revised'""",
+                (document_id,),
+            ).fetchone()
+            assert audit == (1, 2)
+    finally:
+        if document_id is not None:
+            _remove_ingested_document(database, owner_id, document_id)
+    with database.owner_transaction(owner_id) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM docstore.document_blobs WHERE sha256=%s",
+                (blob.sha256,),
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def _synthetic_upload() -> tuple[StoredBlob, ExtractionResult]:
+    digest = uuid4().hex * 2
+    blob = StoredBlob(
+        sha256=digest,
+        size_bytes=123,
+        detected_mime="application/pdf",
+        storage_key=f"synthetic/{digest}",
+        path=Path(f"/tmp/{digest}.pdf"),
+        created=True,
+    )
+    extraction = ExtractionResult(
+        status="succeeded",
+        fields=(
+            {"field_key": "document_type", "normalized_value": "bill"},
+            {"field_key": "category", "normalized_value": "Contas"},
+            {"field_key": "issuer.name", "normalized_value": "Energia sintética"},
+            {"field_key": "competence", "normalized_value": "2026-09"},
+            {"field_key": "amount", "normalized_value": "154.20"},
+        ),
+    )
+    return blob, extraction
+
+
 def _documents_database() -> PostgresDatabase:
     if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
         pytest.skip(
@@ -152,6 +252,19 @@ def _remove_ingested_document(database, owner_id, document_id):
         if blob_row is None:
             return
         blob_id = blob_row[0]
+        connection.execute(
+            """DELETE FROM docstore.document_approvals
+               WHERE owner_id=%s AND decision_id IN (
+                   SELECT id FROM docstore.document_decisions
+                   WHERE owner_id=%s AND document_id=%s
+               )""",
+            (owner_id, owner_id, document_id),
+        )
+        connection.execute(
+            """DELETE FROM docstore.document_decisions
+               WHERE owner_id=%s AND document_id=%s""",
+            (owner_id, document_id),
+        )
         for table in (
             "document_sources",
             "document_extractions",

@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
-import re
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import uuid4
 
@@ -20,30 +17,16 @@ from ...connectors.extraction.local_documents import (
 )
 from ...infrastructure.database import DocumentsDatabase
 from ...infrastructure.file_store import StoredBlob
-
-
-class DocumentSchemaUnavailable(RuntimeError):
-    """O comando explícito de inicialização documental ainda não foi executado."""
-
-
-class DocumentNotFound(LookupError):
-    """O documento solicitado não existe no acervo local."""
-
-
-class DocumentRevisionConflict(RuntimeError):
-    """A revisão mudou desde que o cliente leu o documento."""
-
-
-class DocumentGroupConflict(RuntimeError):
-    """Um documento já pertence a outro grupo ou os vínculos se contradizem."""
-
-
-class DocumentGroupRevisionConflict(RuntimeError):
-    """O grupo mudou desde que o cliente o leu."""
-
-
-class InvalidDocumentGroup(ValueError):
-    """Os documentos não podem compor o vínculo solicitado."""
+from .decision_payload import classification_decision_payload
+from .errors import (
+    DocumentGroupConflict,
+    DocumentGroupRevisionConflict,
+    DocumentNotFound,
+    DocumentRevisionConflict,
+    DocumentSchemaUnavailable,
+    InvalidDocumentGroup,
+)
+from .values import bill_payment_role, normalize_document_amount
 
 
 class DocumentRepository:
@@ -379,8 +362,8 @@ class DocumentRepository:
                 related = self._current_group_document(
                     connection, related_document_id, expected_related_revision
                 )
-                primary_role = _bill_payment_role(primary["values"])
-                related_role = _bill_payment_role(related["values"])
+                primary_role = bill_payment_role(primary["values"])
+                related_role = bill_payment_role(related["values"])
                 if {primary_role, related_role} != {"bill", "payment_receipt"}:
                     raise InvalidDocumentGroup(
                         "Vincule uma fatura ou boleto a um comprovante de pagamento"
@@ -408,10 +391,11 @@ class DocumentRepository:
                         now,
                     ),
                 )
-                for document, role in ((primary, primary_role), (related, related_role)):
-                    self._insert_group_member(
-                        connection, group_id, document, role, now
-                    )
+                for document, role in (
+                    (primary, primary_role),
+                    (related, related_role),
+                ):
+                    self._insert_group_member(connection, group_id, document, role, now)
                 self._record_group_event(
                     connection,
                     group_id,
@@ -425,7 +409,11 @@ class DocumentRepository:
             except Exception:
                 connection.rollback()
                 raise
-        return next(group for group in self.groups_for_document(primary_document_id) if group["id"] == group_id)
+        return next(
+            group
+            for group in self.groups_for_document(primary_document_id)
+            if group["id"] == group_id
+        )
 
     def add_bill_payment_member(
         self,
@@ -470,17 +458,22 @@ class DocumentRepository:
                     raise DocumentGroupConflict(
                         "O documento selecionado não pertence mais a esta cobrança"
                     )
-                role = _bill_payment_role(related["values"])
-                if not _bill_payment_role(anchor["values"]):
-                    raise InvalidDocumentGroup("A classificação do documento principal não permite vínculo")
+                role = bill_payment_role(related["values"])
+                if not bill_payment_role(anchor["values"]):
+                    raise InvalidDocumentGroup(
+                        "A classificação do documento principal não permite vínculo"
+                    )
                 group_metadata = dict(group)
                 self._validate_group_metadata(group_metadata, anchor)
                 self._validate_group_metadata(group_metadata, related)
-                has_active_bill = connection.execute(
-                    """SELECT 1 FROM document_group_members
+                has_active_bill = (
+                    connection.execute(
+                        """SELECT 1 FROM document_group_members
                        WHERE group_id=? AND role='bill' AND removed_at IS NULL""",
-                    (group_id,),
-                ).fetchone() is not None
+                        (group_id,),
+                    ).fetchone()
+                    is not None
+                )
                 if role == "payment_receipt" and not has_active_bill:
                     raise InvalidDocumentGroup(
                         "Vincule uma fatura ou boleto antes de adicionar outros comprovantes"
@@ -505,9 +498,7 @@ class DocumentRepository:
                     )
                 self._insert_group_member(connection, group_id, related, role, now)
                 revision = current_group_revision + 1
-                bill_values = (
-                    related["values"] if role == "bill" else anchor["values"]
-                )
+                bill_values = related["values"] if role == "bill" else anchor["values"]
                 connection.execute(
                     """UPDATE document_groups
                        SET account_id=COALESCE(account_id,?),
@@ -533,7 +524,11 @@ class DocumentRepository:
             except Exception:
                 connection.rollback()
                 raise
-        return next(group for group in self.groups_for_document(anchor_document_id) if group["id"] == group_id)
+        return next(
+            group
+            for group in self.groups_for_document(anchor_document_id)
+            if group["id"] == group_id
+        )
 
     def remove_bill_payment_member(
         self,
@@ -544,14 +539,17 @@ class DocumentRepository:
         expected_group_revision: int,
     ) -> dict[str, Any]:
         if anchor_document_id == related_document_id:
-            raise InvalidDocumentGroup("O documento principal não pode ser removido por esta ação")
+            raise InvalidDocumentGroup(
+                "O documento principal não pode ser removido por esta ação"
+            )
         now = datetime.now(UTC).isoformat(timespec="seconds")
         with closing(self.database.connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 self._require_group_schema(connection)
                 group = connection.execute(
-                    "SELECT revision,status FROM document_groups WHERE id=?", (group_id,)
+                    "SELECT revision,status FROM document_groups WHERE id=?",
+                    (group_id,),
                 ).fetchone()
                 if group is None or group["status"] != "active":
                     raise DocumentGroupConflict("A cobrança não está mais ativa")
@@ -595,7 +593,11 @@ class DocumentRepository:
             except Exception:
                 connection.rollback()
                 raise
-        return next(group for group in self.groups_for_document(anchor_document_id) if group["id"] == group_id)
+        return next(
+            group
+            for group in self.groups_for_document(anchor_document_id)
+            if group["id"] == group_id
+        )
 
     def _require_group_schema(self, connection: sqlite3.Connection) -> None:
         self._require_schema(connection)
@@ -625,7 +627,7 @@ class DocumentRepository:
                 f"A revisão do documento mudou para {revision}; recarregue antes de vincular."
             )
         values = json.loads(row["values_json"] or "{}")
-        role = _bill_payment_role(values)
+        role = bill_payment_role(values)
         if role is None:
             raise InvalidDocumentGroup(
                 "Confirme a classificação como fatura, boleto ou comprovante de pagamento antes de vincular"
@@ -637,7 +639,9 @@ class DocumentRepository:
         primary: dict[str, Any], related: dict[str, Any]
     ) -> None:
         if primary["role"] == related["role"]:
-            raise InvalidDocumentGroup("O grupo precisa de uma fatura ou boleto e um comprovante")
+            raise InvalidDocumentGroup(
+                "O grupo precisa de uma fatura ou boleto e um comprovante"
+            )
         DocumentRepository._validate_group_metadata({}, primary)
         DocumentRepository._validate_group_metadata({}, related)
         bill = primary if primary["role"] == "bill" else related
@@ -652,16 +656,22 @@ class DocumentRepository:
             raise InvalidDocumentGroup("A competência dos documentos é diferente")
 
     @staticmethod
-    def _validate_group_metadata(group: dict[str, Any], document: dict[str, Any]) -> None:
+    def _validate_group_metadata(
+        group: dict[str, Any], document: dict[str, Any]
+    ) -> None:
         values = document["values"]
         if not values.get("confirmed") or values.get("category") != "Contas":
-            raise InvalidDocumentGroup("Confirme os dois documentos na categoria Contas antes de vinculá-los")
+            raise InvalidDocumentGroup(
+                "Confirme os dois documentos na categoria Contas antes de vinculá-los"
+            )
         target_id = values.get("target_id") or None
         competence = values.get("competence") or None
         group_account = group.get("account_id")
         group_competence = group.get("competence")
         if group_account and target_id and group_account != target_id:
-            raise InvalidDocumentGroup("A conta recorrente é diferente da desta cobrança")
+            raise InvalidDocumentGroup(
+                "A conta recorrente é diferente da desta cobrança"
+            )
         if group_competence and competence and group_competence != competence:
             raise InvalidDocumentGroup("A competência é diferente da desta cobrança")
 
@@ -683,7 +693,10 @@ class DocumentRepository:
                 document["id"],
                 role,
                 json.dumps(
-                    {"human_confirmed": True, "document_revision": document["revision"]},
+                    {
+                        "human_confirmed": True,
+                        "document_revision": document["revision"],
+                    },
                     sort_keys=True,
                 ),
                 now,
@@ -733,7 +746,7 @@ class DocumentRepository:
             "organization_period": payload["period"].strip()
             if category != "Contas"
             else "",
-            "amount": _normalize_amount(payload["amount"]),
+            "amount": normalize_document_amount(payload["amount"]),
             "confirmed": True,
         }
         now = datetime.now(UTC).isoformat(timespec="seconds")
@@ -768,10 +781,12 @@ class DocumentRepository:
                         (document_id,),
                     ).fetchone()
                     if membership is not None and (
-                        _bill_payment_role(updated_values) != membership["role"]
+                        bill_payment_role(updated_values) != membership["role"]
                         or updated_values.get("category") != "Contas"
-                        or old_values.get("target_id", "") != updated_values.get("target_id", "")
-                        or old_values.get("competence", "") != updated_values.get("competence", "")
+                        or old_values.get("target_id", "")
+                        != updated_values.get("target_id", "")
+                        or old_values.get("competence", "")
+                        != updated_values.get("competence", "")
                     ):
                         raise InvalidDocumentGroup(
                             "Desvincule o documento da cobrança antes de alterar tipo, conta ou competência"
@@ -802,56 +817,11 @@ class DocumentRepository:
                     (revision, now, document_id),
                 )
                 decision_id = str(uuid4())
-                suggestion = rule_suggestion or {}
-                selected = suggestion.get("selected") if isinstance(suggestion, dict) else None
-                reviewed_period = (
-                    updated_values["competence"]
-                    if category == "Contas"
-                    else updated_values["organization_period"]
-                )
-                suggestion_applied = bool(
-                    isinstance(selected, dict)
-                    and selected.get("target_id") == updated_values.get("target_id")
-                    and selected.get("category") == updated_values.get("category")
-                    and selected.get("document_type") == updated_values.get("document_type")
-                    and (selected.get("period") or "") == reviewed_period
-                )
-                selected_summary = None
-                if isinstance(selected, dict):
-                    selected_summary = {
-                        key: selected.get(key)
-                        for key in (
-                            "category", "document_type", "target_id", "period",
-                            "period_field", "destination_preview", "rule_ids",
-                            "rule_versions", "strong_identity",
-                        )
-                    }
-                suggestion_summary = (
-                    {
-                        "status": suggestion.get("status"),
-                        "ruleset_hash": suggestion.get("ruleset_hash"),
-                        "candidates": [
-                            {
-                                key: candidate.get(key)
-                                for key in ("rule_id", "rule_name", "rule_version", "decision")
-                            }
-                            for candidate in suggestion.get("candidates", [])
-                            if isinstance(candidate, dict)
-                        ],
-                        "selected": selected_summary,
-                        "requires_human_confirmation": True,
-                        "automatic_archive": False,
-                    }
-                    if suggestion
-                    else None
-                )
-                decision_result = {
-                    "classification_revision": revision,
-                    "rule_suggestion": suggestion_summary,
-                    "suggestion_applied": suggestion_applied,
-                }
-                ruleset_hash = str(
-                    suggestion.get("ruleset_hash") or hashlib.sha256(b"[]").hexdigest()
+                decision_result, ruleset_hash = classification_decision_payload(
+                    revision,
+                    updated_values,
+                    category,
+                    rule_suggestion,
                 )
                 extraction_row = connection.execute(
                     """SELECT id FROM document_extractions WHERE document_id=?
@@ -933,33 +903,6 @@ class DocumentRepository:
             },
             "field_origins": origins,
         }
-
-
-def _normalize_amount(raw: str) -> str:
-    value = raw.strip().replace("R$", "").replace(" ", "")
-    if not value:
-        return ""
-    if "," in value:
-        value = value.replace(".", "").replace(",", ".")
-    integer_part = value.split(".", 1)[0].lstrip("0")
-    if len(integer_part) > 18 or not re.fullmatch(r"\d+(?:\.\d{1,2})?", value):
-        raise ValueError("Informe um valor monetário com até duas casas decimais")
-    try:
-        amount = Decimal(value)
-    except InvalidOperation as error:
-        raise ValueError("Informe um valor monetário válido") from error
-    if not amount.is_finite() or amount < 0 or amount.as_tuple().exponent < -2:
-        raise ValueError("O valor precisa ser positivo ou zero")
-    return f"{amount.quantize(Decimal('0.01')):.2f}"
-
-
-def _bill_payment_role(values: dict[str, Any]) -> str | None:
-    document_type = values.get("document_type")
-    if document_type in {"bill", "bank_slip"}:
-        return "bill"
-    if document_type == "payment_receipt":
-        return "payment_receipt"
-    return None
 
 
 __all__ = [

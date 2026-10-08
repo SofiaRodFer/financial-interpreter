@@ -14,7 +14,13 @@ from ...connectors.extraction.local_documents import (
     suggested_values,
 )
 from ...infrastructure.file_store import StoredBlob
-from ...modules.documents.repository import DocumentNotFound
+from ...modules.documents.decision_payload import classification_decision_payload
+from ...modules.documents.errors import (
+    DocumentNotFound,
+    DocumentRevisionConflict,
+    InvalidDocumentGroup,
+)
+from ...modules.documents.values import bill_payment_role, normalize_document_amount
 from .session import PostgresDatabase
 
 
@@ -380,6 +386,167 @@ class PostgresDocumentRepository(PostgresDocumentReadRepository):
             raise DocumentNotFound("The uploaded document could not be located")
         document["duplicate"] = duplicate
         return document
+
+    def update_classification(
+        self,
+        document_id: str,
+        expected_revision: int,
+        payload: dict[str, str],
+        rule_suggestion: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        from psycopg.types.json import Jsonb
+
+        category = payload["category"]
+        values = {
+            "document_type": payload["document_type"],
+            "category": category,
+            "target_name": payload["target_name"].strip(),
+            "target_id": payload.get("target_id", "").strip(),
+            "competence": payload["period"].strip() if category == "Contas" else "",
+            "organization_period": (
+                payload["period"].strip() if category != "Contas" else ""
+            ),
+            "amount": normalize_document_amount(payload["amount"]),
+            "confirmed": True,
+        }
+        moment = datetime.now(UTC).isoformat(timespec="seconds")
+        changed_fields = list(values)
+
+        with self._database.owner_transaction(self._owner_id) as connection:
+            row = connection.execute(
+                """SELECT d.current_revision,r.values_json,r.field_origins_json
+                   FROM docstore.documents d
+                   JOIN docstore.document_revisions r
+                     ON r.owner_id=d.owner_id AND r.document_id=d.id
+                    AND r.revision=d.current_revision
+                   WHERE d.id=%s
+                   FOR UPDATE OF d""",
+                (document_id,),
+            ).fetchone()
+            if row is None:
+                raise DocumentNotFound(document_id)
+            current_revision = int(row[0])
+            if current_revision != expected_revision:
+                raise DocumentRevisionConflict(
+                    f"A revisão atual é {current_revision}; recarregue o documento antes de salvar."
+                )
+
+            old_values = _json_object(row[1])
+            old_origins = _json_object(row[2])
+            revision = current_revision + 1
+            updated_values = {**old_values, **values}
+            membership = connection.execute(
+                """SELECT role FROM docstore.document_group_members
+                   WHERE document_id=%s AND removed_at IS NULL
+                   FOR UPDATE""",
+                (document_id,),
+            ).fetchone()
+            if membership is not None and (
+                bill_payment_role(updated_values) != membership[0]
+                or updated_values.get("category") != "Contas"
+                or old_values.get("target_id", "")
+                != updated_values.get("target_id", "")
+                or old_values.get("competence", "")
+                != updated_values.get("competence", "")
+            ):
+                raise InvalidDocumentGroup(
+                    "Desvincule o documento da cobrança antes de alterar tipo, conta ou competência"
+                )
+
+            updated_origins = dict(old_origins)
+            for field_name in changed_fields:
+                updated_origins[field_name] = {
+                    "method": "manual",
+                    "quality": "validated",
+                    "evidence": None,
+                    "confirmed": True,
+                }
+            connection.execute(
+                """INSERT INTO docstore.document_revisions
+                   (owner_id,document_id,revision,values_json,field_origins_json,
+                    actor,reason,created_at)
+                   VALUES (%s,%s,%s,%s,%s,'local_user','Revisão manual',%s)""",
+                (
+                    self._owner_id,
+                    document_id,
+                    revision,
+                    Jsonb(updated_values),
+                    Jsonb(updated_origins),
+                    moment,
+                ),
+            )
+            updated = connection.execute(
+                """UPDATE docstore.documents
+                   SET current_revision=%s,updated_at=%s
+                   WHERE owner_id=%s AND id=%s AND current_revision=%s""",
+                (
+                    revision,
+                    moment,
+                    self._owner_id,
+                    document_id,
+                    current_revision,
+                ),
+            )
+            if updated.rowcount != 1:
+                raise DocumentRevisionConflict(
+                    "O documento mudou durante a revisão; recarregue antes de salvar."
+                )
+
+            decision_id = str(uuid4())
+            decision_result, ruleset_hash = classification_decision_payload(
+                revision,
+                updated_values,
+                category,
+                rule_suggestion,
+            )
+            extraction = connection.execute(
+                """SELECT id FROM docstore.document_extractions
+                   WHERE document_id=%s
+                   ORDER BY started_at DESC,id DESC LIMIT 1""",
+                (document_id,),
+            ).fetchone()
+            connection.execute(
+                """INSERT INTO docstore.document_decisions
+                   (owner_id,id,document_id,document_revision,decision_kind,
+                    result_json,ruleset_hash,extraction_ids_json,created_at)
+                   VALUES (%s,%s,%s,%s,'classification',%s,%s,%s,%s)""",
+                (
+                    self._owner_id,
+                    decision_id,
+                    document_id,
+                    revision,
+                    Jsonb(decision_result),
+                    ruleset_hash,
+                    Jsonb([extraction[0]] if extraction else []),
+                    moment,
+                ),
+            )
+            connection.execute(
+                """INSERT INTO docstore.document_approvals
+                   (owner_id,id,decision_id,approval_kind,approved_at,actor)
+                   VALUES (%s,%s,%s,'human',%s,'local_user')""",
+                (self._owner_id, str(uuid4()), decision_id, moment),
+            )
+            connection.execute(
+                """INSERT INTO docstore.audit_events
+                   (owner_id,id,entity_type,entity_id,event_type,before_revision,
+                    after_revision,metadata_json,created_at,actor)
+                   VALUES (%s,%s,'document',%s,'classification_revised',%s,%s,%s,%s,'local_user')""",
+                (
+                    self._owner_id,
+                    str(uuid4()),
+                    document_id,
+                    current_revision,
+                    revision,
+                    Jsonb({"fields": changed_fields, "decision_id": decision_id}),
+                    moment,
+                ),
+            )
+
+        updated_document = self.get(document_id)
+        if updated_document is None:
+            raise DocumentNotFound(document_id)
+        return updated_document
 
 
 def _json_value(value: Any, default: Any) -> Any:
