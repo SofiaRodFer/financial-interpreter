@@ -83,7 +83,7 @@ def test_reservation_staging_metadata_and_ingest_job_are_owner_scoped_and_idempo
         _cleanup(database, owner_id, intake_id, job_key)
 
 
-def test_stage_and_job_insert_roll_back_together_when_postgres_rejects_blob_metadata():
+def test_stage_and_job_reject_out_of_range_blob_metadata_without_mutation():
     database = _documents_database()
     owner_id = uuid4()
     idempotency_key = f"synthetic:{uuid4()}"
@@ -97,7 +97,7 @@ def test_stage_and_job_insert_roll_back_together_when_postgres_rejects_blob_meta
         intake_id = receipt.id
         job_key = f"document-intake:{receipt.id}"
         impossible_size = _staged_blob(
-            receipt.id, b"%PDF-1.4\nsynthetic bill\n%%EOF\n", size_bytes=10**100
+            receipt.id, b"%PDF-1.4\nsynthetic bill\n%%EOF\n", size_bytes=2**63
         )
 
         with pytest.raises(OverflowError):

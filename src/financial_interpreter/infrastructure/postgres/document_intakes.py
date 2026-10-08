@@ -305,6 +305,8 @@ def _blob_metadata(blob: BlobReference, intake_id: UUID) -> tuple[str, str, int,
         or size_bytes <= 0
     ):
         raise ValueError("size_bytes do staging inválido")
+    if size_bytes > 2**63 - 1:
+        raise OverflowError("size_bytes do staging excede o limite PostgreSQL BIGINT")
     if not isinstance(detected_mime, str) or detected_mime not in _MIME_TYPES:
         raise ValueError("detected_mime do staging inválido")
     return storage_key, digest, size_bytes, detected_mime

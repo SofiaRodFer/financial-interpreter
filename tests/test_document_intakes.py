@@ -96,3 +96,17 @@ def test_blob_metadata_must_match_the_receipt_id_and_supported_file_contract():
             ),
             intake_id,
         )
+
+
+def test_blob_metadata_rejects_size_outside_postgres_bigint():
+    intake_id = uuid4()
+    blob = OciStagedBlob(
+        sha256="a" * 64,
+        size_bytes=2**63,
+        detected_mime="application/pdf",
+        storage_key=f"oci-stage:document-staging/{intake_id}.bin",
+        created=True,
+    )
+
+    with pytest.raises(OverflowError, match="PostgreSQL BIGINT"):
+        _blob_metadata(blob, intake_id)

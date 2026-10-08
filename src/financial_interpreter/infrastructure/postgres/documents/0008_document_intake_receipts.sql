@@ -21,10 +21,12 @@ CREATE TABLE IF NOT EXISTS docstore.document_intake_receipts (
     status TEXT NOT NULL CHECK (
         status IN ('receiving','queued','completed','needs_attention')
     ),
-    storage_key TEXT CHECK (
+    storage_key TEXT,
+    CONSTRAINT document_intake_receipts_storage_key_check CHECK (
         storage_key IS NULL OR (
-            storage_key ~ '^oci-stage:[A-Za-z0-9._/-]{1,1024}$'
-            AND storage_key !~ '(^|/)(\.|\.\.)(/|$)'
+            length(storage_key) BETWEEN 11 AND 1034
+            AND storage_key ~ '^oci-stage:[A-Za-z0-9._/-]+$'
+            AND storage_key !~ '(^|/)[.][.]?(/|$)'
             AND right(storage_key, length(id::text) + 5) = '/' || id::text || '.bin'
         )
     ),
