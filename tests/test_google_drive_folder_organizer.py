@@ -11,6 +11,7 @@ from financial_interpreter.connectors.google_drive_blob_store import (
 )
 from financial_interpreter.connectors.google_drive_files import _TEST_CONTENT
 from financial_interpreter.connectors.google_drive_folder_organizer import (
+    DriveFolderConflict,
     DriveFolderOperationError,
     DriveFolderReference,
     GoogleDriveFolderOrganizer,
@@ -172,6 +173,40 @@ def test_refuses_destination_from_another_configured_root():
             outside,
         )
 
+    assert drive.files_resource.update_calls == []
+
+
+def test_refuses_changed_source_snapshot_before_moving_file():
+    drive = _Drive()
+    blob = GoogleDriveBlobStore(drive, "test-root").put(BytesIO(_TEST_CONTENT))
+    organizer = GoogleDriveFolderOrganizer(drive, "test-root")
+    original = organizer.ensure_path(("Original",))
+    changed = organizer.ensure_path(("Changed elsewhere",))
+    destination = organizer.ensure_path(("Destination",))
+    drive.files_resource.items[blob.file_id]["parents"] = [changed.folder_id]
+
+    with pytest.raises(DriveFolderConflict):
+        organizer.move_blob(
+            blob,
+            destination,
+            expected_source_folder_id=original.folder_id,
+        )
+
+    assert drive.files_resource.update_calls == []
+
+
+def test_find_path_and_verify_blob_are_read_only():
+    drive = _Drive()
+    blob = GoogleDriveBlobStore(drive, "test-root").put(BytesIO(_TEST_CONTENT))
+    creates_before = len(drive.files_resource.create_calls)
+    organizer = GoogleDriveFolderOrganizer(drive, "test-root")
+
+    assert organizer.find_path(("Missing", "Month")) is None
+    metadata = organizer.verify_blob(blob)
+
+    assert metadata["id"] == blob.file_id
+    assert metadata["parents"] == ["test-root"]
+    assert len(drive.files_resource.create_calls) == creates_before
     assert drive.files_resource.update_calls == []
 
 

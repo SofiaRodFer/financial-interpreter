@@ -10,12 +10,17 @@ from uuid import uuid4
 import pytest
 from dotenv import dotenv_values
 
+from financial_interpreter.connectors.google_drive_blob_store import DriveStoredBlob
 from financial_interpreter.infrastructure.job_store import (
     JobIdempotencyConflict,
 )
 from financial_interpreter.infrastructure.postgres.job_store import PostgresJobStore
 from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
 from financial_interpreter.infrastructure.worker import PersistedJobWorker
+from financial_interpreter.modules.documents.drive_move_jobs import (
+    ApprovedDriveMove,
+    enqueue_approved_drive_move,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -211,5 +216,55 @@ def test_postgres_document_job_store_lifecycle_is_owner_scoped_and_concurrent():
         assert worker.run_once()
         assert completed == [worker_job.id]
         assert store.get(worker_job.id).status == "succeeded"
+
+        drive_move = ApprovedDriveMove(
+            plan_id=str(uuid4()),
+            plan_item_id=str(uuid4()),
+            approval_id=str(uuid4()),
+            approved_by=str(uuid4()),
+            approved_at=now,
+            approval_expires_at=now + timedelta(hours=1),
+            document_id=f"synthetic-document-{uuid4().hex}",
+            document_revision=2,
+            drive_connection_id="synthetic-drive-connection",
+            root_folder_id="synthetic-test-root",
+            expected_source_folder_id="synthetic-test-root",
+            target_path=("Contas", "Energia", "2026", "09"),
+            blob=DriveStoredBlob(
+                sha256="a" * 64,
+                size_bytes=17,
+                detected_mime="application/pdf",
+                storage_key="gdrive:synthetic-file-001",
+                file_id="synthetic-file-001",
+                name="synthetic-document.pdf",
+                created=False,
+            ),
+        )
+        drive_job, drive_job_created = enqueue_approved_drive_move(
+            store, drive_move, now=now
+        )
+        ids.append(drive_job.id)
+        assert drive_job_created
+        assert PostgresJobStore(database, other_owner_id).get(drive_job.id) is None
+        restored_snapshots: list[str] = []
+
+        def validate_drive_snapshot(job, context) -> None:
+            restored = ApprovedDriveMove.from_job(job)
+            assert restored == drive_move
+            context.assert_lease()
+            restored_snapshots.append(restored.plan_hash)
+
+        drive_worker = PersistedJobWorker(
+            store,
+            {"execute_plan": validate_drive_snapshot},
+            worker_id="synthetic-drive-plan-worker",
+            lease_seconds=10,
+            heartbeat_seconds=3,
+            idle_seconds=0.01,
+            clock=lambda: now,
+        )
+        assert drive_worker.run_once()
+        assert restored_snapshots == [drive_move.plan_hash]
+        assert store.get(drive_job.id).status == "succeeded"
     finally:
         cleanup()

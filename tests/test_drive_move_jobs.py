@@ -1,0 +1,368 @@
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from financial_interpreter.connectors.google_drive_blob_store import (
+    _BLOB_HASH_PROPERTY,
+    DriveStoredBlob,
+)
+from financial_interpreter.connectors.google_drive_folder_organizer import (
+    GoogleDriveFolderOrganizer,
+)
+from financial_interpreter.infrastructure.database import DocumentsDatabase
+from financial_interpreter.infrastructure.job_store import JobStore
+from financial_interpreter.infrastructure.worker import (
+    JobLeaseLost,
+    PermanentJobError,
+    PersistedJobWorker,
+)
+from financial_interpreter.modules.documents.drive_move_jobs import (
+    ApprovedDriveMove,
+    DriveMoveJobHandler,
+    enqueue_approved_drive_move,
+)
+
+_OWNER = UUID("b5a77131-e056-477c-bc08-37b4ca810f48")
+_CONNECTION = "drive-test-connection"
+_ROOT = "synthetic-test-root"
+_FILE_ID = "synthetic-file-001"
+_HASH = "a" * 64
+_NOW = datetime(2026, 10, 8, 12, tzinfo=UTC)
+
+
+class _Request:
+    def __init__(self, response: Any) -> None:
+        self.response = response
+
+    def execute(self) -> Any:
+        return dict(self.response) if isinstance(self.response, dict) else self.response
+
+
+class _Files:
+    def __init__(self) -> None:
+        self.items: dict[str, dict[str, Any]] = {
+            _ROOT: {
+                "id": _ROOT,
+                "name": "Synthetic root",
+                "mimeType": "application/vnd.google-apps.folder",
+                "parents": [],
+                "capabilities": {"canAddChildren": True},
+                "trashed": False,
+            },
+            _FILE_ID: {
+                "id": _FILE_ID,
+                "name": "document-test.pdf",
+                "mimeType": "application/pdf",
+                "parents": [_ROOT],
+                "size": "17",
+                "appProperties": {_BLOB_HASH_PROPERTY: _HASH},
+                "capabilities": {"canDownload": True, "canMoveItemWithinDrive": True},
+                "trashed": False,
+            },
+        }
+        self.create_calls: list[dict[str, Any]] = []
+        self.update_calls: list[dict[str, Any]] = []
+        self.next_id = 0
+
+    def get(self, **kwargs: Any) -> _Request:
+        return _Request(self.items[kwargs["fileId"]])
+
+    def list(self, **kwargs: Any) -> _Request:
+        parent = re.search(r"'([^']+)' in parents", kwargs["q"])
+        name = re.search(r"name = '((?:\\'|[^'])*)'", kwargs["q"])
+        parent_id = parent.group(1) if parent else None
+        requested_name = name.group(1).replace("\\'", "'") if name else None
+        files = [
+            item
+            for item in self.items.values()
+            if item.get("parents") == [parent_id]
+            and item.get("name") == requested_name
+            and item.get("mimeType") == "application/vnd.google-apps.folder"
+            and item.get("trashed") is not True
+        ]
+        return _Request({"files": files})
+
+    def create(self, **kwargs: Any) -> _Request:
+        self.create_calls.append(kwargs)
+        self.next_id += 1
+        body = kwargs["body"]
+        item = {
+            "id": f"synthetic-folder-{self.next_id}",
+            **body,
+            "capabilities": {"canAddChildren": True},
+            "trashed": False,
+        }
+        self.items[item["id"]] = item
+        return _Request(item)
+
+    def update(self, **kwargs: Any) -> _Request:
+        self.update_calls.append(kwargs)
+        item = self.items[kwargs["fileId"]]
+        if kwargs.get("addParents"):
+            item["parents"] = [kwargs["addParents"]]
+        if kwargs.get("body"):
+            item.update(kwargs["body"])
+        return _Request(item)
+
+
+class _Drive:
+    def __init__(self) -> None:
+        self.files_resource = _Files()
+
+    def files(self) -> _Files:
+        return self.files_resource
+
+
+class _Context:
+    def __init__(self) -> None:
+        self.assertions = 0
+
+    def assert_lease(self) -> None:
+        self.assertions += 1
+
+
+class _LeaseLostBeforeFirstWrite(_Context):
+    def assert_lease(self) -> None:
+        self.assertions += 1
+        if self.assertions == 2:
+            raise JobLeaseLost("synthetic lease expired")
+
+
+def _command(
+    *,
+    approved_at: datetime = _NOW - timedelta(hours=1),
+    expires_at: datetime = _NOW + timedelta(hours=1),
+) -> ApprovedDriveMove:
+    return ApprovedDriveMove(
+        plan_id="d7db6015-e502-4bb7-bf3e-00884dd61c83",
+        plan_item_id="17fa1c86-8794-43c5-a59d-a474a3a87ed0",
+        approval_id="e107fc86-414f-499b-9d52-1b292e84f759",
+        approved_by="b1662015-15a9-4efc-8c6f-f076ae75a7c7",
+        approved_at=approved_at,
+        approval_expires_at=expires_at,
+        document_id="document-synthetic-001",
+        document_revision=3,
+        drive_connection_id=_CONNECTION,
+        root_folder_id=_ROOT,
+        expected_source_folder_id=_ROOT,
+        target_path=("Contas", "Energia", "2026", "09"),
+        blob=DriveStoredBlob(
+            sha256=_HASH,
+            size_bytes=17,
+            detected_mime="application/pdf",
+            storage_key=f"gdrive:{_FILE_ID}",
+            file_id=_FILE_ID,
+            name="document-test.pdf",
+            created=False,
+        ),
+    )
+
+
+def _store(directory: str) -> JobStore:
+    database = DocumentsDatabase(Path(directory) / "documents.sqlite3")
+    database.apply_migrations()
+    return JobStore(database)
+
+
+def _handler(drive: _Drive, *, root: str = _ROOT) -> DriveMoveJobHandler:
+    return DriveMoveJobHandler(
+        owner_id=_OWNER,
+        drive_resource_for_connection=lambda owner, connection: drive,
+        root_folder_for_connection=lambda owner, connection: root,
+        clock=lambda: _NOW,
+    )
+
+
+def test_approved_move_is_persisted_as_an_idempotent_job_without_credentials():
+    with TemporaryDirectory() as directory:
+        store = _store(directory)
+        command = _command()
+
+        first, inserted = enqueue_approved_drive_move(store, command, now=_NOW)
+        repeated, repeated_inserted = enqueue_approved_drive_move(
+            store, command, now=_NOW
+        )
+
+        assert first.kind == "execute_plan"
+        assert first.status == "queued"
+        assert first.id == repeated.id
+        assert inserted is True
+        assert repeated_inserted is False
+        payload_text = json.dumps(first.payload).casefold()
+        assert "token" not in payload_text
+        assert "secret" not in payload_text
+        assert first.payload["plan_hash"] == command.plan_hash
+
+
+def test_persisted_worker_moves_same_file_and_replays_as_reconciliation():
+    with TemporaryDirectory() as directory:
+        store = _store(directory)
+        drive = _Drive()
+        command = _command()
+        job, inserted = enqueue_approved_drive_move(store, command, now=_NOW)
+        assert inserted
+
+        claimed = store.claim("test-worker", now=_NOW)
+        assert claimed is not None and claimed.id == job.id
+        context = _Context()
+        handler = _handler(drive)
+
+        handler(claimed, context)  # type: ignore[arg-type]
+        handler(claimed, context)  # same operation after a lost completion response
+
+        organizer = GoogleDriveFolderOrganizer(drive, _ROOT)
+        destination = organizer.find_path(command.target_path)
+        assert destination is not None
+        assert drive.files_resource.items[_FILE_ID]["parents"] == [
+            destination.folder_id
+        ]
+        assert len(drive.files_resource.update_calls) == 1
+        assert context.assertions >= 3
+
+
+def test_worker_runs_durable_job_against_drive_adapter_and_records_success():
+    with TemporaryDirectory() as directory:
+        store = _store(directory)
+        drive = _Drive()
+        job, _ = enqueue_approved_drive_move(store, _command(), now=_NOW)
+        worker = PersistedJobWorker(
+            store,
+            {"execute_plan": _handler(drive)},
+            worker_id="drive-test-worker",
+            lease_seconds=5,
+            heartbeat_seconds=1,
+            idle_seconds=0.01,
+            clock=lambda: _NOW,
+        )
+
+        assert worker.run_once()
+
+        completed = store.get(job.id)
+        assert completed is not None
+        assert completed.status == "succeeded"
+        assert drive.files_resource.items[_FILE_ID]["parents"] != [_ROOT]
+
+
+def test_changed_source_conflicts_before_creating_any_target_folder():
+    with TemporaryDirectory() as directory:
+        store = _store(directory)
+        drive = _Drive()
+        other = {
+            "id": "other-source",
+            "name": "Other source",
+            "mimeType": "application/vnd.google-apps.folder",
+            "parents": [_ROOT],
+            "capabilities": {"canAddChildren": True},
+            "trashed": False,
+        }
+        drive.files_resource.items["other-source"] = other
+        drive.files_resource.items[_FILE_ID]["parents"] = ["other-source"]
+        job, _ = enqueue_approved_drive_move(store, _command(), now=_NOW)
+        claimed = store.claim("test-worker", now=_NOW)
+        assert claimed is not None and claimed.id == job.id
+
+        with pytest.raises(PermanentJobError, match="source_changed"):
+            _handler(drive)(claimed, _Context())  # type: ignore[arg-type]
+
+        assert drive.files_resource.create_calls == []
+        assert drive.files_resource.update_calls == []
+
+
+def test_expired_first_attempt_fails_before_any_drive_write():
+    with TemporaryDirectory() as directory:
+        store = _store(directory)
+        drive = _Drive()
+        command = _command(
+            approved_at=_NOW - timedelta(hours=2),
+            expires_at=_NOW - timedelta(minutes=1),
+        )
+        queued_at = _NOW - timedelta(minutes=2)
+        job, _ = enqueue_approved_drive_move(store, command, now=queued_at)
+        claimed = store.claim("first-worker", now=_NOW)
+        assert claimed is not None and claimed.id == job.id
+
+        with pytest.raises(PermanentJobError, match="approval_expired"):
+            _handler(drive)(claimed, _Context())  # type: ignore[arg-type]
+
+        assert drive.files_resource.create_calls == []
+        assert drive.files_resource.update_calls == []
+
+
+def test_expired_retry_can_finish_the_same_item_after_it_started():
+    with TemporaryDirectory() as directory:
+        store = _store(directory)
+        drive = _Drive()
+        command = _command(
+            approved_at=_NOW - timedelta(hours=2),
+            expires_at=_NOW - timedelta(minutes=1),
+        )
+        queued_at = _NOW - timedelta(minutes=2)
+        job, _ = enqueue_approved_drive_move(store, command, now=queued_at)
+        claimed = store.claim("first-worker", now=queued_at)
+        assert claimed is not None and claimed.id == job.id
+        store.fail(
+            claimed,
+            "transient_drive_timeout",
+            retryable=True,
+            retry_after_seconds=1,
+            now=queued_at + timedelta(seconds=1),
+        )
+        # The first attempt created the target folders, then lost its response
+        # before moving the file. The retry is still the same approved item.
+        GoogleDriveFolderOrganizer(drive, _ROOT).ensure_path(command.target_path)
+        worker = PersistedJobWorker(
+            store,
+            {"execute_plan": _handler(drive)},
+            worker_id="retry-worker",
+            lease_seconds=5,
+            heartbeat_seconds=1,
+            idle_seconds=0.01,
+            clock=lambda: _NOW,
+        )
+
+        assert worker.run_once()
+
+        completed = store.get(job.id)
+        assert completed is not None and completed.status == "succeeded"
+        assert len(drive.files_resource.update_calls) == 1
+
+
+def test_worker_does_not_write_after_losing_lease_before_folder_creation():
+    with TemporaryDirectory() as directory:
+        store = _store(directory)
+        drive = _Drive()
+        command = _command()
+        job, _ = enqueue_approved_drive_move(store, command, now=_NOW)
+        claimed = store.claim("test-worker", now=_NOW)
+        assert claimed is not None and claimed.id == job.id
+
+        with pytest.raises(JobLeaseLost):
+            _handler(drive)(claimed, _LeaseLostBeforeFirstWrite())  # type: ignore[arg-type]
+
+        assert drive.files_resource.create_calls == []
+        assert drive.files_resource.update_calls == []
+
+
+def test_job_payload_hash_detects_changes_before_any_drive_access():
+    with TemporaryDirectory() as directory:
+        store = _store(directory)
+        drive = _Drive()
+        job, _ = enqueue_approved_drive_move(store, _command(), now=_NOW)
+        modified = dict(job.payload)
+        modified["document_revision"] = 4
+        bad_job = replace(job, payload=modified)
+
+        with pytest.raises(PermanentJobError, match="invalid_drive_move_plan"):
+            _handler(drive)(bad_job, _Context())  # type: ignore[arg-type]
+
+        assert drive.files_resource.create_calls == []
+        assert drive.files_resource.update_calls == []

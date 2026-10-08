@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -22,6 +22,10 @@ _TEST_CONTAINER_PROPERTY = "financialInterpreterFolderTestRun"
 
 class DriveFolderOperationError(RuntimeError):
     """A folder or move operation failed or crossed its configured Drive root."""
+
+
+class DriveFolderConflict(DriveFolderOperationError):
+    """The Drive state no longer matches the approved operation snapshot."""
 
 
 @dataclass(frozen=True)
@@ -44,10 +48,9 @@ class GoogleDriveFolderOrganizer:
         segments: tuple[str, ...] | list[str],
         *,
         test_run_id: str | None = None,
+        before_write: Callable[[], None] | None = None,
     ) -> DriveFolderReference:
-        normalized = tuple(_normalize_segment(segment) for segment in segments)
-        if not normalized or len(normalized) > _MAX_PATH_DEPTH:
-            raise ValueError("O caminho deve ter de 1 a 12 pastas")
+        normalized = normalize_folder_path(segments)
         safe_test_id = (
             _normalize_test_id(test_run_id) if test_run_id is not None else None
         )
@@ -66,7 +69,9 @@ class GoogleDriveFolderOrganizer:
                 if index == 0 and safe_test_id is not None
                 else None
             )
-            parent_id = self._ensure_child_folder(parent_id, segment, marker=marker)
+            parent_id = self._ensure_child_folder(
+                parent_id, segment, marker=marker, before_write=before_write
+            )
             if index == 0 and safe_test_id is not None:
                 test_container_id = parent_id
         return DriveFolderReference(
@@ -125,14 +130,67 @@ class GoogleDriveFolderOrganizer:
             )
         return trashed
 
+    def find_path(
+        self, segments: tuple[str, ...] | list[str]
+    ) -> DriveFolderReference | None:
+        """Resolve an existing path without creating or changing Drive items."""
+        normalized = normalize_folder_path(segments)
+        parent_id = self.root_folder_id
+        for segment in normalized:
+            matches = self._list_child_folders(parent_id, segment)
+            if not matches:
+                return None
+            if len(matches) != 1:
+                raise DriveFolderConflict("Há pastas duplicadas no mesmo caminho")
+            self._validate_folder(matches[0], parent_id)
+            parent_id = str(matches[0]["id"])
+        return DriveFolderReference(self.root_folder_id, parent_id, normalized)
+
+    def verify_blob(self, blob: DriveStoredBlob) -> dict[str, Any]:
+        """Read and validate a registered blob without changing its parent."""
+        file_id = _file_id(blob.storage_key)
+        metadata = self._get(file_id)
+        parents = metadata.get("parents")
+        if (
+            metadata.get("id") != file_id
+            or metadata.get("trashed") is True
+            or metadata.get("mimeType") == _FOLDER_MIME
+            or not isinstance(parents, list)
+            or len(parents) != 1
+        ):
+            raise DriveFolderConflict(
+                "O item não é um arquivo movível sob a raiz configurada"
+            )
+        if not self._folder_is_below_root(str(parents[0])):
+            raise DriveFolderConflict("O arquivo está fora da raiz Drive configurada")
+        app_properties = metadata.get("appProperties")
+        if (
+            not isinstance(app_properties, Mapping)
+            or app_properties.get(_BLOB_HASH_PROPERTY) != blob.sha256
+        ):
+            raise DriveFolderConflict(
+                "O arquivo não corresponde ao hash do blob registrado"
+            )
+        try:
+            size = int(metadata.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
+        if metadata.get("name") != blob.name or size != blob.size_bytes:
+            raise DriveFolderConflict(
+                "Os metadados do arquivo não correspondem ao blob"
+            )
+        return metadata
+
     def move_blob(
-        self, blob: DriveStoredBlob, destination: DriveFolderReference
+        self,
+        blob: DriveStoredBlob,
+        destination: DriveFolderReference,
+        *,
+        expected_source_folder_id: str | None = None,
+        before_write: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         if destination.root_folder_id != self.root_folder_id:
-            raise DriveFolderOperationError(
-                "O destino não pertence à raiz Drive configurada"
-            )
-        file_id = _file_id(blob.storage_key)
+            raise DriveFolderConflict("O destino não pertence à raiz Drive configurada")
         if destination.relative_path:
             resolved_destination = self._resolve_existing_path(
                 destination.relative_path
@@ -140,46 +198,27 @@ class GoogleDriveFolderOrganizer:
         else:
             resolved_destination = self.root_folder_id
         if resolved_destination != destination.folder_id:
-            raise DriveFolderOperationError(
-                "O destino não corresponde ao caminho gerenciado"
-            )
+            raise DriveFolderConflict("O destino não corresponde ao caminho gerenciado")
         self._require_folder(resolved_destination, require_add_children=True)
 
-        metadata = self._get(file_id)
+        metadata = self.verify_blob(blob)
+        file_id = _file_id(blob.storage_key)
         parents = metadata.get("parents")
-        if (
-            metadata.get("trashed") is True
-            or metadata.get("mimeType") == _FOLDER_MIME
-            or not isinstance(parents, list)
-            or len(parents) != 1
-        ):
-            raise DriveFolderOperationError(
-                "O item não é um arquivo movível na raiz configurada"
-            )
         source_parent = str(parents[0])
-        if not self._folder_is_below_root(source_parent):
-            raise DriveFolderOperationError(
-                "O arquivo está fora da raiz Drive configurada"
-            )
-        app_properties = metadata.get("appProperties")
-        if (
-            not isinstance(app_properties, Mapping)
-            or app_properties.get(_BLOB_HASH_PROPERTY) != blob.sha256
-        ):
-            raise DriveFolderOperationError(
-                "O arquivo não corresponde ao hash do blob registrado"
-            )
-        if (
-            metadata.get("name") != blob.name
-            or int(metadata.get("size") or 0) != blob.size_bytes
-            or destination.folder_id == file_id
-        ):
-            raise DriveFolderOperationError(
-                "Os metadados do arquivo não correspondem ao blob"
-            )
+        if destination.folder_id == file_id:
+            raise DriveFolderConflict("Um arquivo não pode ser seu próprio destino")
 
         if source_parent == destination.folder_id:
             return dict(metadata)
+        expected_source = (
+            normalize_drive_folder_reference(expected_source_folder_id)
+            if expected_source_folder_id is not None
+            else None
+        )
+        if expected_source is not None and source_parent != expected_source:
+            raise DriveFolderConflict(
+                "O arquivo mudou de pasta desde a criação do plano"
+            )
         capabilities = metadata.get("capabilities")
         if (
             not isinstance(capabilities, dict)
@@ -190,6 +229,8 @@ class GoogleDriveFolderOrganizer:
             )
         self._require_folder(source_parent, require_add_children=False)
 
+        if before_write is not None:
+            before_write()
         try:
             moved = (
                 self._drive.files()
@@ -225,7 +266,12 @@ class GoogleDriveFolderOrganizer:
         return confirmed
 
     def _ensure_child_folder(
-        self, parent_id: str, name: str, *, marker: dict[str, Any] | None = None
+        self,
+        parent_id: str,
+        name: str,
+        *,
+        marker: dict[str, Any] | None = None,
+        before_write: Callable[[], None] | None = None,
     ) -> str:
         matches = self._list_child_folders(parent_id, name)
         if len(matches) > 1:
@@ -246,6 +292,8 @@ class GoogleDriveFolderOrganizer:
         }
         if marker:
             body.update(marker)
+        if before_write is not None:
+            before_write()
         try:
             created = (
                 self._drive.files()
@@ -423,6 +471,14 @@ def _normalize_segment(value: str) -> str:
     return segment
 
 
+def normalize_folder_path(segments: tuple[str, ...] | list[str]) -> tuple[str, ...]:
+    """Validate a nonempty path relative to the configured Drive root."""
+    normalized = tuple(_normalize_segment(segment) for segment in segments)
+    if not normalized or len(normalized) > _MAX_PATH_DEPTH:
+        raise ValueError("O caminho deve ter de 1 a 12 pastas")
+    return normalized
+
+
 def _file_id(storage_key: str) -> str:
     if not isinstance(storage_key, str) or not storage_key.startswith("gdrive:"):
         raise DriveFolderOperationError("A referência de blob Drive é inválida")
@@ -443,7 +499,9 @@ def _normalize_test_id(value: str) -> str:
 
 
 __all__ = [
+    "DriveFolderConflict",
     "DriveFolderOperationError",
     "DriveFolderReference",
     "GoogleDriveFolderOrganizer",
+    "normalize_folder_path",
 ]
