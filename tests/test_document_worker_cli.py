@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import signal
 import sys
 from uuid import uuid4
 
@@ -13,6 +14,15 @@ def test_hosted_worker_cli_reads_database_secret_and_starts_owner_scoped_worker(
 ):
     owner_id = str(uuid4())
     captured = {}
+    active_handlers = {}
+    restored_handlers = {}
+
+    def replace_signal_handler(signum, handler):
+        previous = active_handlers.get(signum, "previous-handler")
+        active_handlers[signum] = handler
+        if handler == "previous-handler":
+            restored_handlers[signum] = handler
+        return previous
 
     class Secrets:
         def get(self, secret_ocid):
@@ -30,6 +40,10 @@ def test_hosted_worker_cli_reads_database_secret_and_starts_owner_scoped_worker(
     class Worker:
         def run_forever(self):
             captured["started"] = True
+            active_handlers[signal.SIGTERM](signal.SIGTERM, None)
+
+        def stop(self):
+            captured["stop_requested"] = True
 
     class WorkerFactory:
         def __init__(self, database, connections):
@@ -44,6 +58,7 @@ def test_hosted_worker_cli_reads_database_secret_and_starts_owner_scoped_worker(
     monkeypatch.setattr(cli, "PostgresDatabase", Database)
     monkeypatch.setattr(cli, "PostgresDriveMoveConnectionProvider", Connections)
     monkeypatch.setattr(cli, "PostgresDriveMoveWorkerFactory", WorkerFactory)
+    monkeypatch.setattr(cli.signal, "signal", replace_signal_handler)
     monkeypatch.setattr(sys, "argv", ["financial-interpreter", "run-drive-worker"])
     monkeypatch.setenv("APP_RUNTIME_MODE", "hosted")
     monkeypatch.setenv(
@@ -60,6 +75,8 @@ def test_hosted_worker_cli_reads_database_secret_and_starts_owner_scoped_worker(
     assert captured["owner_id"] == owner_id
     assert captured["worker_id"] == "synthetic-worker"
     assert captured["started"] is True
+    assert captured["stop_requested"] is True
+    assert set(restored_handlers) == {signal.SIGTERM, signal.SIGINT}
 
 
 def test_hosted_worker_cli_fails_closed_before_vault_access_without_hosted_mode(

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import signal
 from pathlib import Path
 from uuid import uuid4
 
@@ -180,4 +181,16 @@ def _run_drive_move_worker(parser: argparse.ArgumentParser) -> None:
     worker = PostgresDriveMoveWorkerFactory(database, connections).create(
         owner_id, worker_id
     )
-    worker.run_forever()
+
+    def request_stop(_signum: int, _frame: object) -> None:
+        worker.stop()
+
+    previous_handlers = {
+        signum: signal.signal(signum, request_stop)
+        for signum in (signal.SIGTERM, signal.SIGINT)
+    }
+    try:
+        worker.run_forever()
+    finally:
+        for signum, previous_handler in previous_handlers.items():
+            signal.signal(signum, previous_handler)
