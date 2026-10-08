@@ -1,0 +1,16 @@
+.PHONY: test frontend check run desktop
+PYTHON := .venv/bin/python
+
+test:
+	$(PYTHON) scripts/check.py
+
+frontend:
+	npm --prefix frontend run build
+
+check: test frontend
+
+run:
+	.venv/bin/uvicorn financial_interpreter.web:app --host 127.0.0.1 --port 8765
+
+desktop:
+	./packaging/build-macos.sh
