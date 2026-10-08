@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import type { Session } from "@supabase/supabase-js";
 import styled from "styled-components";
-import { createBrowserAuthClient, sessionEmail } from "./auth";
-import type { BrowserAuthClient } from "./auth";
-import { setApiAccessTokenProvider } from "./api-access";
-import App from "./App";
+import { createBrowserAuthClient, sessionEmail } from "./client";
+import type { BrowserAuthClient } from "./client";
+import { setApiAccessTokenProvider } from "../shared/api-access";
+import App from "../documents/DocumentsApp";
 
 type AuthClientConfig = {
   required: boolean;

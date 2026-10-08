@@ -10,7 +10,7 @@ DATAS = [
         str(ROOT / "src" / "financial_interpreter" / "static"),
         str(Path("financial_interpreter") / "static"),
     ),
-    (str(ROOT / "config" / "categories.json"), "config"),
+    (str(ROOT / "src" / "financial_interpreter" / "resources"), "financial_interpreter/resources"),
     (
         str(ROOT / "src" / "financial_interpreter" / "infrastructure" / "migrations" / "*.sql"),
         str(Path("financial_interpreter") / "infrastructure" / "migrations"),

@@ -21,7 +21,7 @@ import type {
   SourceText,
   UploadItem,
 } from "./types";
-import { apiAccessToken } from "./api-access";
+import { apiAccessToken } from "../shared/api-access";
 
 type ApiErrorBody = { detail?: string };
 

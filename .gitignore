@@ -21,3 +21,9 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 *.egg-info/
+
+# Local tooling state and generated artifacts
+/.cache/
+.ruff_cache/
+
+/Financial Interpreter.app

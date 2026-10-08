@@ -1,8 +1,8 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import styled from "styled-components";
 
-const LocalApp = lazy(() => import("./App"));
-const AuthGate = lazy(() => import("./AuthGate"));
+const LocalApp = lazy(() => import("../documents/DocumentsApp"));
+const AuthGate = lazy(() => import("../auth/AuthGate"));
 
 type AuthClientConfig = {
   required: boolean;

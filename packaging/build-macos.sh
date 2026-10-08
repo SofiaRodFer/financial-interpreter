@@ -20,8 +20,8 @@ cd "$ROOT_DIR"
 "$PYINSTALLER" \
   --noconfirm \
   --clean \
-  --distpath "$ROOT_DIR" \
-  --workpath "$ROOT_DIR/build/macos" \
+  --distpath "$ROOT_DIR/dist/macos" \
+  --workpath "$ROOT_DIR/.cache/build/macos" \
   "$ROOT_DIR/packaging/financial-interpreter.spec"
 
-echo "Aplicativo criado em: $ROOT_DIR/Financial Interpreter.app"
+echo "Aplicativo criado em: $ROOT_DIR/dist/macos/Financial Interpreter.app"

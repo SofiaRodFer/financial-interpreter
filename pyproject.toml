@@ -52,14 +52,18 @@ financial_interpreter = [
   "infrastructure/migrations/*.sql",
   "infrastructure/postgres/documents/*.sql",
   "infrastructure/postgres/finance/*.sql",
-  "static/theme.css",
-  "static/documents/*",
-  "static/documents/**/*",
+  "resources/*.json",
+  "static/*",
+  "static/**/*",
 ]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+cache_dir = ".cache/pytest"
 markers = [
   "integration: requires a configured external service such as PostgreSQL",
 ]
+
+[tool.ruff]
+cache-dir = ".cache/ruff"

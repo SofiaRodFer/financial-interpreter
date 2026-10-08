@@ -1,4 +1,4 @@
-@import "../../src/financial_interpreter/static/theme.css";
+@import "../../../src/financial_interpreter/static/theme.css";
 
 :root {
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
