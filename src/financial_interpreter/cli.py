@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Protocol
 from uuid import UUID, uuid4
 
+from dotenv import load_dotenv
+
 from .config import Settings
 from .connectors.extraction.ocr import OCRUnavailable
 from .connectors.extraction.tesseract_ocr import (
@@ -35,6 +37,10 @@ from .infrastructure.postgres.drive_move_connections import (
 from .infrastructure.postgres.drive_move_worker import (
     PostgresDriveMoveWorkerFactory,
 )
+from .infrastructure.postgres.migrations import (
+    PostgresMigrationError,
+    PostgresSchemaMigrator,
+)
 from .infrastructure.postgres.session import PostgresDatabase
 from .secrets import MacOSKeychain
 from .sheet_history import dumps_result, parse_xlsx
@@ -55,6 +61,7 @@ def main() -> None:
             "init",
             "init-documents",
             "migrate-documents",
+            "migrate-postgres",
             "setup-meu-pluggy",
             "run-drive-worker",
             "run-document-intake-worker",
@@ -86,9 +93,14 @@ def main() -> None:
         "--target-documents-root", help="Biblioteca de blobs de destino (opcional)"
     )
     parser.add_argument(
+        "--domain",
+        choices=("documents", "finance"),
+        help="Domínio PostgreSQL isolado para migrate-postgres",
+    )
+    parser.add_argument(
         "--apply",
         action="store_true",
-        help="Aplica migrate-documents; sem isso, apenas valida e mostra a prévia",
+        help="Aplica migrate-documents ou migrate-postgres; sem isso, apenas mostra a prévia",
     )
     args = parser.parse_args()
     if args.command == "run-drive-worker":
@@ -96,6 +108,9 @@ def main() -> None:
         return
     if args.command == "run-document-intake-worker":
         _run_document_intake_worker(parser)
+        return
+    if args.command == "migrate-postgres":
+        _run_postgres_migrations(parser, args.domain, apply=args.apply)
         return
     if args.command == "import-csv":
         if not args.file:
@@ -259,6 +274,54 @@ def _run_document_intake_worker(parser: argparse.ArgumentParser) -> None:
         database, staging, document_services
     ).create(owner_id, worker_id)
     _serve_worker(worker)
+
+
+def _run_postgres_migrations(
+    parser: argparse.ArgumentParser, domain: str | None, *, apply: bool
+) -> None:
+    """Plan or apply one domain's versioned SQL with a migration-only identity."""
+    if domain not in {"documents", "finance"}:
+        parser.error("migrate-postgres exige --domain documents|finance")
+    domain_prefix = (
+        "FINANCIAL_DOCUMENT" if domain == "documents" else "FINANCIAL_FINANCE"
+    )
+    runtime_mode = os.getenv("APP_RUNTIME_MODE", "local").strip().lower()
+    if runtime_mode == "hosted":
+        secret_ocid = os.getenv(f"{domain_prefix}_MIGRATION_SECRET_OCID", "").strip()
+        if not secret_ocid:
+            parser.error(
+                f"{domain_prefix}_MIGRATION_SECRET_OCID precisa apontar para a Vault"
+            )
+        try:
+            dsn = OciVaultSecretReader().get(secret_ocid)
+        except Exception:
+            parser.error("Não foi possível obter a credencial de migração na Vault")
+    elif runtime_mode in {"", "local"}:
+        load_dotenv(os.getenv("FINANCIAL_INTERPRETER_ENV_FILE") or None)
+        dsn = os.getenv(f"{domain_prefix}_MIGRATION_DSN", "").strip()
+        if not dsn:
+            parser.error(
+                f"{domain_prefix}_MIGRATION_DSN precisa ser configurada no ambiente local"
+            )
+    else:
+        parser.error(
+            "APP_RUNTIME_MODE precisa ser local ou hosted para migrate-postgres"
+        )
+    try:
+        result = PostgresSchemaMigrator().run(domain, dsn, apply=apply)
+    except PostgresMigrationError as error:
+        parser.error(str(error))
+    if result.applied_versions:
+        versions = ", ".join(f"{version:04d}" for version in result.applied_versions)
+        print(f"Migrações {domain} aplicadas: {versions}")
+    elif result.pending_names:
+        print(
+            f"Prévia {domain}: "
+            + ", ".join(result.pending_names)
+            + ". Use --apply para executar."
+        )
+    else:
+        print(f"Schema PostgreSQL {domain} já está atualizado.")
 
 
 def _serve_worker(worker: _RunnableWorker) -> None:

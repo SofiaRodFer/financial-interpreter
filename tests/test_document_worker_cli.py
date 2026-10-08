@@ -224,3 +224,96 @@ def test_document_intake_worker_fails_before_vault_when_local_ocr_is_missing(
 
     with pytest.raises(SystemExit, match="2"):
         cli.main()
+
+
+def test_postgres_migration_cli_uses_local_domain_dsn_for_preview(monkeypatch, capsys):
+    from financial_interpreter.infrastructure.postgres.migrations import (
+        PostgresMigrationResult,
+    )
+
+    captured = {}
+
+    class Migrator:
+        def run(self, domain, dsn, *, apply):
+            captured.update(domain=domain, dsn=dsn, apply=apply)
+            return PostgresMigrationResult(domain, (), ("0001_synthetic.sql",), False)
+
+    loaded_env_paths = []
+    monkeypatch.setattr(
+        cli, "load_dotenv", lambda path=None: loaded_env_paths.append(path)
+    )
+    monkeypatch.setattr(cli, "PostgresSchemaMigrator", Migrator)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["financial-interpreter", "migrate-postgres", "--domain", "documents"],
+    )
+    monkeypatch.setenv("APP_RUNTIME_MODE", "local")
+    monkeypatch.setenv(
+        "FINANCIAL_DOCUMENT_MIGRATION_DSN",
+        "postgresql://synthetic-secret-must-not-print",
+    )
+
+    cli.main()
+
+    assert captured == {
+        "domain": "documents",
+        "dsn": "postgresql://synthetic-secret-must-not-print",
+        "apply": False,
+    }
+    assert len(loaded_env_paths) == 1
+    assert "synthetic-secret-must-not-print" not in capsys.readouterr().out
+
+
+def test_postgres_migration_cli_reads_domain_secret_from_vault_when_hosted(
+    monkeypatch, capsys
+):
+    from financial_interpreter.infrastructure.postgres.migrations import (
+        PostgresMigrationResult,
+    )
+
+    captured = {}
+    synthetic_dsn = "postgresql://synthetic-secret-must-not-print"
+    secret_ocid = "ocid1.vaultsecret.oc1.sa-saopaulo-1.syntheticmigration"
+
+    class Secrets:
+        def get(self, ocid):
+            captured["secret_ocid"] = ocid
+            return synthetic_dsn
+
+    class Migrator:
+        def run(self, domain, dsn, *, apply):
+            captured.update(domain=domain, dsn=dsn, apply=apply)
+            return PostgresMigrationResult(domain, (1,), (), True)
+
+    monkeypatch.setattr(
+        cli,
+        "load_dotenv",
+        lambda *_args: pytest.fail("modo hosted não deve carregar arquivo dotenv"),
+    )
+    monkeypatch.setattr(cli, "OciVaultSecretReader", Secrets)
+    monkeypatch.setattr(cli, "PostgresSchemaMigrator", Migrator)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "financial-interpreter",
+            "migrate-postgres",
+            "--domain",
+            "finance",
+            "--apply",
+        ],
+    )
+    monkeypatch.setenv("APP_RUNTIME_MODE", "hosted")
+    monkeypatch.setenv("FINANCIAL_FINANCE_MIGRATION_SECRET_OCID", secret_ocid)
+    monkeypatch.delenv("FINANCIAL_FINANCE_MIGRATION_DSN", raising=False)
+
+    cli.main()
+
+    assert captured == {
+        "secret_ocid": secret_ocid,
+        "domain": "finance",
+        "dsn": synthetic_dsn,
+        "apply": True,
+    }
+    assert synthetic_dsn.removeprefix("postgresql://") not in capsys.readouterr().out
