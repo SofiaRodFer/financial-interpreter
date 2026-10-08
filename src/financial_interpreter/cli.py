@@ -3,16 +3,32 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import platform
 import signal
+from functools import partial
 from pathlib import Path
-from uuid import uuid4
+from typing import Protocol
+from uuid import UUID, uuid4
 
 from .config import Settings
+from .connectors.extraction.ocr import OCRUnavailable
+from .connectors.extraction.tesseract_ocr import (
+    TesseractOCR,
+    extract_linux_document,
+)
 from .connectors.meu_pluggy import MeuPluggyBrowserConnector, MeuPluggyConfig
 from .csv_import import dumps_result as dumps_csv_result
 from .csv_import import parse_csv
 from .infrastructure import build_document_infrastructure
+from .infrastructure.oci_object_storage import OciObjectStorageStagingStore
 from .infrastructure.oci_vault import OciVaultSecretReader
+from .infrastructure.postgres.document_intake_worker import (
+    PostgresDocumentIntakeWorkerFactory,
+)
+from .infrastructure.postgres.document_service_factory import (
+    PostgresDocumentServiceFactory,
+)
+from .infrastructure.postgres.drive_blob_store import PostgresDriveBlobStoreFactory
 from .infrastructure.postgres.drive_move_connections import (
     PostgresDriveMoveConnectionProvider,
 )
@@ -25,6 +41,12 @@ from .sheet_history import dumps_result, parse_xlsx
 from .storage import TransactionStore
 
 
+class _RunnableWorker(Protocol):
+    def run_forever(self) -> None: ...
+
+    def stop(self) -> None: ...
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Interpretador financeiro local")
     parser.add_argument(
@@ -35,6 +57,7 @@ def main() -> None:
             "migrate-documents",
             "setup-meu-pluggy",
             "run-drive-worker",
+            "run-document-intake-worker",
             "import-sheet-history",
             "import-csv",
         ],
@@ -70,6 +93,9 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "run-drive-worker":
         _run_drive_move_worker(parser)
+        return
+    if args.command == "run-document-intake-worker":
+        _run_document_intake_worker(parser)
         return
     if args.command == "import-csv":
         if not args.file:
@@ -181,6 +207,62 @@ def _run_drive_move_worker(parser: argparse.ArgumentParser) -> None:
     worker = PostgresDriveMoveWorkerFactory(database, connections).create(
         owner_id, worker_id
     )
+    _serve_worker(worker)
+
+
+def _run_document_intake_worker(parser: argparse.ArgumentParser) -> None:
+    """Start the Linux OCR worker with only environment-selected resources."""
+    if os.getenv("APP_RUNTIME_MODE", "").strip().lower() != "hosted":
+        parser.error("run-document-intake-worker exige APP_RUNTIME_MODE=hosted")
+    if platform.system() != "Linux":
+        parser.error("run-document-intake-worker exige runtime Linux")
+
+    required = {
+        key: os.getenv(key, "").strip()
+        for key in (
+            "DOCUMENTS_DATABASE_SECRET_OCID",
+            "DOCUMENT_WORKER_OWNER_ID",
+            "DOCUMENT_STAGING_NAMESPACE",
+            "DOCUMENT_STAGING_BUCKET",
+        )
+    }
+    missing = [key for key, value in required.items() if not value]
+    if missing:
+        parser.error("Configuração hosted ausente: " + ", ".join(missing))
+    try:
+        owner_id = UUID(required["DOCUMENT_WORKER_OWNER_ID"])
+    except (AttributeError, TypeError, ValueError):
+        parser.error("DOCUMENT_WORKER_OWNER_ID precisa ser um UUID válido")
+
+    extractor = TesseractOCR()
+    try:
+        extractor.assert_ready()
+    except OCRUnavailable:
+        parser.error("OCR hosted indisponível; instale Tesseract, modelo por e Poppler")
+
+    staging = OciObjectStorageStagingStore(
+        required["DOCUMENT_STAGING_NAMESPACE"],
+        required["DOCUMENT_STAGING_BUCKET"],
+        prefix=os.getenv("DOCUMENT_STAGING_PREFIX", "document-staging").strip()
+        or "document-staging",
+    )
+    secrets = OciVaultSecretReader()
+    database = PostgresDatabase(secrets.get(required["DOCUMENTS_DATABASE_SECRET_OCID"]))
+    blob_stores = PostgresDriveBlobStoreFactory(database, secrets)
+    document_services = PostgresDocumentServiceFactory(
+        database,
+        blob_stores,
+        extractor=partial(extract_linux_document, ocr_provider=extractor),
+    )
+    worker_id = os.getenv("DOCUMENT_WORKER_ID", "").strip() or f"intake-{uuid4()}"
+    worker = PostgresDocumentIntakeWorkerFactory(
+        database, staging, document_services
+    ).create(owner_id, worker_id)
+    _serve_worker(worker)
+
+
+def _serve_worker(worker: _RunnableWorker) -> None:
+    """Run one explicitly composed worker and restore process signal handlers."""
 
     def request_stop(_signum: int, _frame: object) -> None:
         worker.stop()

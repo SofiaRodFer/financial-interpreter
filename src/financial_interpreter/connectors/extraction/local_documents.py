@@ -13,9 +13,10 @@ from pathlib import Path
 from pypdf import PdfReader
 
 from . import macos_vision
+from .ocr import OCRProvider, OCRRecognitionError, OCRUnavailable
 
 EXTRACTOR_ID = "local_document_reader"
-EXTRACTOR_VERSION = "2"
+EXTRACTOR_VERSION = "3"
 MAX_PDF_PAGES = 200
 MAX_TEXT_CHARS = 300_000
 MIN_NATIVE_PAGE_TEXT = 20
@@ -62,13 +63,22 @@ class _PageText:
 
 def extract_local_document(path: str | Path, detected_mime: str) -> ExtractionResult:
     """Lê texto embutido, XML fiscal e OCR opcional local no macOS."""
+    return extract_document_with_ocr(path, detected_mime, macos_vision)
+
+
+def extract_document_with_ocr(
+    path: str | Path,
+    detected_mime: str,
+    ocr_provider: OCRProvider,
+) -> ExtractionResult:
+    """Executa os parsers compartilhados com um engine OCR injetado."""
     source = Path(path)
     if detected_mime == "application/pdf":
-        return _extract_pdf(source)
+        return _extract_pdf(source, ocr_provider)
     if detected_mime == "application/xml":
         return _extract_xml(source)
     if detected_mime in {"image/png", "image/jpeg"}:
-        return _extract_image(source)
+        return _extract_image(source, ocr_provider)
     return ExtractionResult("unsupported", (), "format_not_supported")
 
 
@@ -95,7 +105,7 @@ def _field(
     }
 
 
-def _extract_pdf(path: Path) -> ExtractionResult:
+def _extract_pdf(path: Path, ocr_provider: OCRProvider) -> ExtractionResult:
     try:
         reader = PdfReader(str(path), strict=False)
         if reader.is_encrypted:
@@ -120,11 +130,11 @@ def _extract_pdf(path: Path) -> ExtractionResult:
     ocr_error: str | None = None
     if needs_ocr and remaining > 0:
         try:
-            recognized_pages = macos_vision.recognize_pdf_pages(path, needs_ocr)
-        except macos_vision.VisionUnavailable:
+            recognized_pages = ocr_provider.recognize_pdf_pages(path, needs_ocr)
+        except OCRUnavailable:
             recognized_pages = {}
             ocr_error = "local_ocr_not_configured"
-        except macos_vision.VisionRecognitionError:
+        except OCRRecognitionError:
             recognized_pages = {}
             ocr_error = "local_ocr_failed"
         for page_number, recognized in recognized_pages.items():
@@ -132,7 +142,7 @@ def _extract_pdf(path: Path) -> ExtractionResult:
                 pages[page_number] = _PageText(
                     page_number,
                     recognized.text[:MAX_TEXT_CHARS],
-                    "macos_vision",
+                    recognized.method,
                     recognized.confidence,
                 )
         if len(recognized_pages) < len(needs_ocr) and ocr_error is None:
@@ -162,27 +172,36 @@ def _extract_pdf(path: Path) -> ExtractionResult:
     return ExtractionResult("succeeded", tuple(fields), ocr_error, full_text)
 
 
-def _extract_image(path: Path) -> ExtractionResult:
+def _extract_image(path: Path, ocr_provider: OCRProvider) -> ExtractionResult:
     try:
-        page = macos_vision.recognize_image(path)
-    except macos_vision.VisionUnavailable:
+        page = ocr_provider.recognize_image(path)
+    except OCRUnavailable:
         return ExtractionResult("unsupported", (), "local_ocr_not_configured")
-    except macos_vision.VisionRecognitionError:
+    except OCRRecognitionError:
         return ExtractionResult("failed", (), "local_ocr_failed")
     if len(page.text.strip()) < MIN_NATIVE_PAGE_TEXT:
         return ExtractionResult("unsupported", (), "local_ocr_no_text")
     fields = _candidates_from_text(
-        [_PageText(page.page_number, page.text, "macos_vision", page.confidence)]
+        [_PageText(page.page_number, page.text, page.method, page.confidence)]
     )
-    return ExtractionResult("succeeded", tuple(fields), source_text=page.text[:MAX_TEXT_CHARS])
+    return ExtractionResult(
+        "succeeded", tuple(fields), source_text=page.text[:MAX_TEXT_CHARS]
+    )
 
 
 def _page_evidence(page: _PageText, detail: str) -> str:
-    if page.method == "macos_vision":
-        confidence = round((page.confidence or 0.0) * 100)
+    engine_labels = {
+        "macos_vision": "OCR local macOS",
+        "tesseract_ocr": "OCR local Tesseract",
+    }
+    engine_label = engine_labels.get(page.method)
+    if engine_label and page.confidence is not None:
+        confidence = round(page.confidence * 100)
         return (
-            f"Página {page.number}: OCR local macOS ({confidence}% confiança): {detail}"
+            f"Página {page.number}: {engine_label} ({confidence}% confiança): {detail}"
         )
+    if engine_label:
+        return f"Página {page.number}: {engine_label}: {detail}"
     return f"Página {page.number}: {detail}"
 
 
@@ -555,6 +574,7 @@ __all__ = [
     "EXTRACTOR_ID",
     "EXTRACTOR_VERSION",
     "ExtractionResult",
+    "extract_document_with_ocr",
     "extract_local_document",
     "suggested_values",
 ]

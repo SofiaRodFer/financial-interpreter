@@ -4,28 +4,22 @@ from __future__ import annotations
 
 import platform
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from .ocr import OCRRecognitionError, OCRUnavailable, RecognizedPage
 
 MAX_RASTER_EDGE = 2400
 MAX_RASTER_PIXELS = 18_000_000
 PDF_SCALE = 2.0
 
 
-class VisionUnavailable(RuntimeError):
+class VisionUnavailable(OCRUnavailable):
     """O framework Vision não está disponível neste runtime."""
 
 
-class VisionRecognitionError(RuntimeError):
+class VisionRecognitionError(OCRRecognitionError):
     """O Vision falhou ao analisar uma imagem local."""
-
-
-@dataclass(frozen=True)
-class RecognizedPage:
-    page_number: int
-    text: str
-    confidence: float
 
 
 def is_available() -> bool:
@@ -64,7 +58,7 @@ def recognize_image(path: str | Path) -> RecognizedPage:
             return _recognize_image(Vision, image, page_number=1)
     except (VisionUnavailable, VisionRecognitionError):
         raise
-    except Exception as error:  # noqa: BLE001 - traduz falhas nativas sem vazar dados.
+    except Exception as error:
         raise VisionRecognitionError(
             "A imagem não pôde ser analisada pelo Vision"
         ) from error
@@ -98,7 +92,7 @@ def recognize_pdf_pages(
                 output[page_number] = _recognize_image(Vision, image, page_number)
         except (VisionUnavailable, VisionRecognitionError):
             raise
-        except Exception as error:  # noqa: BLE001 - traduz falhas nativas sem vazar dados.
+        except Exception as error:
             raise VisionRecognitionError(
                 "Uma página PDF não pôde ser analisada pelo Vision"
             ) from error
@@ -137,7 +131,7 @@ def _recognize_image(vision: Any, image: Any, page_number: int) -> RecognizedPag
             raise VisionRecognitionError("O reconhecimento local falhou")
     except (VisionUnavailable, VisionRecognitionError):
         raise
-    except Exception as error:  # noqa: BLE001 - traduz falhas nativas sem vazar dados.
+    except Exception as error:
         raise VisionRecognitionError("O reconhecimento local falhou") from error
 
     lines: list[str] = []
@@ -155,6 +149,7 @@ def _recognize_image(vision: Any, image: Any, page_number: int) -> RecognizedPag
         page_number=page_number,
         text="\n".join(lines)[:300_000],
         confidence=sum(confidences) / len(confidences) if confidences else 0.0,
+        method="macos_vision",
     )
 
 

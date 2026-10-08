@@ -197,7 +197,7 @@ class DocumentFoundationTests(unittest.TestCase):
                 first["classification"]["target_name"], "Fornecedor Sintético"
             )
             self.assertEqual(first["classification"]["amount"], "123.45")
-            self.assertEqual(first["field_origins"]["amount"]["extractor_version"], "2")
+            self.assertEqual(first["field_origins"]["amount"]["extractor_version"], "3")
 
             app = FastAPI()
             router = create_documents_router(service)

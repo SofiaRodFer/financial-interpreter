@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ...connectors.extraction.local_documents import (
+    EXTRACTOR_VERSION,
     ExtractionResult,
     extract_local_document,
 )
@@ -198,7 +199,7 @@ class DocumentService:
         return {
             "text": extraction.source_text,
             "extractor_id": "local_document_reader",
-            "extractor_version": "2",
+            "extractor_version": EXTRACTOR_VERSION,
             "sha256": str(item["sha256"]),
         }
 
