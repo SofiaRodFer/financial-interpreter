@@ -9,6 +9,8 @@ from collections.abc import Callable
 from typing import Any, Protocol
 from uuid import uuid4
 
+from .oci_auth import create_oci_client
+
 _SECRET_OCID = re.compile(r"^ocid1\.vaultsecret\.[A-Za-z0-9._-]{10,512}$")
 _MAX_SECRET_BYTES = 25 * 1024
 
@@ -30,14 +32,14 @@ class VaultSecretWriter(Protocol):
 
 
 class OciVaultSecretReader:
-    """Retrieve one base64 UTF-8 secret with an OCI instance principal.
+    """Retrieve one base64 UTF-8 secret with the configured OCI identity.
 
     The SDK and signer are initialized lazily, so importing this adapter on a
     developer machine never attempts instance-metadata authentication.
     """
 
     def __init__(self, client_factory: Callable[[], Any] | None = None) -> None:
-        self._client_factory = client_factory or _instance_principal_secrets_client
+        self._client_factory = client_factory or _default_secrets_client
         self._client: Any | None = None
 
     def get(self, secret_ocid: str) -> str:
@@ -86,7 +88,7 @@ class OciVaultSecretWriter:
         client_factory: Callable[[], Any] | None = None,
         models_factory: Callable[[], Any] | None = None,
     ) -> None:
-        self._client_factory = client_factory or _instance_principal_vault_client
+        self._client_factory = client_factory or _default_vault_client
         self._models_factory = models_factory or _vault_models
         self._client: Any | None = None
 
@@ -141,7 +143,7 @@ class OciVaultSecretWriter:
             ) from None
 
 
-def _instance_principal_secrets_client() -> Any:
+def _default_secrets_client() -> Any:
     try:
         import oci
     except ImportError as error:  # pragma: no cover - exercised in OCI runtime
@@ -149,15 +151,14 @@ def _instance_principal_secrets_client() -> Any:
             "Instale a dependência opcional financial-interpreter[oci]"
         ) from error
     try:
-        signer = oci.auth.signers.InstancePrincipalsSecurityTokenSigner()
-        return oci.secrets.SecretsClient({}, signer=signer)
+        return create_oci_client(oci.secrets.SecretsClient)
     except Exception:  # noqa: BLE001 - hide signer and tenancy details from callers.
         raise VaultSecretReadError(
-            "Não foi possível inicializar a identidade de instância OCI"
+            "Não foi possível inicializar a identidade OCI configurada"
         ) from None
 
 
-def _instance_principal_vault_client() -> Any:
+def _default_vault_client() -> Any:
     try:
         import oci
     except ImportError as error:  # pragma: no cover - exercised in OCI runtime
@@ -165,11 +166,10 @@ def _instance_principal_vault_client() -> Any:
             "Instale a dependência opcional financial-interpreter[oci]"
         ) from error
     try:
-        signer = oci.auth.signers.InstancePrincipalsSecurityTokenSigner()
-        return oci.vault.VaultsClient({}, signer=signer)
+        return create_oci_client(oci.vault.VaultsClient)
     except Exception:  # noqa: BLE001 - hide signer and tenancy details from callers.
         raise VaultSecretWriteError(
-            "Não foi possível inicializar a identidade de instância OCI"
+            "Não foi possível inicializar a identidade OCI configurada"
         ) from None
 
 

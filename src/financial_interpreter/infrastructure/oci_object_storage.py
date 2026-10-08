@@ -20,6 +20,7 @@ from .file_store import (
     DocumentBlobStore,
     detect_supported_mime,
 )
+from .oci_auth import create_oci_client
 
 _NAMESPACE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 _BUCKET = re.compile(r"^[A-Za-z0-9._-]{1,255}$")
@@ -91,9 +92,7 @@ class OciObjectStorageStagingStore:
         self.prefix = _normalize_prefix(prefix)
         self.max_bytes = max_bytes
         self._client = client
-        self._client_factory = (
-            client_factory or _instance_principal_object_storage_client
-        )
+        self._client_factory = client_factory or _default_object_storage_client
 
     def put(self, source: BinaryIO) -> OciStagedBlob:
         return self.put_for_intake(source, intake_id=str(uuid4()))
@@ -386,7 +385,7 @@ def _header(headers: Mapping[str, object], name: str) -> str | None:
     return None
 
 
-def _instance_principal_object_storage_client() -> ObjectStorageClient:
+def _default_object_storage_client() -> ObjectStorageClient:
     try:
         import oci
     except ImportError as error:  # pragma: no cover - exercised on OCI runtime.
@@ -394,11 +393,10 @@ def _instance_principal_object_storage_client() -> ObjectStorageClient:
             "Instale a dependência opcional financial-interpreter[oci]"
         ) from error
     try:
-        signer = oci.auth.signers.InstancePrincipalsSecurityTokenSigner()
-        return oci.object_storage.ObjectStorageClient({}, signer=signer)
+        return create_oci_client(oci.object_storage.ObjectStorageClient)
     except Exception:  # noqa: BLE001 - keep signer details out of application errors.
         raise BlobStoreError(
-            "Não foi possível inicializar a identidade de instância OCI"
+            "Não foi possível inicializar a identidade OCI configurada"
         ) from None
 
 

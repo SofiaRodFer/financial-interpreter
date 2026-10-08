@@ -23,7 +23,7 @@ from .csv_import import dumps_result as dumps_csv_result
 from .csv_import import parse_csv
 from .infrastructure import build_document_infrastructure
 from .infrastructure.oci_object_storage import OciObjectStorageStagingStore
-from .infrastructure.oci_vault import OciVaultSecretReader
+from .infrastructure.oci_vault import OciVaultSecretReader, VaultSecretReadError
 from .infrastructure.postgres.document_intake_worker import (
     PostgresDocumentIntakeWorkerFactory,
 )
@@ -298,6 +298,12 @@ def _run_postgres_migrations(
         "FINANCIAL_DOCUMENT" if domain == "documents" else "FINANCIAL_FINANCE"
     )
     runtime_mode = os.getenv("APP_RUNTIME_MODE", "local").strip().lower()
+    if runtime_mode in {"", "local"}:
+        selected_env_file = (
+            env_file or os.getenv("FINANCIAL_INTERPRETER_ENV_FILE") or None
+        )
+        load_dotenv(selected_env_file)
+        runtime_mode = os.getenv("APP_RUNTIME_MODE", "local").strip().lower()
     if runtime_mode == "hosted":
         secret_ocid = os.getenv(f"{domain_prefix}_MIGRATION_SECRET_OCID", "").strip()
         if not secret_ocid:
@@ -306,13 +312,9 @@ def _run_postgres_migrations(
             )
         try:
             dsn = OciVaultSecretReader().get(secret_ocid)
-        except Exception:
+        except VaultSecretReadError:
             parser.error("Não foi possível obter a credencial de migração na Vault")
     elif runtime_mode in {"", "local"}:
-        selected_env_file = (
-            env_file or os.getenv("FINANCIAL_INTERPRETER_ENV_FILE") or None
-        )
-        load_dotenv(selected_env_file)
         dsn = os.getenv(f"{domain_prefix}_MIGRATION_DSN", "").strip()
         if not dsn:
             parser.error(
