@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import io
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -26,6 +28,9 @@ from financial_interpreter.infrastructure.postgres.document_reads import (
     PostgresDocumentReadRepository,
     PostgresDocumentRepository,
 )
+from financial_interpreter.infrastructure.postgres.document_service_factory import (
+    PostgresDocumentServiceFactory,
+)
 from financial_interpreter.infrastructure.postgres.document_target_factory import (
     PostgresDocumentTargetServiceFactory,
 )
@@ -35,6 +40,7 @@ from financial_interpreter.infrastructure.postgres.document_targets import (
 from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
 from financial_interpreter.modules.authentication import AuthenticatedPrincipal
 from financial_interpreter.modules.documents.errors import DocumentRevisionConflict
+from financial_interpreter.modules.documents.service import DocumentService
 from financial_interpreter.modules.documents.target_errors import (
     RuleNotFound,
     RuleRevisionConflict,
@@ -129,6 +135,89 @@ def test_document_ingest_repository_is_idempotent_and_owner_scoped():
             )
     finally:
         if document_id is not None:
+            _remove_ingested_document(database, owner_id, document_id)
+    with database.owner_transaction(owner_id) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM docstore.document_blobs WHERE sha256=%s",
+                (digest,),
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def test_document_service_factory_composes_owner_scoped_postgres_and_blob_store(
+    monkeypatch,
+):
+    database = _documents_database()
+    owner_id, other_owner_id = uuid4(), uuid4()
+    source_bytes = b"%PDF-1.4\nsynthetic document"
+    digest = hashlib.sha256(source_bytes).hexdigest()
+    blob = StoredBlob(
+        sha256=digest,
+        size_bytes=len(source_bytes),
+        detected_mime="application/pdf",
+        storage_key=f"synthetic/{digest}",
+        path=Path(f"/tmp/{digest}.pdf"),
+        created=True,
+    )
+    extraction = ExtractionResult(
+        status="succeeded",
+        fields=(
+            {"field_key": "document_type", "normalized_value": "bill"},
+            {"field_key": "category", "normalized_value": "Contas"},
+            {"field_key": "issuer.name", "normalized_value": "Energia sintética"},
+            {"field_key": "competence", "normalized_value": "2026-09"},
+            {"field_key": "amount", "normalized_value": "154.20"},
+        ),
+    )
+
+    class SyntheticBlobStore:
+        def put(self, source):
+            assert source.read() == source_bytes
+            return blob
+
+        def open_verified(self, storage_key, expected_sha256, expected_size):
+            assert storage_key == blob.storage_key
+            assert expected_sha256 == digest
+            assert expected_size == len(source_bytes)
+            return io.BytesIO(source_bytes)
+
+    class SyntheticBlobStores:
+        def __init__(self):
+            self.owners = []
+            self.store = SyntheticBlobStore()
+
+        def for_principal(self, principal):
+            self.owners.append(principal.owner_id)
+            return self.store
+
+    blob_stores = SyntheticBlobStores()
+    monkeypatch.setattr(
+        "financial_interpreter.modules.documents.service.extract_local_document",
+        lambda _path, _mime: extraction,
+    )
+    factory = PostgresDocumentServiceFactory(database, blob_stores)
+    owner = AuthenticatedPrincipal(owner_id)
+    other_owner = AuthenticatedPrincipal(other_owner_id)
+    service = factory.document_service(owner)
+    other_service = factory.document_service(other_owner)
+    document_id = None
+
+    try:
+        assert isinstance(service, DocumentService)
+        assert service.is_ready()
+        uploaded = service.receive(io.BytesIO(source_bytes), "energia.pdf")
+        document_id = uploaded["id"]
+
+        assert uploaded["duplicate"] is False
+        assert uploaded["classification"]["period"] == "2026-09"
+        assert uploaded["classification"]["amount"] == "154.20"
+        assert service.get_document(document_id) is not None
+        assert other_service.get_document(document_id) is None
+        assert blob_stores.owners == [owner_id, other_owner_id]
+    finally:
+        if document_id:
             _remove_ingested_document(database, owner_id, document_id)
     with database.owner_transaction(owner_id) as connection:
         assert (
