@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
+from ...connectors.extraction.local_documents import (
+    EXTRACTOR_ID,
+    EXTRACTOR_VERSION,
+    ExtractionResult,
+    suggested_values,
+)
+from ...infrastructure.file_store import StoredBlob
+from ...modules.documents.repository import DocumentNotFound
 from .session import PostgresDatabase
 
 
@@ -224,6 +233,155 @@ class PostgresDocumentReadRepository:
         }
 
 
+class PostgresDocumentRepository(PostgresDocumentReadRepository):
+    """Read and ingest document metadata after the blob adapter stores bytes."""
+
+    def record_upload(
+        self,
+        blob: StoredBlob,
+        original_name: str,
+        extraction: ExtractionResult,
+    ) -> dict[str, Any]:
+        from psycopg.types.json import Jsonb
+
+        moment = datetime.now(UTC).isoformat(timespec="seconds")
+        proposed_document_id = str(uuid4())
+        proposed_blob_id = str(uuid4())
+        proposed_source_id = str(uuid4())
+        proposed_extraction_id = str(uuid4())
+        source_key = f"local-profile:upload:{blob.sha256}"
+        values, field_origins = suggested_values(extraction)
+        duplicate = False
+
+        with self._database.owner_transaction(self._owner_id) as connection:
+            inserted_blob = connection.execute(
+                """INSERT INTO docstore.document_blobs
+                   (owner_id,id,sha256,size_bytes,detected_mime,storage_key,created_at)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s)
+                   ON CONFLICT (owner_id,sha256) DO NOTHING
+                   RETURNING id""",
+                (
+                    self._owner_id,
+                    proposed_blob_id,
+                    blob.sha256,
+                    blob.size_bytes,
+                    blob.detected_mime,
+                    blob.storage_key,
+                    moment,
+                ),
+            ).fetchone()
+            if inserted_blob is not None:
+                blob_id = str(inserted_blob[0])
+            else:
+                existing_blob = connection.execute(
+                    """SELECT id FROM docstore.document_blobs
+                       WHERE owner_id=%s AND sha256=%s""",
+                    (self._owner_id, blob.sha256),
+                ).fetchone()
+                if existing_blob is None:
+                    raise RuntimeError("The document blob could not be resolved")
+                blob_id = str(existing_blob[0])
+
+            existing_document = connection.execute(
+                """SELECT id FROM docstore.documents
+                   WHERE owner_id=%s AND blob_id=%s""",
+                (self._owner_id, blob_id),
+            ).fetchone()
+            duplicate = existing_document is not None
+            if duplicate:
+                document_id = str(existing_document[0])
+            else:
+                document_id = proposed_document_id
+                connection.execute(
+                    """INSERT INTO docstore.documents
+                       (owner_id,id,blob_id,primary_original_name,current_revision,
+                        ingest_state,extraction_state,created_at,updated_at)
+                       VALUES (%s,%s,%s,%s,1,'stored',%s,%s,%s)""",
+                    (
+                        self._owner_id,
+                        document_id,
+                        blob_id,
+                        original_name,
+                        extraction.status,
+                        moment,
+                        moment,
+                    ),
+                )
+                connection.execute(
+                    """INSERT INTO docstore.document_revisions
+                       (owner_id,document_id,revision,values_json,field_origins_json,
+                        actor,reason,created_at)
+                       VALUES (%s,%s,1,%s,%s,'local_ingest',%s,%s)""",
+                    (
+                        self._owner_id,
+                        document_id,
+                        Jsonb(values),
+                        Jsonb(field_origins),
+                        "Leitura local inicial",
+                        moment,
+                    ),
+                )
+                connection.execute(
+                    """INSERT INTO docstore.document_extractions
+                       (owner_id,id,document_id,extractor_id,extractor_version,
+                        input_sha256,status,output_json,started_at,finished_at,error_code)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    (
+                        self._owner_id,
+                        proposed_extraction_id,
+                        document_id,
+                        EXTRACTOR_ID,
+                        EXTRACTOR_VERSION,
+                        blob.sha256,
+                        extraction.status,
+                        Jsonb(json.loads(extraction.as_json())),
+                        moment,
+                        moment,
+                        extraction.error_code,
+                    ),
+                )
+
+            inserted_source = connection.execute(
+                """INSERT INTO docstore.document_sources
+                   (owner_id,id,document_id,source_kind,external_key,original_name,
+                    received_at,provider_metadata_json)
+                   VALUES (%s,%s,%s,'local_upload',%s,%s,%s,%s)
+                   ON CONFLICT (owner_id,source_kind,external_key) DO NOTHING
+                   RETURNING id""",
+                (
+                    self._owner_id,
+                    proposed_source_id,
+                    document_id,
+                    source_key,
+                    original_name,
+                    moment,
+                    Jsonb({}),
+                ),
+            ).fetchone()
+            if inserted_source is not None:
+                connection.execute(
+                    """INSERT INTO docstore.audit_events
+                       (owner_id,id,entity_type,entity_id,event_type,after_revision,
+                        metadata_json,created_at,actor)
+                       VALUES (%s,%s,'document',%s,%s,%s,%s,%s,'local_user')""",
+                    (
+                        self._owner_id,
+                        str(uuid4()),
+                        document_id,
+                        "source_added_duplicate" if duplicate else "document_ingested",
+                        None if duplicate else 1,
+                        Jsonb({"source_kind": "local_upload", "sha256": blob.sha256}),
+                        moment,
+                    ),
+                )
+
+        document = self.get(document_id)
+        if document is None:
+            raise DocumentNotFound("The uploaded document could not be located")
+        document["duplicate"] = duplicate
+        return document
+
+
 def _json_value(value: Any, default: Any) -> Any:
     if value is None:
         return default
@@ -237,4 +395,4 @@ def _json_object(value: Any) -> dict[str, Any]:
     return decoded if isinstance(decoded, dict) else {}
 
 
-__all__ = ["PostgresDocumentReadRepository"]
+__all__ = ["PostgresDocumentReadRepository", "PostgresDocumentRepository"]

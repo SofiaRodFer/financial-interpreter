@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 from dotenv import dotenv_values
 
+from financial_interpreter.connectors.extraction.local_documents import ExtractionResult
+from financial_interpreter.infrastructure.file_store import StoredBlob
 from financial_interpreter.infrastructure.postgres.document_reads import (
     PostgresDocumentReadRepository,
+    PostgresDocumentRepository,
 )
 from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
 
@@ -15,19 +19,7 @@ pytestmark = pytest.mark.integration
 
 
 def test_document_read_repository_returns_only_owner_scoped_metadata():
-    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
-        pytest.skip(
-            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
-        )
-
-    env_file = os.environ.get("FINANCIAL_INTERPRETER_ENV_FILE", ".env.postgres-test")
-    dsn = os.environ.get("DOCUMENTS_POSTGRES_TEST_DSN") or dotenv_values(env_file).get(
-        "DOCUMENTS_POSTGRES_TEST_DSN"
-    )
-    if not dsn:
-        pytest.skip("DOCUMENTS_POSTGRES_TEST_DSN is not configured")
-
-    database = PostgresDatabase(dsn)
+    database = _documents_database()
     owner_a, owner_b = uuid4(), uuid4()
     document_id = f"fi-document-read-{uuid4().hex}"
     target_id = f"fi-document-target-{uuid4().hex}"
@@ -70,6 +62,117 @@ def test_document_read_repository_returns_only_owner_scoped_metadata():
     finally:
         for owner, record in zip((owner_a, owner_b), records):
             _remove_document(database, owner, document_id, target_id, record)
+
+
+def test_document_ingest_repository_is_idempotent_and_owner_scoped():
+    database = _documents_database()
+    owner_id, other_owner_id = uuid4(), uuid4()
+    digest = uuid4().hex * 2
+    blob = StoredBlob(
+        sha256=digest,
+        size_bytes=123,
+        detected_mime="application/pdf",
+        storage_key=f"synthetic/{digest}",
+        path=Path(f"/tmp/{digest}.pdf"),
+        created=True,
+    )
+    extraction = ExtractionResult(
+        status="succeeded",
+        fields=(
+            {"field_key": "document_type", "normalized_value": "bill"},
+            {"field_key": "category", "normalized_value": "Contas"},
+            {"field_key": "issuer.name", "normalized_value": "Energia sintética"},
+            {"field_key": "competence", "normalized_value": "2026-09"},
+            {"field_key": "amount", "normalized_value": "154.20"},
+        ),
+    )
+    repository = PostgresDocumentRepository(database, owner_id)
+    document_id = None
+    try:
+        first = repository.record_upload(blob, "conta-sintetica.pdf", extraction)
+        document_id = first["id"]
+        second = repository.record_upload(blob, "conta-sintetica.pdf", extraction)
+
+        assert first["duplicate"] is False
+        assert second["duplicate"] is True
+        assert second["id"] == first["id"]
+        assert second["source_count"] == 1
+        assert first["classification"]["category"] == "Contas"
+        assert first["classification"]["period"] == "2026-09"
+        assert first["classification"]["confirmed"] is False
+        assert first["extracted_fields"]
+        assert repository.summary() == {"total": 1, "pending": 1}
+        assert (
+            PostgresDocumentReadRepository(database, other_owner_id).get(document_id)
+            is None
+        )
+        with database.owner_transaction(owner_id) as connection:
+            assert (
+                connection.execute(
+                    """SELECT count(*) FROM docstore.audit_events
+                   WHERE entity_type='document' AND entity_id=%s""",
+                    (document_id,),
+                ).fetchone()[0]
+                == 1
+            )
+    finally:
+        if document_id is not None:
+            _remove_ingested_document(database, owner_id, document_id)
+    with database.owner_transaction(owner_id) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM docstore.document_blobs WHERE sha256=%s",
+                (digest,),
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def _documents_database() -> PostgresDatabase:
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+    env_file = os.environ.get("FINANCIAL_INTERPRETER_ENV_FILE", ".env.postgres-test")
+    dsn = os.environ.get("DOCUMENTS_POSTGRES_TEST_DSN") or dotenv_values(env_file).get(
+        "DOCUMENTS_POSTGRES_TEST_DSN"
+    )
+    if not dsn:
+        pytest.skip("DOCUMENTS_POSTGRES_TEST_DSN is not configured")
+    return PostgresDatabase(dsn)
+
+
+def _remove_ingested_document(database, owner_id, document_id):
+    with database.owner_transaction(owner_id) as connection:
+        blob_row = connection.execute(
+            """SELECT blob_id FROM docstore.documents
+               WHERE owner_id=%s AND id=%s""",
+            (owner_id, document_id),
+        ).fetchone()
+        if blob_row is None:
+            return
+        blob_id = blob_row[0]
+        for table in (
+            "document_sources",
+            "document_extractions",
+            "audit_events",
+            "document_revisions",
+        ):
+            entity_filter = (
+                "entity_id=%s" if table == "audit_events" else "document_id=%s"
+            )
+            connection.execute(
+                f"DELETE FROM docstore.{table} WHERE owner_id=%s AND {entity_filter}",
+                (owner_id, document_id),
+            )
+        connection.execute(
+            "DELETE FROM docstore.documents WHERE owner_id=%s AND id=%s",
+            (owner_id, document_id),
+        )
+        connection.execute(
+            "DELETE FROM docstore.document_blobs WHERE owner_id=%s AND id=%s",
+            (owner_id, blob_id),
+        )
 
 
 def _seed_document(database, owner_id, document_id, target_id, *, confirmed):
