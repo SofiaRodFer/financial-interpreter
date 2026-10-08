@@ -389,7 +389,30 @@ class DriveTestServiceTests(unittest.TestCase):
             self.assertTrue(client.trashed_synthetic)
             self.assertEqual(oauth.authorize_options[-1]["scopes"], [GOOGLE_DRIVE_FULL_SCOPE])
             self.assertEqual(oauth.authorize_options[-1]["token_key"], GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY)
+            self.assertTrue(oauth.allow_interactive[-1])
             self.assertEqual(secrets.get(GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY), '{"token":"synthetic"}')
+
+    def test_synthetic_file_test_reuses_existing_write_authorization_without_prompt(self):
+        with TemporaryDirectory() as directory:
+            client = _FakeClient()
+            service, _database, secrets, oauth = self._service(directory, client)
+            connect = service.start_connection(
+                expected_email="drive-test@example.com",
+                folder_reference="test-root",
+                expected_revision=0,
+            )
+            self.assertEqual(self._wait(service, connect["operation_id"])["status"], "succeeded")
+            secrets.set(GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY, '{"token":"existing"}')
+
+            operation = service.start_synthetic_file_test(
+                expected_revision=service.status()["revision"],
+                confirm_write_scope=True,
+                confirm_synthetic_file=True,
+            )
+            attempt = self._wait(service, operation["operation_id"])
+
+            self.assertEqual(attempt["status"], "succeeded")
+            self.assertFalse(oauth.allow_interactive[-1])
 
     def test_synthetic_file_test_requires_confirmations_and_folder_write_capability(self):
         with TemporaryDirectory() as directory:

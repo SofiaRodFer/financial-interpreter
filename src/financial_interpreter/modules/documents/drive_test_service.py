@@ -314,6 +314,9 @@ class DriveTestService:
             )
             token_json, client = self.oauth_provider.authorize(
                 self.credentials_file(),
+                allow_interactive=not bool(
+                    self.secrets.get(GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY)
+                ),
                 scopes=[GOOGLE_DRIVE_FULL_SCOPE],
                 token_key=GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY,
                 client_factory=GoogleDriveTestClient,
