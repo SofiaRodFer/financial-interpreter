@@ -105,3 +105,48 @@ def test_jpeg_dimensions_are_parsed_without_decoding_the_image(tmp_path):
     image.write_bytes(b"\xff\xd8\xff\xc0\x00\x07\x08" + struct.pack(">HH", 1600, 1200))
 
     assert tesseract_ocr._validate_raster_dimensions(image) == (1200, 1600)
+
+
+def test_native_pdf_is_read_without_starting_ocr(tmp_path, monkeypatch):
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=595, height=842)
+    font = DictionaryObject({NameObject('/Type'): NameObject('/Font'),
+                             NameObject('/Subtype'): NameObject('/Type1'),
+                             NameObject('/BaseFont'): NameObject('/Helvetica')})
+    page[NameObject('/Resources')] = DictionaryObject({NameObject('/Font'): DictionaryObject({
+        NameObject('/F1'): writer._add_object(font)})})
+    stream = DecodedStreamObject()
+    stream.set_data(b'BT /F1 12 Tf 30 700 Td (FATURA DE ENERGIA - TOTAL A PAGAR R$ 184,90) Tj ET')
+    page[NameObject('/Contents')] = writer._add_object(stream)
+    pdf = tmp_path / 'native.pdf'
+    writer.write(pdf)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError('A text PDF must not start an OCR subprocess')
+
+    monkeypatch.setattr(tesseract_ocr.subprocess, 'run', forbidden)
+    result = tesseract_ocr.extract_linux_document(pdf, 'application/pdf')
+    assert result.status == 'succeeded'
+    amount = next(field for field in result.fields if field['field_key'] == 'amount')
+    assert amount['normalized_value'] == '184.90'
+    assert amount['method'] == 'native_pdf'
+
+
+def test_pdf_releases_previous_raster_before_rendering_next_page(tmp_path, monkeypatch):
+    _install_fake_tools(monkeypatch)
+    original = tesseract_ocr.subprocess.run
+    seen = []
+
+    def bounded_run(args, **options):
+        if args[0].endswith('/pdftoppm'):
+            assert all(not path.exists() for path in seen)
+            seen.append(Path(args[-1] + '.png'))
+        return original(args, **options)
+
+    monkeypatch.setattr(tesseract_ocr.subprocess, 'run', bounded_run)
+    pages = tesseract_ocr.TesseractOCR().recognize_pdf_pages(tmp_path / 'synthetic.pdf', [1, 2])
+    assert set(pages) == {1, 2}
+    assert all(not path.exists() for path in seen)

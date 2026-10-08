@@ -126,6 +126,8 @@ class TesseractOCR:
                 output[page_number] = self._recognize_file(
                     image_path, page_number=page_number
                 )
+                # /tmp may be memory-backed: retain text, not every rasterized page.
+                image_path.unlink()
         return output
 
     def _recognize_file(self, path: Path, *, page_number: int) -> RecognizedPage:
