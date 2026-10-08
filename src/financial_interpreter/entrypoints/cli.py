@@ -236,7 +236,10 @@ def _run_drive_move_worker(parser: argparse.ArgumentParser) -> None:
         parser.error("DOCUMENT_WORKER_OWNER_ID precisa identificar o owner autenticado")
 
     secrets = OciVaultSecretReader()
-    database = PostgresDatabase(secrets.get(secret_ocid))
+    database = PostgresDatabase(
+        secrets.get(secret_ocid),
+        sslrootcert=os.getenv("POSTGRES_SSL_ROOT_CERT") or None,
+    )
     connections = PostgresDriveMoveConnectionProvider(database, secrets)
     worker_id = os.getenv("DOCUMENT_WORKER_ID", "").strip() or f"drive-{uuid4()}"
     worker = PostgresDriveMoveWorkerFactory(database, connections).create(
@@ -282,7 +285,10 @@ def _run_document_intake_worker(parser: argparse.ArgumentParser) -> None:
         or "document-staging",
     )
     secrets = OciVaultSecretReader()
-    database = PostgresDatabase(secrets.get(required["DOCUMENTS_DATABASE_SECRET_OCID"]))
+    database = PostgresDatabase(
+        secrets.get(required["DOCUMENTS_DATABASE_SECRET_OCID"]),
+        sslrootcert=os.getenv("POSTGRES_SSL_ROOT_CERT") or None,
+    )
     blob_stores = PostgresDriveBlobStoreFactory(database, secrets)
     document_services = PostgresDocumentServiceFactory(
         database,

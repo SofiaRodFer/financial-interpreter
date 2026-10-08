@@ -30,7 +30,7 @@ def test_hosted_worker_cli_reads_database_secret_and_starts_owner_scoped_worker(
             return "synthetic-postgres-dsn"
 
     class Database:
-        def __init__(self, dsn):
+        def __init__(self, dsn, *, sslrootcert=None):
             captured["dsn"] = dsn
 
     class Connections:
@@ -124,7 +124,7 @@ def test_document_intake_worker_uses_environment_selected_hosted_resources(
             return "synthetic-postgres-dsn"
 
     class Database:
-        def __init__(self, dsn):
+        def __init__(self, dsn, *, sslrootcert=None):
             captured["dsn"] = dsn
 
     class Staging:

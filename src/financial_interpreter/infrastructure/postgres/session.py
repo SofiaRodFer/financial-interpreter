@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
@@ -25,9 +26,15 @@ class PostgresDatabase:
     requests when the connection strategy later changes to a pool.
     """
 
-    __slots__ = ("__connect_timeout", "__connection_string")
+    __slots__ = ("__connect_timeout", "__connection_string", "__sslrootcert")
 
-    def __init__(self, connection_string: str, *, connect_timeout: int = 5) -> None:
+    def __init__(
+        self,
+        connection_string: str,
+        *,
+        connect_timeout: int = 5,
+        sslrootcert: str | None = None,
+    ) -> None:
         if not connection_string or not connection_string.strip():
             raise ValueError("A PostgreSQL connection string is required")
         if connect_timeout < 1:
@@ -54,6 +61,9 @@ class PostgresDatabase:
         if ssl_modes != ["verify-full"]:
             raise ValueError("PostgreSQL connections require sslmode=verify-full")
 
+        if sslrootcert and not Path(sslrootcert).is_file():
+            raise ValueError("O certificado CA PostgreSQL configurado não existe")
+        self.__sslrootcert = sslrootcert
         self.__connection_string = connection_string
         self.__connect_timeout = connect_timeout
 
@@ -83,6 +93,7 @@ class PostgresDatabase:
             connection = psycopg.connect(
                 self.__connection_string,
                 connect_timeout=self.__connect_timeout,
+                **({"sslrootcert": self.__sslrootcert} if self.__sslrootcert else {}),
             )
         except psycopg.Error:
             raise PostgresConnectionError(

@@ -86,10 +86,12 @@ def build_hosted_services(settings: Settings) -> HostedServices:
         )
         secrets = OciVaultSecretReader()
         finance = PostgresDatabase(
-            secrets.get(required["FINANCE_DATABASE_SECRET_OCID"])
+            secrets.get(required["FINANCE_DATABASE_SECRET_OCID"]),
+            sslrootcert=os.getenv("POSTGRES_SSL_ROOT_CERT") or None,
         )
         documents = PostgresDatabase(
-            secrets.get(required["DOCUMENTS_DATABASE_SECRET_OCID"])
+            secrets.get(required["DOCUMENTS_DATABASE_SECRET_OCID"]),
+            sslrootcert=os.getenv("POSTGRES_SSL_ROOT_CERT") or None,
         )
         return HostedServices(
             auth=auth,
