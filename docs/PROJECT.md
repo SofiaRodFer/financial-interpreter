@@ -64,9 +64,9 @@ bloquear composição e testes sintéticos independentes.
 | --- | --- |
 | Local financeiro/documental | Implementado; regressão isolada deve permanecer verde. Nenhuma base pessoal foi aberta nesta revisão. |
 | API hospedada | Composição implementada com dois bancos, Auth, intake, consulta/revisão, destinos, grupos e planos Drive. Testada com dependências sintéticas; ainda sem deploy real OCI. |
-| PostgreSQL | Adaptadores e migrations documentos v1–v8 / financeiro v1–v3. Ensaios reais anteriores nos dois projetos sintéticos constam no arquivo histórico; não foram repetidos nesta revisão. |
+| PostgreSQL | Adaptadores e migrations documentos v1–v8 / financeiro v1–v3. Históricos dos dois projetos conferidos via API oficial com PAT restrito; versões e checksums atuais, sem DDL. |
 | OCR/worker | Tesseract português + Poppler e worker implementados; falta execução Linux OCI real com amostras sintéticas e reinício/retry. |
-| Credenciais | Leitor/escritor Vault, suporte SDK a identidade de instância e perfil local explícito, transferência segura para dotenv. Bootstrap de perfil/token de gestão ainda precisa ser validado na conta real. |
+| Credenciais | Leitor/escritor Vault, suporte SDK a identidade de instância e perfil local explícito, transferência segura para dotenv. PAT de banco restrito criado sem expiração por pedido da usuária e verificado; acesso à Vault provado pelo Cloud Shell. Falta identidade da instância. |
 | UI/Auth/Google | UI documental com AuthGate/fila. Login real e OAuth servidor Drive/Sheets pendentes; a interface financeira legada ainda precisa consumir a sessão autenticada. |
 | Infra/recuperação | Pacote Linux e serviços API/intake/Drive preparados; execução real, IAM/bucket/TLS e backup/restore não estão demonstrados. Nenhum recurso pago autorizado por esta revisão. |
 
@@ -78,9 +78,9 @@ de outra aplicação. A arquitetura reutiliza código em teste/produção por co
 
 ## Próxima entrega e fila (substituir estado; não acrescentar diário)
 
-1. **Provar um fluxo documental privado hospedado.** Bootstrap de identidade de
-   desenvolvimento OCI e token Supabase restrito; resolver DSNs sem enfraquecer
-   runtime `fi_app`; validar Auth sintético. Configurar runtime/bucket/IAM/TLS após
+1. **Provar um fluxo documental privado hospedado.** Bootstrap Supabase e conexão
+   documental via Cloud Shell concluídos. Configurar identidade da instância e
+   segredo financeiro, validar Auth sintético. Configurar runtime/bucket/IAM/TLS após
    conferir custo. Ligar OAuth Drive de servidor com state/PKCE e armazenamento Vault.
    Aceite: login → upload sintético → recibo/job → OCR worker → revisão → Drive →
    repetição idempotente, sem depender de Mac. Registrar limites de cada prova real.
@@ -101,7 +101,7 @@ explícito. Falta de credencial não justifica outro commit contendo só o mesmo
 
 ## Evidência desta revisão
 
-Validação: **449 testes passaram; 34 integrações opt-in ignoradas**. TypeScript/Vite
+Validação: **457 testes passaram; 34 integrações opt-in ignoradas**. TypeScript/Vite
 compilou e as telas documental/financeira foram inspecionadas com dados sintéticos.
 Wheel instalado fora do checkout abriu as duas UIs, API de categorias e incluiu os
 11 SQLs PostgreSQL. Ruff passou nos módulos novos, CLI e adapters OCI alterados.
@@ -110,8 +110,12 @@ Wheel instalado fora do checkout abriu as duas UIs, API de categorias e incluiu 
 principal; `tests/test_hosted_bootstrap.py` exercita a composição via duas referências
 Vault e APIs protegidas, com provedor sintético. Nenhuma integração externa foi
 anunciada concluída com esses testes. Credenciais: consulta de presença confirmou
-PAT Supabase e perfil SDK OCI ausentes; dotenv existente está em modo 0600. O próximo
-passo externo é esse bootstrap único, seguido da prova privada descrita na fila.
-Pacote Linux contém apenas wheel/unidade/configuração pública; entrada hosted recusa
-modo local, não publica porta externa e oculta falhas de credenciais. A sessão OCI
-expirou; token Supabase restrito aos dois projetos está preparado para confirmação.
+PAT Supabase presente em dotenv 0600, sem expiração e limitado aos dois projetos.
+Conferência real: documentos v1–v8 e financeiro v1–v3, nomes/checksums compatíveis.
+Corrigida compatibilidade do migrador com nomes históricos terminados em `.sql`.
+OCI: sessão do console restabelecida; Cloud Shell leu a Vault e conectou ao banco
+DOCUMENTAL com TLS verify-full e fi_app, sem consultar dados financeiros. O segredo
+referia certificado inexistente no Linux; runtime agora aceita caminho de CA por
+configuração, e o pacote pode incluir essa CA pública. Nenhuma senha foi alterada.
+Pacote Linux preparado; não equivale a worker/servidor implantados. Próximo passo:
+provisionamento validado por custo, IAM da instância, staging, OAuth e prova completa.

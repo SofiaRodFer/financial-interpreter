@@ -128,7 +128,7 @@ class PostgresSchemaMigrator:
                 # transaction pooler and serialize the full migration batch.
                 connection.execute("SELECT pg_advisory_xact_lock(%s)", (lock_id,))
                 applied = _read_applied(connection, schema)
-                pending = _pending_migrations(migrations, applied)
+                pending = pending_migrations(migrations, applied)
                 if not apply or not pending:
                     return PostgresMigrationResult(
                         domain,
@@ -146,7 +146,7 @@ class PostgresSchemaMigrator:
                             " (version, name, sha256) VALUES (%s, %s, %s)",
                             (migration.version, migration.name, migration.sha256),
                         )
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - redact provider and credential details.
                         raise PostgresMigrationError(
                             f"Migração {migration.name} falhou; a rodada foi revertida"
                         ) from None
@@ -159,7 +159,7 @@ class PostgresSchemaMigrator:
             )
         except PostgresMigrationError:
             raise
-        except Exception:
+        except Exception:  # noqa: BLE001 - redact provider and credential details.
             raise PostgresMigrationError(
                 "Não foi possível consultar ou aplicar as migrações PostgreSQL"
             ) from None
@@ -195,7 +195,7 @@ def _read_applied(
     }
 
 
-def _pending_migrations(
+def pending_migrations(
     migrations: tuple[PostgresMigration, ...],
     applied: dict[int, tuple[str, str]],
 ) -> tuple[PostgresMigration, ...]:
@@ -205,9 +205,11 @@ def _pending_migrations(
     by_version = {migration.version: migration for migration in migrations}
     if versions and versions[-1] not in by_version:
         raise PostgresMigrationError("O banco contém migrações mais novas que o código")
+    # Early hosted setup stored full filenames; newer runs stored stems.
+    # Accept only those two exact spellings, retaining strict checksum checks.
     for version, (name, checksum) in applied.items():
         migration = by_version.get(version)
-        if migration is None or migration.name != name or migration.sha256 != checksum:
+        if migration is None or name not in {migration.name, migration.name + ".sql"} or migration.sha256 != checksum:
             raise PostgresMigrationError(
                 f"Checksum divergente na migração PostgreSQL {version:04d}"
             )
@@ -258,5 +260,6 @@ __all__ = [
     "PostgresMigrationResult",
     "PostgresSchemaMigrator",
     "load_migrations",
+    "pending_migrations",
     "validate_migration_dsn",
 ]
