@@ -602,6 +602,7 @@ def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
             ).create_target(
                 "account", "Conta sintética", f"Pasta {owner.hex[:8]}", "Contas"
             )
+            assert target["drive_configured"] is False
             target_ids.append((owner, target["id"]))
 
         document_id = f"fi-document-api-{uuid4().hex}"

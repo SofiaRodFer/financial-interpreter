@@ -35,10 +35,13 @@ class PostgresDocumentTargetRepository(DocumentTargetRepository):
             rows = connection.execute(
                 """SELECT t.id,t.target_kind,t.name,t.category,t.active,t.revision,
                           d.folder_label,d.version AS destination_version,d.period_layout,
-                          d.drive_connection_id,d.drive_base_folder_id
+                          c.id,d.drive_base_folder_id
                    FROM docstore.document_targets t
                    LEFT JOIN docstore.document_target_destinations d
                      ON d.owner_id=t.owner_id AND d.target_id=t.id AND d.is_current
+                   LEFT JOIN docstore.google_drive_connections c
+                     ON c.owner_id=d.owner_id AND c.id=d.drive_connection_id
+                    AND c.status='active'
                    WHERE t.owner_id=%s AND t.target_kind=%s
                    ORDER BY t.active DESC,lower(t.name),t.id""",
                 (self._owner_id, kind),
