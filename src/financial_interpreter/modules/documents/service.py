@@ -16,6 +16,7 @@ from .classification_service import (
     DOCUMENT_TYPES,
     DocumentClassificationService,
 )
+from .groups import DocumentGroupService
 from .repository import DocumentNotFound, DocumentRepository
 
 
@@ -30,12 +31,13 @@ class DocumentService:
         self.repository = repository
         self.blobs = blobs
         self.classification_service = DocumentClassificationService(repository)
+        self.group_service = DocumentGroupService(repository)
 
     def is_ready(self) -> bool:
         return self.repository.is_ready()
 
     def is_grouping_ready(self) -> bool:
-        return self.repository.is_grouping_ready()
+        return self.group_service.is_grouping_ready()
 
     def create_bill_payment_group(
         self,
@@ -45,7 +47,7 @@ class DocumentService:
         expected_primary_revision: int,
         expected_related_revision: int,
     ) -> dict[str, object]:
-        return self.repository.create_bill_payment_group(
+        return self.group_service.create_bill_payment_group(
             primary_document_id,
             related_document_id,
             expected_primary_revision=expected_primary_revision,
@@ -62,7 +64,7 @@ class DocumentService:
         expected_related_revision: int,
         expected_group_revision: int,
     ) -> dict[str, object]:
-        return self.repository.add_bill_payment_member(
+        return self.group_service.add_bill_payment_member(
             anchor_document_id,
             group_id,
             related_document_id,
@@ -79,7 +81,7 @@ class DocumentService:
         *,
         expected_group_revision: int,
     ) -> dict[str, object]:
-        return self.repository.remove_bill_payment_member(
+        return self.group_service.remove_bill_payment_member(
             anchor_document_id,
             group_id,
             related_document_id,

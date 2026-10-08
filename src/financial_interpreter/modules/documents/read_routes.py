@@ -17,6 +17,7 @@ def create_document_read_router(
     get_principal: Callable[[Request], AuthenticatedPrincipal],
     *,
     classification_enabled: bool = False,
+    grouping_enabled: bool = False,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/documents", tags=["document-reads"])
 
@@ -49,9 +50,13 @@ def create_document_read_router(
                 status_code=503,
                 detail="O acervo documental hospedado está indisponível.",
             ) from error
+        try:
+            grouping_ready = ready and grouping_enabled and service.is_grouping_ready()
+        except Exception:
+            grouping_ready = False
         return {
             "ready": ready,
-            "grouping_ready": False,
+            "grouping_ready": grouping_ready,
             "storage_mode": "hosted",
             "uploads_enabled": False,
             "classification_enabled": classification_enabled,

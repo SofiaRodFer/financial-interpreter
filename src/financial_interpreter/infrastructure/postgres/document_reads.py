@@ -50,7 +50,11 @@ class PostgresDocumentReadRepository:
         with self._database.owner_transaction(self._owner_id) as connection:
             return bool(
                 connection.execute(
-                    "SELECT to_regclass('docstore.document_groups') IS NOT NULL"
+                    """SELECT to_regclass('docstore.document_groups') IS NOT NULL
+                              AND to_regclass('docstore.document_group_members') IS NOT NULL
+                              AND to_regclass('docstore.document_revisions') IS NOT NULL
+                              AND to_regclass('docstore.idx_docstore_group_active_document') IS NOT NULL
+                              AND to_regclass('docstore.idx_docstore_group_active_bill') IS NOT NULL"""
                 ).fetchone()[0]
             )
 

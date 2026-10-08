@@ -35,6 +35,7 @@ from .modules.authentication import (
 from .modules.documents.classification_service_factory import (
     DocumentClassificationServiceFactory,
 )
+from .modules.documents.group_service_factory import DocumentGroupServiceFactory
 from .modules.documents.read_service_factory import DocumentReadServiceFactory
 from .modules.documents.service_factory import DocumentTargetServiceFactory
 from .modules.finance.account_alias import AccountAliasService
@@ -245,6 +246,7 @@ def create_app(
     document_target_service_factory: DocumentTargetServiceFactory | None = None,
     document_classification_service_factory: DocumentClassificationServiceFactory
     | None = None,
+    document_group_service_factory: DocumentGroupServiceFactory | None = None,
     document_read_service_factory: DocumentReadServiceFactory | None = None,
     auth_verifier: AccessTokenVerifier | None = None,
 ):
@@ -359,8 +361,16 @@ def create_app(
     has_request_scoped_documents = (
         document_target_service_factory is not None
         or document_classification_service_factory is not None
+        or document_group_service_factory is not None
         or document_read_service_factory is not None
     )
+    if (
+        document_group_service_factory is not None
+        or document_classification_service_factory is not None
+    ) and document_read_service_factory is None:
+        raise RuntimeError(
+            "Document write services require the request-scoped document read service"
+        )
     if has_request_scoped_documents and auth_verifier is None:
         raise RuntimeError(
             "A request-scoped document service requires authenticated middleware"
@@ -386,6 +396,7 @@ def create_app(
             or finance_service_factory is not None
             or document_target_service_factory is not None
             or document_classification_service_factory is not None
+            or document_group_service_factory is not None
             or document_read_service_factory is not None
         ):
             raise HTTPException(
@@ -1608,6 +1619,15 @@ def create_app(
                 get_authenticated_principal,
             )
         )
+    if document_group_service_factory is not None:
+        from .modules.documents.group_routes import create_document_group_router
+
+        app.include_router(
+            create_document_group_router(
+                document_group_service_factory,
+                get_authenticated_principal,
+            )
+        )
     if document_read_service_factory is not None:
         from .modules.documents.read_routes import create_document_read_router
 
@@ -1618,6 +1638,7 @@ def create_app(
                 classification_enabled=(
                     document_classification_service_factory is not None
                 ),
+                grouping_enabled=document_group_service_factory is not None,
             )
         )
     if document_classification_service_factory is not None:

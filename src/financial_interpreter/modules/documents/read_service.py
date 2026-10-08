@@ -10,6 +10,8 @@ from .errors import DocumentNotFound
 class DocumentReadRepository(Protocol):
     def is_ready(self) -> bool: ...
 
+    def is_grouping_ready(self) -> bool: ...
+
     def list(self, *, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]: ...
 
     def summary(self) -> dict[str, int]: ...
@@ -23,6 +25,9 @@ class DocumentReadService:
 
     def is_ready(self) -> bool:
         return self.repository.is_ready()
+
+    def is_grouping_ready(self) -> bool:
+        return self.repository.is_grouping_ready()
 
     def list_documents(self, *, limit: int = 100, offset: int = 0) -> dict[str, Any]:
         if limit < 1 or limit > 100 or offset < 0:

@@ -16,6 +16,9 @@ from financial_interpreter.infrastructure.file_store import StoredBlob
 from financial_interpreter.infrastructure.postgres.document_classification_factory import (
     PostgresDocumentClassificationServiceFactory,
 )
+from financial_interpreter.infrastructure.postgres.document_group_factory import (
+    PostgresDocumentGroupServiceFactory,
+)
 from financial_interpreter.infrastructure.postgres.document_read_factory import (
     PostgresDocumentReadServiceFactory,
 )
@@ -336,6 +339,241 @@ def test_document_target_service_uses_owner_scoped_versioned_postgres_repository
                     "DELETE FROM docstore.document_targets WHERE owner_id=%s AND id=%s",
                     (owner, target_id),
                 )
+
+
+def test_request_scoped_document_groups_are_owner_scoped_and_revisioned():
+    database = _documents_database()
+    owner_id, other_owner_id = uuid4(), uuid4()
+    target_id = str(uuid4())
+    bill_id = str(uuid4())
+    receipt_id = str(uuid4())
+    second_receipt_id = str(uuid4())
+    target_name = "Energia sintética"
+    now = "2026-10-08T12:00:00+00:00"
+    read_documents: list[tuple[object, str, str, dict]] = []
+    try:
+        with database.owner_transaction(owner_id) as connection:
+            connection.execute(
+                """INSERT INTO docstore.document_targets
+                   (owner_id,id,target_kind,name,category,created_at,updated_at)
+                   VALUES (%s,%s,'account',%s,'Contas',%s,%s)""",
+                (owner_id, target_id, target_name, now, now),
+            )
+        for document_id, document_type in (
+            (bill_id, "bill"),
+            (receipt_id, "payment_receipt"),
+            (second_receipt_id, "payment_receipt"),
+        ):
+            record = _seed_document(
+                database,
+                owner_id,
+                document_id,
+                target_id,
+                confirmed=True,
+                target_name=target_name,
+                category="Contas",
+                target_kind="account",
+                document_type=document_type,
+                period="2026-09",
+                insert_target=False,
+            )
+            read_documents.append((owner_id, document_id, target_id, record))
+    except Exception:
+        _remove_document_groups(
+            database, owner_id, (bill_id, receipt_id, second_receipt_id)
+        )
+        for _, document_id, document_target_id, record in read_documents:
+            _remove_document(
+                database, owner_id, document_id, document_target_id, record
+            )
+        with database.owner_transaction(owner_id) as connection:
+            connection.execute(
+                "DELETE FROM docstore.document_targets WHERE owner_id=%s AND id=%s",
+                (owner_id, target_id),
+            )
+        raise
+
+    owner_services = {
+        "synthetic-owner-token": AuthenticatedPrincipal(owner_id),
+        "synthetic-other-token": AuthenticatedPrincipal(other_owner_id),
+    }
+
+    class Verifier:
+        def verify(self, token):
+            if token not in owner_services:
+                raise ValueError("Invalid synthetic token")
+            return owner_services[token]
+
+    try:
+        with TemporaryDirectory(
+            prefix="financial-interpreter-doc-group-api-"
+        ) as app_root:
+            settings = Settings(
+                database_path=Path(app_root) / "finance.sqlite3",
+                documents_database_path=Path(app_root) / "documents.sqlite3",
+                documents_root=Path(app_root) / "document-blobs",
+            )
+            with patch(
+                "financial_interpreter.web.Settings.from_env", return_value=settings
+            ):
+                app = create_app(
+                    store=TransactionStore(settings.database_path),
+                    secret_store=MemorySecretStore(),
+                    auth_verifier=Verifier(),
+                    finance_service_factory=object(),
+                    document_classification_service_factory=(
+                        PostgresDocumentClassificationServiceFactory(database)
+                    ),
+                    document_group_service_factory=(
+                        PostgresDocumentGroupServiceFactory(database)
+                    ),
+                    document_read_service_factory=(
+                        PostgresDocumentReadServiceFactory(database)
+                    ),
+                )
+
+            owner_headers = {"Authorization": "Bearer synthetic-owner-token"}
+            other_headers = {"Authorization": "Bearer synthetic-other-token"}
+            with TestClient(app) as client:
+                status = client.get(
+                    "/api/documents/status", headers=owner_headers
+                ).json()
+                assert status["grouping_ready"] is True
+                assert (
+                    client.post(
+                        f"/api/documents/{bill_id}/payment-groups", json={}
+                    ).status_code
+                    == 401
+                )
+
+                group_response = client.post(
+                    f"/api/documents/{bill_id}/payment-groups",
+                    headers=owner_headers,
+                    json={
+                        "related_document_id": receipt_id,
+                        "expected_revision": 1,
+                        "related_expected_revision": 1,
+                        "confirm": True,
+                    },
+                )
+                assert group_response.status_code == 200, group_response.text
+                group = group_response.json()
+                assert group["revision"] == 1
+                assert {item["role"] for item in group["members"]} == {
+                    "bill",
+                    "payment_receipt",
+                }
+                group_id = group["id"]
+
+                conflicting_classification = client.patch(
+                    f"/api/documents/{bill_id}/classification",
+                    headers=owner_headers,
+                    json={
+                        "document_type": "bill",
+                        "category": "Contas",
+                        "target_name": target_name,
+                        "target_id": target_id,
+                        "period": "2026-10",
+                        "amount": "154,90",
+                        "expected_revision": 1,
+                    },
+                )
+                assert conflicting_classification.status_code == 409
+
+                added = client.post(
+                    f"/api/documents/{bill_id}/payment-groups/{group_id}/members",
+                    headers=owner_headers,
+                    json={
+                        "related_document_id": second_receipt_id,
+                        "expected_revision": 1,
+                        "related_expected_revision": 1,
+                        "expected_group_revision": 1,
+                        "confirm": True,
+                    },
+                )
+                assert added.status_code == 200, added.text
+                assert added.json()["revision"] == 2
+                assert len(added.json()["members"]) == 3
+
+                stale_group = client.post(
+                    f"/api/documents/{bill_id}/payment-groups/{group_id}/members",
+                    headers=owner_headers,
+                    json={
+                        "related_document_id": second_receipt_id,
+                        "expected_revision": 1,
+                        "related_expected_revision": 1,
+                        "expected_group_revision": 1,
+                        "confirm": True,
+                    },
+                )
+                assert stale_group.status_code == 409
+
+                removed = client.request(
+                    "DELETE",
+                    f"/api/documents/{bill_id}/payment-groups/{group_id}/members/{second_receipt_id}",
+                    headers=owner_headers,
+                    json={"expected_group_revision": 2},
+                )
+                assert removed.status_code == 200, removed.text
+                assert removed.json()["revision"] == 3
+                assert len(removed.json()["members"]) == 2
+
+                duplicate_membership = client.post(
+                    f"/api/documents/{bill_id}/payment-groups",
+                    headers=owner_headers,
+                    json={
+                        "related_document_id": second_receipt_id,
+                        "expected_revision": 1,
+                        "related_expected_revision": 1,
+                        "confirm": True,
+                    },
+                )
+                assert duplicate_membership.status_code == 409
+                cross_owner_group = client.post(
+                    f"/api/documents/{bill_id}/payment-groups",
+                    headers=other_headers,
+                    json={
+                        "related_document_id": receipt_id,
+                        "expected_revision": 1,
+                        "related_expected_revision": 1,
+                        "confirm": True,
+                    },
+                )
+                assert cross_owner_group.status_code == 404
+                assert (
+                    client.get(
+                        f"/api/documents/{bill_id}", headers=other_headers
+                    ).status_code
+                    == 404
+                )
+
+                with database.owner_transaction(owner_id) as connection:
+                    events = connection.execute(
+                        """SELECT event_type,before_revision,after_revision
+                           FROM docstore.audit_events
+                           WHERE owner_id=%s AND entity_type='document_group'
+                             AND entity_id=%s ORDER BY after_revision""",
+                        (owner_id, group_id),
+                    ).fetchall()
+                    removed_at = connection.execute(
+                        """SELECT removed_at FROM docstore.document_group_members
+                           WHERE owner_id=%s AND group_id=%s AND document_id=%s""",
+                        (owner_id, group_id, second_receipt_id),
+                    ).fetchone()[0]
+                assert [(row[0], row[1], row[2]) for row in events] == [
+                    ("bill_payment_group_created", 0, 1),
+                    ("bill_payment_member_added", 1, 2),
+                    ("bill_payment_member_removed", 2, 3),
+                ]
+                assert removed_at
+    finally:
+        _remove_document_groups(
+            database, owner_id, (bill_id, receipt_id, second_receipt_id)
+        )
+        for _, document_id, document_target_id, record in read_documents:
+            _remove_document(
+                database, owner_id, document_id, document_target_id, record
+            )
 
 
 def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
@@ -748,8 +986,47 @@ def _remove_ingested_document(database, owner_id, document_id):
         )
 
 
+def _remove_document_groups(database, owner_id, document_ids):
+    with database.owner_transaction(owner_id) as connection:
+        rows = connection.execute(
+            """SELECT DISTINCT group_id FROM docstore.document_group_members
+               WHERE owner_id=%s AND document_id=ANY(%s)""",
+            (owner_id, list(document_ids)),
+        ).fetchall()
+        group_ids = [row[0] for row in rows]
+        if not group_ids:
+            return
+        connection.execute(
+            """DELETE FROM docstore.audit_events
+               WHERE owner_id=%s AND entity_type='document_group'
+                 AND entity_id=ANY(%s)""",
+            (owner_id, group_ids),
+        )
+        connection.execute(
+            """DELETE FROM docstore.document_group_members
+               WHERE owner_id=%s AND group_id=ANY(%s)""",
+            (owner_id, group_ids),
+        )
+        connection.execute(
+            """DELETE FROM docstore.document_groups
+               WHERE owner_id=%s AND id=ANY(%s)""",
+            (owner_id, group_ids),
+        )
+
+
 def _seed_document(
-    database, owner_id, document_id, target_id, *, confirmed, target_name=None
+    database,
+    owner_id,
+    document_id,
+    target_id,
+    *,
+    confirmed,
+    target_name=None,
+    category=None,
+    target_kind=None,
+    document_type=None,
+    period=None,
+    insert_target=True,
 ):
     from uuid import UUID
 
@@ -761,19 +1038,19 @@ def _seed_document(
     extraction_id = f"fi-document-extraction-{uuid4().hex}"
     decision_id = f"fi-document-decision-{uuid4().hex}"
     approval_id = f"fi-document-approval-{uuid4().hex}"
-    category = "Contas" if not confirmed else "Notas fiscais"
-    target_kind = "account" if not confirmed else "subject"
+    category = category or ("Contas" if not confirmed else "Notas fiscais")
+    target_kind = target_kind or ("account" if category == "Contas" else "subject")
     target_name = target_name or (
         "Energia sintética" if not confirmed else "Fornecedor sintético"
     )
-    period = "2026-09" if not confirmed else "2026-08"
+    period = period or ("2026-09" if not confirmed else "2026-08")
     values = {
         "category": category,
-        "document_type": "bill" if not confirmed else "nfe",
+        "document_type": document_type or ("bill" if not confirmed else "nfe"),
         "target_id": target_id,
         "target_name": target_name,
-        "competence": period if not confirmed else "",
-        "organization_period": "" if not confirmed else period,
+        "competence": period if category == "Contas" else "",
+        "organization_period": "" if category == "Contas" else period,
         "amount": "154.20",
         "confirmed": confirmed,
     }
@@ -787,12 +1064,13 @@ def _seed_document(
                VALUES (%s,%s,%s,123,'application/pdf',%s,%s)""",
             (owner_id, blob_id, sha256, f"synthetic/{blob_id}", now),
         )
-        connection.execute(
-            """INSERT INTO docstore.document_targets
-               (owner_id,id,target_kind,name,category,created_at,updated_at)
-               VALUES (%s,%s,%s,%s,%s,%s,%s)""",
-            (owner_id, target_id, target_kind, target_name, category, now, now),
-        )
+        if insert_target:
+            connection.execute(
+                """INSERT INTO docstore.document_targets
+                   (owner_id,id,target_kind,name,category,created_at,updated_at)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                (owner_id, target_id, target_kind, target_name, category, now, now),
+            )
         connection.execute(
             """INSERT INTO docstore.documents
                (owner_id,id,blob_id,primary_original_name,current_revision,

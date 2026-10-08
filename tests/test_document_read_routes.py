@@ -15,6 +15,9 @@ class _ReadyRepository:
     def is_ready(self):
         return True
 
+    def is_grouping_ready(self):
+        return True
+
     def list(self, *, limit=50, offset=0):
         return []
 
@@ -30,9 +33,12 @@ class _Factory:
         return DocumentReadService(_ReadyRepository())
 
 
-@pytest.mark.parametrize("classification_enabled", [False, True])
-def test_document_status_only_enables_mounted_classification_api(
-    classification_enabled,
+@pytest.mark.parametrize(
+    "classification_enabled,grouping_enabled",
+    [(False, False), (True, False), (False, True), (True, True)],
+)
+def test_document_status_only_enables_mounted_write_capabilities(
+    classification_enabled, grouping_enabled
 ):
     app = FastAPI()
     app.include_router(
@@ -40,6 +46,7 @@ def test_document_status_only_enables_mounted_classification_api(
             _Factory(),
             lambda _: AuthenticatedPrincipal(owner_id=UUID(int=1)),
             classification_enabled=classification_enabled,
+            grouping_enabled=grouping_enabled,
         )
     )
 
@@ -48,3 +55,4 @@ def test_document_status_only_enables_mounted_classification_api(
 
     assert response.status_code == 200
     assert response.json()["classification_enabled"] is classification_enabled
+    assert response.json()["grouping_ready"] is grouping_enabled

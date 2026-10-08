@@ -26,6 +26,7 @@ from .errors import (
     DocumentSchemaUnavailable,
     InvalidDocumentGroup,
 )
+from .groups import validate_group_classifications, validate_group_metadata
 from .values import bill_payment_role, normalize_document_amount
 
 
@@ -368,7 +369,7 @@ class DocumentRepository:
                     raise InvalidDocumentGroup(
                         "Vincule uma fatura ou boleto a um comprovante de pagamento"
                     )
-                self._validate_group_classifications(primary, related)
+                validate_group_classifications(primary, related)
                 occupied = connection.execute(
                     """SELECT document_id FROM document_group_members
                        WHERE document_id IN (?,?) AND removed_at IS NULL""",
@@ -464,8 +465,8 @@ class DocumentRepository:
                         "A classificação do documento principal não permite vínculo"
                     )
                 group_metadata = dict(group)
-                self._validate_group_metadata(group_metadata, anchor)
-                self._validate_group_metadata(group_metadata, related)
+                validate_group_metadata(group_metadata, anchor)
+                validate_group_metadata(group_metadata, related)
                 has_active_bill = (
                     connection.execute(
                         """SELECT 1 FROM document_group_members
@@ -633,47 +634,6 @@ class DocumentRepository:
                 "Confirme a classificação como fatura, boleto ou comprovante de pagamento antes de vincular"
             )
         return {"id": document_id, "revision": revision, "values": values, "role": role}
-
-    @staticmethod
-    def _validate_group_classifications(
-        primary: dict[str, Any], related: dict[str, Any]
-    ) -> None:
-        if primary["role"] == related["role"]:
-            raise InvalidDocumentGroup(
-                "O grupo precisa de uma fatura ou boleto e um comprovante"
-            )
-        DocumentRepository._validate_group_metadata({}, primary)
-        DocumentRepository._validate_group_metadata({}, related)
-        bill = primary if primary["role"] == "bill" else related
-        receipt = related if bill is primary else primary
-        bill_target = bill["values"].get("target_id") or ""
-        receipt_target = receipt["values"].get("target_id") or ""
-        bill_period = bill["values"].get("competence") or ""
-        receipt_period = receipt["values"].get("competence") or ""
-        if bill_target and receipt_target and bill_target != receipt_target:
-            raise InvalidDocumentGroup("A conta recorrente dos documentos é diferente")
-        if bill_period and receipt_period and bill_period != receipt_period:
-            raise InvalidDocumentGroup("A competência dos documentos é diferente")
-
-    @staticmethod
-    def _validate_group_metadata(
-        group: dict[str, Any], document: dict[str, Any]
-    ) -> None:
-        values = document["values"]
-        if not values.get("confirmed") or values.get("category") != "Contas":
-            raise InvalidDocumentGroup(
-                "Confirme os dois documentos na categoria Contas antes de vinculá-los"
-            )
-        target_id = values.get("target_id") or None
-        competence = values.get("competence") or None
-        group_account = group.get("account_id")
-        group_competence = group.get("competence")
-        if group_account and target_id and group_account != target_id:
-            raise InvalidDocumentGroup(
-                "A conta recorrente é diferente da desta cobrança"
-            )
-        if group_competence and competence and group_competence != competence:
-            raise InvalidDocumentGroup("A competência é diferente da desta cobrança")
 
     @staticmethod
     def _insert_group_member(
