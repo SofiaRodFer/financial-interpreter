@@ -47,6 +47,10 @@ def test_hosted_boots_with_two_vault_references_and_protected_document_api(monke
             "/api/document-intakes/missing",
         ):
             assert client.get(path).status_code == 401
+        health = client.get("/healthz")
+        assert health.status_code == 200
+        assert health.json() == {"status": "ok"}
+        assert health.headers["cache-control"] == "no-store"
         config = client.get("/auth/client-config").json()
         assert config["required"] and config["configured"]
         assert client.get("/documents/").status_code == 200

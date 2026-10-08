@@ -409,6 +409,12 @@ def create_app(
     static_dir = Path(__file__).resolve().parents[1] / "static"
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
+    @app.get("/healthz", include_in_schema=False)
+    def liveness(response: Response):
+        """Process liveness only; never disclose data or claim dependency readiness."""
+        response.headers["Cache-Control"] = "no-store"
+        return {"status": "ok"}
+
     @app.get("/auth/client-config", include_in_schema=False)
     def auth_client_config(response: Response):
         """Expose only browser-safe Auth settings when the API requires a session."""

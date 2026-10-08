@@ -1,4 +1,4 @@
-.PHONY: test frontend check run desktop
+.PHONY: test frontend check run desktop hosted
 PYTHON := .venv/bin/python
 
 test:
@@ -14,3 +14,6 @@ run:
 
 desktop:
 	./packaging/build-macos.sh
+
+hosted:
+	./packaging/build-hosted.sh

@@ -68,7 +68,7 @@ bloquear composição e testes sintéticos independentes.
 | OCR/worker | Tesseract português + Poppler e worker implementados; falta execução Linux OCI real com amostras sintéticas e reinício/retry. |
 | Credenciais | Leitor/escritor Vault, suporte SDK a identidade de instância e perfil local explícito, transferência segura para dotenv. Bootstrap de perfil/token de gestão ainda precisa ser validado na conta real. |
 | UI/Auth/Google | UI documental com AuthGate/fila. Login real e OAuth servidor Drive/Sheets pendentes; a interface financeira legada ainda precisa consumir a sessão autenticada. |
-| Infra/recuperação | Recursos/runtime, IAM/bucket/TLS e backup/restore não estão demonstrados. Nenhum recurso pago autorizado por esta revisão. |
+| Infra/recuperação | Pacote Linux e serviços API/intake/Drive preparados; execução real, IAM/bucket/TLS e backup/restore não estão demonstrados. Nenhum recurso pago autorizado por esta revisão. |
 
 Projetos remotos registrados anteriormente: `fi-finance-synthetic` e
 `fi-documents-synthetic`, Free/São Paulo; somente dados sintéticos. Vault tem registro
@@ -101,7 +101,7 @@ explícito. Falta de credencial não justifica outro commit contendo só o mesmo
 
 ## Evidência desta revisão
 
-Validação: **443 testes passaram; 34 integrações opt-in ignoradas**. TypeScript/Vite
+Validação: **449 testes passaram; 34 integrações opt-in ignoradas**. TypeScript/Vite
 compilou e as telas documental/financeira foram inspecionadas com dados sintéticos.
 Wheel instalado fora do checkout abriu as duas UIs, API de categorias e incluiu os
 11 SQLs PostgreSQL. Ruff passou nos módulos novos, CLI e adapters OCI alterados.
@@ -112,3 +112,6 @@ Vault e APIs protegidas, com provedor sintético. Nenhuma integração externa f
 anunciada concluída com esses testes. Credenciais: consulta de presença confirmou
 PAT Supabase e perfil SDK OCI ausentes; dotenv existente está em modo 0600. O próximo
 passo externo é esse bootstrap único, seguido da prova privada descrita na fila.
+Pacote Linux contém apenas wheel/unidade/configuração pública; entrada hosted recusa
+modo local, não publica porta externa e oculta falhas de credenciais. A sessão OCI
+expirou; token Supabase restrito aos dois projetos está preparado para confirmação.
