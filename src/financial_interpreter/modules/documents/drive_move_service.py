@@ -37,12 +37,26 @@ class DriveMovePlanConflict(RuntimeError):
 
 
 @dataclass(frozen=True)
-class DriveMoveConnection:
+class ResolvedDriveMoveTarget:
+    target_id: str
+    category: str
+    folder_label: str
+    period_layout: str
     connection_id: str
     root_folder_id: str
     drive_resource: Any
 
     def __post_init__(self) -> None:
+        if not isinstance(self.target_id, str) or not re.fullmatch(
+            r"[A-Za-z0-9._:-]{1,128}", self.target_id
+        ):
+            raise ValueError("O destino lógico não é válido")
+        if self.category not in {"Contas", "Notas fiscais", "Outros"}:
+            raise ValueError("A categoria do destino não é válida")
+        if not isinstance(self.folder_label, str) or not self.folder_label.strip():
+            raise ValueError("O rótulo de pasta do destino não é válido")
+        if self.period_layout != "YYYY/MM":
+            raise ValueError("O formato de período do destino não é compatível")
         if not isinstance(self.connection_id, str) or not re.fullmatch(
             r"[A-Za-z0-9._:-]{1,128}", self.connection_id
         ):
@@ -57,7 +71,7 @@ class DriveMoveConnection:
 class DriveMoveConnectionProvider(Protocol):
     """Resolve a server-owned connection and root for this owner and target."""
 
-    def resolve(self, owner_id: UUID, target_id: str) -> DriveMoveConnection: ...
+    def resolve(self, owner_id: UUID, target_id: str) -> ResolvedDriveMoveTarget: ...
 
 
 class DriveMoveDocumentRepository(Protocol):
@@ -220,9 +234,18 @@ class DriveMovePlanService:
                 "Os metadados do arquivo não podem ser usados para arquivamento"
             ) from error
 
-        connection = self.connections.resolve(self.owner_id, target_id)
+        destination = self.connections.resolve(self.owner_id, target_id)
+        if (
+            destination.target_id != target_id
+            or destination.category != category
+            or destination.folder_label != folder_label
+            or destination.period_layout != target.get("period_layout")
+        ):
+            raise DriveMovePlanConflict(
+                "O destino mudou durante a criação da prévia; recarregue o documento"
+            )
         organizer = GoogleDriveFolderOrganizer(
-            connection.drive_resource, connection.root_folder_id
+            destination.drive_resource, destination.root_folder_id
         )
         try:
             source_metadata = organizer.verify_blob(blob)
@@ -264,8 +287,9 @@ class DriveMovePlanService:
             expires_at=moment + _PLAN_TTL,
             document_id=document_id,
             document_revision=expected_revision,
-            drive_connection_id=connection.connection_id,
-            root_folder_id=connection.root_folder_id,
+            target_id=target_id,
+            drive_connection_id=destination.connection_id,
+            root_folder_id=destination.root_folder_id,
             expected_source_folder_id=str(source_parents[0]),
             target_path=target_path,
             blob=blob,
@@ -330,11 +354,11 @@ def _timestamp(value: datetime) -> datetime:
 
 
 __all__ = [
-    "DriveMoveConnection",
     "DriveMoveConnectionProvider",
     "DriveMovePlanConflict",
     "DriveMovePlanNotFound",
     "DriveMovePlanPreview",
-    "DriveMovePlanningError",
     "DriveMovePlanService",
+    "DriveMovePlanningError",
+    "ResolvedDriveMoveTarget",
 ]

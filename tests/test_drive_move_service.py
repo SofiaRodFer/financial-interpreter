@@ -16,10 +16,10 @@ from financial_interpreter.modules.documents.drive_move_routes import (
     create_drive_move_plan_router,
 )
 from financial_interpreter.modules.documents.drive_move_service import (
-    DriveMoveConnection,
     DriveMovePlanConflict,
     DriveMovePlanningError,
     DriveMovePlanService,
+    ResolvedDriveMoveTarget,
 )
 
 _OWNER = UUID("8f32b534-5b45-465f-83fd-8a3f40d44f89")
@@ -127,7 +127,15 @@ class _Connections:
         self.drive = drive or _Drive()
 
     def resolve(self, _owner_id, _target_id):
-        return DriveMoveConnection("drive-test", _ROOT, self.drive)
+        return ResolvedDriveMoveTarget(
+            target_id="account-001",
+            category="Contas",
+            folder_label="Energia",
+            period_layout="YYYY/MM",
+            connection_id="drive-test",
+            root_folder_id=_ROOT,
+            drive_resource=self.drive,
+        )
 
 
 class _Plans:

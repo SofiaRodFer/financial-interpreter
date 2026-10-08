@@ -18,6 +18,9 @@ from .drive_move_jobs import ApprovedDriveMove
 _MAX_PLAN_AGE = timedelta(hours=24)
 _FILE_ID = re.compile(r"^[A-Za-z0-9_-]{1,256}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_YEAR = re.compile(r"^20\d{2}$")
+_MONTH = re.compile(r"^(0[1-9]|1[0-2])$")
+_CATEGORIES = {"Contas", "Notas fiscais", "Outros"}
 
 
 @dataclass(frozen=True)
@@ -31,6 +34,7 @@ class DriveMovePlanItem:
     expires_at: datetime
     document_id: str
     document_revision: int
+    target_id: str
     drive_connection_id: str
     root_folder_id: str
     expected_source_folder_id: str
@@ -52,6 +56,10 @@ class DriveMovePlanItem:
             or self.document_revision < 1
         ):
             raise ValueError("document_revision precisa ser positivo")
+        if not isinstance(self.target_id, str) or not re.fullmatch(
+            r"[A-Za-z0-9._:-]{1,128}", self.target_id
+        ):
+            raise ValueError("target_id é inválido")
         if not isinstance(self.drive_connection_id, str) or not re.fullmatch(
             r"[A-Za-z0-9._:-]{1,128}", self.drive_connection_id
         ):
@@ -66,7 +74,7 @@ class DriveMovePlanItem:
             "expected_source_folder_id",
             normalize_drive_folder_reference(self.expected_source_folder_id),
         )
-        object.__setattr__(self, "target_path", normalize_folder_path(self.target_path))
+        object.__setattr__(self, "target_path", _target_path(self.target_path))
         created_at = _timestamp(self.created_at)
         expires_at = _timestamp(self.expires_at)
         if expires_at <= created_at or expires_at - created_at > _MAX_PLAN_AGE:
@@ -77,7 +85,7 @@ class DriveMovePlanItem:
 
     def snapshot(self) -> dict[str, object]:
         return {
-            "schema_version": 1,
+            "schema_version": 2,
             "plan_id": self.plan_id,
             "plan_item_id": self.plan_item_id,
             "created_by": self.created_by,
@@ -85,6 +93,7 @@ class DriveMovePlanItem:
             "expires_at": self.expires_at.isoformat(timespec="seconds"),
             "document_id": self.document_id,
             "document_revision": self.document_revision,
+            "target_id": self.target_id,
             "drive_connection_id": self.drive_connection_id,
             "root_folder_id": self.root_folder_id,
             "expected_source_folder_id": self.expected_source_folder_id,
@@ -124,6 +133,7 @@ class DriveMovePlanItem:
             "expires_at",
             "document_id",
             "document_revision",
+            "target_id",
             "drive_connection_id",
             "root_folder_id",
             "expected_source_folder_id",
@@ -134,7 +144,7 @@ class DriveMovePlanItem:
         if (
             not isinstance(value, dict)
             or set(value) != expected
-            or value.get("schema_version") != 1
+            or value.get("schema_version") != 2
         ):
             raise ValueError("O snapshot persistido do plano não corresponde ao schema")
         blob_data = value.get("blob")
@@ -158,6 +168,7 @@ class DriveMovePlanItem:
             expires_at=_required_datetime(value, "expires_at"),
             document_id=_required_string(value, "document_id"),
             document_revision=_required_int(value, "document_revision"),
+            target_id=_required_string(value, "target_id"),
             drive_connection_id=_required_string(value, "drive_connection_id"),
             root_folder_id=_required_string(value, "root_folder_id"),
             expected_source_folder_id=_required_string(
@@ -192,6 +203,7 @@ class DriveMovePlanItem:
             and command.approved_at < self.expires_at
             and command.document_id == self.document_id
             and command.document_revision == self.document_revision
+            and command.target_id == self.target_id
             and command.drive_connection_id == self.drive_connection_id
             and command.root_folder_id == self.root_folder_id
             and command.expected_source_folder_id == self.expected_source_folder_id
@@ -221,6 +233,7 @@ class DriveMovePlanItem:
             approval_expires_at=approval_expires_at,
             document_id=self.document_id,
             document_revision=self.document_revision,
+            target_id=self.target_id,
             drive_connection_id=self.drive_connection_id,
             root_folder_id=self.root_folder_id,
             expected_source_folder_id=self.expected_source_folder_id,
@@ -237,6 +250,18 @@ def _blob_signature(blob: DriveStoredBlob) -> tuple[object, ...]:
         blob.detected_mime,
         blob.name,
     )
+
+
+def _target_path(segments: tuple[str, ...] | list[str]) -> tuple[str, ...]:
+    path = normalize_folder_path(segments)
+    if (
+        len(path) != 4
+        or path[0] not in _CATEGORIES
+        or not _YEAR.fullmatch(path[2])
+        or not _MONTH.fullmatch(path[3])
+    ):
+        raise ValueError("O destino precisa seguir Categoria/Pasta/AAAA/MM")
+    return path
 
 
 def _validate_blob(blob: DriveStoredBlob) -> None:

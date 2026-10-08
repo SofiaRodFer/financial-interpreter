@@ -229,6 +229,10 @@ def test_postgres_connection_provider_resolves_only_the_owner_target_configurati
             "google-subject-1",
             _SECRET_OCID,
             "test-root-1",
+            "target-1",
+            "Contas",
+            "Energia",
+            "YYYY/MM",
         )
     )
     secrets, clients = _Secrets(), _Clients()
@@ -246,6 +250,10 @@ def test_postgres_connection_provider_resolves_only_the_owner_target_configurati
     ]
     assert result.connection_id == "drive-connection-1"
     assert result.root_folder_id == "test-root-1"
+    assert result.target_id == "target-1"
+    assert result.category == "Contas"
+    assert result.folder_label == "Energia"
+    assert result.period_layout == "YYYY/MM"
     assert result.drive_resource is clients.resource
 
 

@@ -29,6 +29,9 @@ from ...infrastructure.worker import (
 _PLAN_HASH = re.compile(r"^[0-9a-f]{64}$")
 _CONNECTION_ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _BLOB_NAME = re.compile(r"^[^/\\\x00-\x1f\x7f]{1,255}$")
+_YEAR = re.compile(r"^20\d{2}$")
+_MONTH = re.compile(r"^(0[1-9]|1[0-2])$")
+_CATEGORIES = {"Contas", "Notas fiscais", "Outros"}
 _MAX_APPROVAL_AGE = timedelta(hours=24)
 
 
@@ -44,6 +47,7 @@ class ApprovedDriveMove:
     approval_expires_at: datetime
     document_id: str
     document_revision: int
+    target_id: str
     drive_connection_id: str
     root_folder_id: str
     expected_source_folder_id: str
@@ -65,6 +69,10 @@ class ApprovedDriveMove:
             or self.document_revision < 1
         ):
             raise ValueError("document_revision precisa ser positivo")
+        if not isinstance(self.target_id, str) or not re.fullmatch(
+            r"[A-Za-z0-9._:-]{1,128}", self.target_id
+        ):
+            raise ValueError("target_id é inválido")
         if not isinstance(
             self.drive_connection_id, str
         ) or not _CONNECTION_ID.fullmatch(self.drive_connection_id):
@@ -79,7 +87,7 @@ class ApprovedDriveMove:
             "expected_source_folder_id",
             normalize_drive_folder_reference(self.expected_source_folder_id),
         )
-        object.__setattr__(self, "target_path", normalize_folder_path(self.target_path))
+        object.__setattr__(self, "target_path", _target_path(self.target_path))
         approved_at = _timestamp(self.approved_at, "approved_at")
         expires_at = _timestamp(self.approval_expires_at, "approval_expires_at")
         if expires_at <= approved_at or expires_at - approved_at > _MAX_APPROVAL_AGE:
@@ -104,7 +112,7 @@ class ApprovedDriveMove:
 
     def _snapshot(self) -> dict[str, object]:
         return {
-            "schema_version": 1,
+            "schema_version": 2,
             "plan_id": self.plan_id,
             "plan_item_id": self.plan_item_id,
             "approval_id": self.approval_id,
@@ -115,6 +123,7 @@ class ApprovedDriveMove:
             ),
             "document_id": self.document_id,
             "document_revision": self.document_revision,
+            "target_id": self.target_id,
             "drive_connection_id": self.drive_connection_id,
             "root_folder_id": self.root_folder_id,
             "expected_source_folder_id": self.expected_source_folder_id,
@@ -145,6 +154,7 @@ class ApprovedDriveMove:
             "approval_expires_at",
             "document_id",
             "document_revision",
+            "target_id",
             "drive_connection_id",
             "root_folder_id",
             "expected_source_folder_id",
@@ -152,7 +162,7 @@ class ApprovedDriveMove:
             "blob",
             "plan_hash",
         }
-        if set(payload) != expected_keys or payload.get("schema_version") != 1:
+        if set(payload) != expected_keys or payload.get("schema_version") != 2:
             raise ValueError("O payload do plano não corresponde ao schema suportado")
         blob_payload = payload.get("blob")
         if not isinstance(blob_payload, dict) or set(blob_payload) != {
@@ -188,6 +198,7 @@ class ApprovedDriveMove:
             approval_expires_at=_required_datetime(payload, "approval_expires_at"),
             document_id=_required_string(payload, "document_id"),
             document_revision=_required_int(payload, "document_revision"),
+            target_id=_required_string(payload, "target_id"),
             drive_connection_id=_required_string(payload, "drive_connection_id"),
             root_folder_id=_required_string(payload, "root_folder_id"),
             expected_source_folder_id=_required_string(
@@ -216,8 +227,7 @@ class DriveMoveJobHandler:
         self,
         *,
         owner_id: UUID | str,
-        drive_resource_for_connection: Callable[[UUID, str], Any],
-        root_folder_for_connection: Callable[[UUID, str], str],
+        target_for_owner: Callable[[UUID, str], Any],
         approval_is_current: Callable[[UUID, ApprovedDriveMove], bool],
         authorize_write: Callable[[UUID, ApprovedDriveMove], bool],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -226,8 +236,7 @@ class DriveMoveJobHandler:
             self.owner_id = UUID(str(owner_id))
         except (AttributeError, TypeError, ValueError):
             raise ValueError("owner_id precisa ser um UUID válido") from None
-        self.drive_resource_for_connection = drive_resource_for_connection
-        self.root_folder_for_connection = root_folder_for_connection
+        self.target_for_owner = target_for_owner
         self.approval_is_current = approval_is_current
         self.authorize_write = authorize_write
         self.clock = clock
@@ -243,21 +252,23 @@ class DriveMoveJobHandler:
             raise PermanentJobError("drive_move_approval_missing_or_stale")
 
         try:
-            resolved_root = normalize_drive_folder_reference(
-                self.root_folder_for_connection(
-                    self.owner_id, command.drive_connection_id
-                )
-            )
-        except Exception:
+            target = self.target_for_owner(self.owner_id, command.target_id)
+            resolved_root = normalize_drive_folder_reference(target.root_folder_id)
+        except Exception:  # noqa: BLE001 - do not expose Vault/Google SDK details.
             raise PermanentJobError("drive_connection_or_root_unavailable") from None
+        if (
+            target.target_id != command.target_id
+            or target.connection_id != command.drive_connection_id
+            or target.category != command.target_path[0]
+            or target.folder_label != command.target_path[1]
+            or target.period_layout != "YYYY/MM"
+        ):
+            raise PermanentJobError("drive_target_changed_since_approval")
         if resolved_root != command.root_folder_id:
             raise PermanentJobError("drive_root_changed_since_approval")
 
         try:
-            drive = self.drive_resource_for_connection(
-                self.owner_id, command.drive_connection_id
-            )
-            organizer = GoogleDriveFolderOrganizer(drive, resolved_root)
+            organizer = GoogleDriveFolderOrganizer(target.drive_resource, resolved_root)
             destination = organizer.find_path(command.target_path)
             metadata = organizer.verify_blob(command.blob)
             current_parent = metadata["parents"][0]
@@ -306,6 +317,18 @@ def _validate_blob(blob: DriveStoredBlob) -> None:
         raise ValueError("O nome do blob é inválido")
     if blob.file_id != _file_id_from_storage_key(blob.storage_key):
         raise ValueError("O ID e a chave de armazenamento do blob divergem")
+
+
+def _target_path(segments: tuple[str, ...] | list[str]) -> tuple[str, ...]:
+    path = normalize_folder_path(segments)
+    if (
+        len(path) != 4
+        or path[0] not in _CATEGORIES
+        or not _YEAR.fullmatch(path[2])
+        or not _MONTH.fullmatch(path[3])
+    ):
+        raise ValueError("O destino precisa seguir Categoria/Pasta/AAAA/MM")
+    return path
 
 
 def _file_id_from_storage_key(storage_key: str) -> str:

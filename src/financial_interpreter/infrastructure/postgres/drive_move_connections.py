@@ -8,8 +8,8 @@ from uuid import UUID
 from ...connectors.google_drive_hosted import GoogleDriveHostedClientFactory
 from ...infrastructure.oci_vault import VaultSecretReader
 from ...modules.documents.drive_move_service import (
-    DriveMoveConnection,
     DriveMovePlanningError,
+    ResolvedDriveMoveTarget,
 )
 from .session import PostgresDatabase
 
@@ -37,7 +37,7 @@ class PostgresDriveMoveConnectionProvider:
         self._secrets = secrets
         self._clients = clients or GoogleDriveHostedClientFactory()
 
-    def resolve(self, owner_id: UUID, target_id: str) -> DriveMoveConnection:
+    def resolve(self, owner_id: UUID, target_id: str) -> ResolvedDriveMoveTarget:
         try:
             authenticated_owner = UUID(str(owner_id))
         except (AttributeError, TypeError, ValueError):
@@ -46,7 +46,8 @@ class PostgresDriveMoveConnectionProvider:
         with self._database.owner_transaction(authenticated_owner) as connection:
             row = connection.execute(
                 """SELECT c.id,c.google_email,c.google_subject_id,c.vault_secret_ocid,
-                          d.drive_base_folder_id
+                          d.drive_base_folder_id,t.id,t.category,d.folder_label,
+                          d.period_layout
                    FROM docstore.document_targets t
                    JOIN docstore.document_target_destinations d
                      ON d.owner_id=t.owner_id AND d.target_id=t.id AND d.is_current
@@ -64,7 +65,17 @@ class PostgresDriveMoveConnectionProvider:
                 "Este destino ainda não tem uma conexão Drive hospedada ativa"
             )
 
-        connection_id, email, subject_id, secret_ocid, root_folder_id = row
+        (
+            connection_id,
+            email,
+            subject_id,
+            secret_ocid,
+            root_folder_id,
+            resolved_target_id,
+            category,
+            folder_label,
+            period_layout,
+        ) = row
         try:
             token_json = self._secrets.get(secret_ocid)
             drive_resource = self._clients.create(
@@ -72,7 +83,11 @@ class PostgresDriveMoveConnectionProvider:
                 expected_email=email,
                 expected_subject_id=subject_id,
             )
-            return DriveMoveConnection(
+            return ResolvedDriveMoveTarget(
+                target_id=resolved_target_id,
+                category=category,
+                folder_label=folder_label,
+                period_layout=period_layout,
                 connection_id=connection_id,
                 root_folder_id=root_folder_id,
                 drive_resource=drive_resource,

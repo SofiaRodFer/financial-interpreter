@@ -30,6 +30,9 @@ from financial_interpreter.modules.documents.drive_move_jobs import (
     DriveMoveJobHandler,
 )
 from financial_interpreter.modules.documents.drive_move_plans import DriveMovePlanItem
+from financial_interpreter.modules.documents.drive_move_service import (
+    ResolvedDriveMoveTarget,
+)
 
 _OWNER = UUID("b5a77131-e056-477c-bc08-37b4ca810f48")
 _CONNECTION = "drive-test-connection"
@@ -153,6 +156,7 @@ def _command(
         approval_expires_at=expires_at,
         document_id=document_id,
         document_revision=3,
+        target_id="synthetic-account-001",
         drive_connection_id=_CONNECTION,
         root_folder_id=_ROOT,
         expected_source_folder_id=_ROOT,
@@ -194,8 +198,15 @@ def _handler(
 
     return DriveMoveJobHandler(
         owner_id=_OWNER,
-        drive_resource_for_connection=lambda owner, connection: drive,
-        root_folder_for_connection=lambda owner, connection: root,
+        target_for_owner=lambda owner, target_id: ResolvedDriveMoveTarget(
+            target_id=target_id,
+            category="Contas",
+            folder_label="Energia",
+            period_layout="YYYY/MM",
+            connection_id=_CONNECTION,
+            root_folder_id=root,
+            drive_resource=drive,
+        ),
         approval_is_current=approval_is_current,
         authorize_write=authorize_write,
         clock=lambda: _NOW,
@@ -245,6 +256,7 @@ def test_drive_move_plan_round_trip_is_immutable_and_owner_approved():
         expires_at=command.approval_expires_at,
         document_id=command.document_id,
         document_revision=command.document_revision,
+        target_id=command.target_id,
         drive_connection_id=command.drive_connection_id,
         root_folder_id=command.root_folder_id,
         expected_source_folder_id=command.expected_source_folder_id,
@@ -438,14 +450,51 @@ def test_worker_refuses_job_without_matching_persisted_approval():
         assert claimed is not None and claimed.id == job.id
         handler = DriveMoveJobHandler(
             owner_id=_OWNER,
-            drive_resource_for_connection=lambda owner, connection: drive,
-            root_folder_for_connection=lambda owner, connection: _ROOT,
+            target_for_owner=lambda owner, target_id: ResolvedDriveMoveTarget(
+                target_id=target_id,
+                category="Contas",
+                folder_label="Energia",
+                period_layout="YYYY/MM",
+                connection_id=_CONNECTION,
+                root_folder_id=_ROOT,
+                drive_resource=drive,
+            ),
             approval_is_current=lambda owner, command: False,
             authorize_write=lambda owner, command: False,
             clock=lambda: _NOW,
         )
 
         with pytest.raises(PermanentJobError, match="approval_missing_or_stale"):
+            handler(claimed, _Context())  # type: ignore[arg-type]
+
+        assert drive.files_resource.create_calls == []
+        assert drive.files_resource.update_calls == []
+
+
+def test_worker_refuses_changed_logical_target_before_drive_access():
+    with TemporaryDirectory() as directory:
+        store = _store(directory)
+        drive = _Drive()
+        job, _ = _enqueue(store, _command())
+        claimed = store.claim("test-worker", now=_NOW)
+        assert claimed is not None and claimed.id == job.id
+        handler = DriveMoveJobHandler(
+            owner_id=_OWNER,
+            target_for_owner=lambda owner, target_id: ResolvedDriveMoveTarget(
+                target_id=target_id,
+                category="Contas",
+                folder_label="Energia - antiga",
+                period_layout="YYYY/MM",
+                connection_id=_CONNECTION,
+                root_folder_id=_ROOT,
+                drive_resource=drive,
+            ),
+            approval_is_current=lambda owner, command: True,
+            authorize_write=lambda owner, command: True,
+            clock=lambda: _NOW,
+        )
+
+        with pytest.raises(PermanentJobError, match="target_changed"):
             handler(claimed, _Context())  # type: ignore[arg-type]
 
         assert drive.files_resource.create_calls == []
@@ -463,6 +512,22 @@ def test_job_payload_hash_detects_changes_before_any_drive_access():
 
         with pytest.raises(PermanentJobError, match="invalid_drive_move_plan"):
             _handler(drive)(bad_job, _Context())  # type: ignore[arg-type]
+
+        assert drive.files_resource.create_calls == []
+        assert drive.files_resource.update_calls == []
+
+
+def test_job_rejects_malformed_target_path_before_any_drive_access():
+    with TemporaryDirectory() as directory:
+        store = _store(directory)
+        drive = _Drive()
+        job, _ = _enqueue(store, _command())
+        malformed_payload = dict(job.payload)
+        malformed_payload["target_path"] = ["Contas", "Energia"]
+        malformed_job = replace(job, payload=malformed_payload)
+
+        with pytest.raises(PermanentJobError, match="invalid_drive_move_plan"):
+            _handler(drive)(malformed_job, _Context())  # type: ignore[arg-type]
 
         assert drive.files_resource.create_calls == []
         assert drive.files_resource.update_calls == []
