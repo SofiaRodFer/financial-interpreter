@@ -355,6 +355,13 @@ def create_app(
             raise HTTPException(status_code=401, detail="Not authenticated")
         return principal
 
+    def require_local_runtime(feature: str) -> None:
+        if finance_service_factory is not None:
+            raise HTTPException(
+                status_code=503,
+                detail=f"{feature} ainda depende da configuração local do aplicativo",
+            )
+
     store = store or TransactionStore(base_settings.database_path)
     if finance_service_factory is None and transaction_listing_service is None:
         transaction_listing_service = TransactionListingService(store, category_catalog)
@@ -552,10 +559,12 @@ def create_app(
 
     @app.get("/api/settings")
     def get_settings():
+        require_local_runtime("Configurações de integrações")
         return settings_management_service.payload()
 
     @app.put("/api/settings")
     def update_settings(request: SettingsUpdate):
+        require_local_runtime("Configurações de integrações")
         nonlocal settings
         try:
             settings = settings_management_service.update(
@@ -585,6 +594,7 @@ def create_app(
 
     @app.post("/api/backup")
     def create_database_backup():
+        require_local_runtime("Backup SQLite")
         try:
             backup_path = store.create_backup()
         except Exception as exc:
@@ -617,6 +627,7 @@ def create_app(
 
     @app.post("/api/settings/test")
     async def test_connections(request: ConnectionTestRequest):
+        require_local_runtime("Teste de integrações")
         try:
             return await settings_connection_test_service.test(
                 request.service,
@@ -631,6 +642,7 @@ def create_app(
 
     @app.post("/api/settings/google/reauthorize")
     def reauthorize_google():
+        require_local_runtime("Reautorização do Google Sheets")
         try:
             return google_sheets_reauthorization_service.reauthorize(sheets_client)
         except GoogleSheetsNotConfigured as exc:
@@ -1135,6 +1147,7 @@ def create_app(
 
     @app.post("/api/import/bradesco")
     def import_bradesco(password: str | None = Form(default=None)):
+        require_local_runtime("Importação de PDFs da pasta local docs-local")
         pdfs = sorted(Path("docs-local").glob("*.pdf"))
         if not pdfs:
             return {"status": "not_found", "count": 0, "message": "Nenhum PDF do Bradesco foi encontrado em docs-local"}

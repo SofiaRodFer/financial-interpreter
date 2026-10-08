@@ -55,6 +55,44 @@ class WebApplicationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "request-scoped PostgreSQL composition"):
                 create_app(secret_store=MemorySecretStore())
 
+    def test_request_scoped_factory_disables_local_only_api_operations(self):
+        class Verifier:
+            def verify(self, _token):
+                return AuthenticatedPrincipal(
+                    owner_id=UUID("a0a1a2a3-a4a5-46a7-88a9-000000000001")
+                )
+
+        with TemporaryDirectory() as directory:
+            settings = Settings(database_path=Path(directory) / "synthetic.sqlite3")
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = create_app(
+                    store=TransactionStore(settings.database_path),
+                    secret_store=MemorySecretStore(),
+                    auth_verifier=Verifier(),
+                    finance_service_factory=object(),
+                )
+
+        endpoints = {
+            (route.path, method): route.endpoint
+            for route in app.routes
+            if hasattr(route, "endpoint")
+            for method in route.methods or ()
+        }
+        cases = {
+            ("/api/settings", "GET"): (),
+            ("/api/settings", "PUT"): (SimpleNamespace(values={}, secrets={}),),
+            ("/api/backup", "POST"): (),
+            ("/api/settings/test", "POST"): (SimpleNamespace(service="all"),),
+            ("/api/settings/google/reauthorize", "POST"): (),
+            ("/api/import/bradesco", "POST"): (),
+        }
+        for route, arguments in cases.items():
+            with self.subTest(route=route), self.assertRaises(HTTPException) as raised:
+                result = endpoints[route](*arguments)
+                if asyncio.iscoroutine(result):
+                    asyncio.run(result)
+            self.assertEqual(raised.exception.status_code, 503)
+
     def test_transaction_listing_composes_service_from_authenticated_owner(self):
         class EmptyListingService:
             def list_transactions(self, *_args, **_kwargs):
