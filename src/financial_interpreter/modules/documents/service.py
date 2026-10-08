@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import shutil
+import tempfile
 import unicodedata
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
 from ...connectors.extraction.local_documents import extract_local_document
 from ...infrastructure.file_store import (
     BlobIntegrityError,
-    DocumentBlobStore,
+    DocumentBlobStorePort,
 )
 from .classification_service import (
     DOCUMENT_CATEGORIES,
@@ -21,12 +25,12 @@ from .repository import DocumentNotFound, DocumentRepository
 
 
 class DocumentFileUnavailable(RuntimeError):
-    """O registro do documento existe, mas os bytes locais não estão íntegros."""
+    """O registro do documento existe, mas os bytes não estão íntegros/disponíveis."""
 
 
 class DocumentService:
     def __init__(
-        self, repository: DocumentRepository, blobs: DocumentBlobStore
+        self, repository: DocumentRepository, blobs: DocumentBlobStorePort
     ) -> None:
         self.repository = repository
         self.blobs = blobs
@@ -109,7 +113,11 @@ class DocumentService:
     ) -> dict[str, object]:
         blob = self.blobs.put(source)
         safe_name = _safe_filename(original_name, blob.detected_mime)
-        extraction = extract_local_document(blob.path, blob.detected_mime)
+        verified_stream = self.blobs.open_verified(
+            blob.storage_key, blob.sha256, blob.size_bytes
+        )
+        with _materialize_stream(verified_stream, blob.detected_mime) as source_path:
+            extraction = extract_local_document(source_path, blob.detected_mime)
         item = self.repository.record_upload(blob, safe_name, extraction)
         item.pop("storage_key", None)
         return item
@@ -139,29 +147,26 @@ class DocumentService:
             rule_suggestion=rule_suggestion,
         )
 
-    def content(self, document_id: str) -> tuple[Path, str, str]:
+    def content(self, document_id: str) -> tuple[BinaryIO, str, str, int]:
         item = self.repository.get(document_id)
         if item is None:
             raise DocumentNotFound(document_id)
         storage_key = str(item["storage_key"])
         digest = str(item["sha256"])
         size = int(item["size_bytes"])
-        if not self.blobs.verify(storage_key, digest, size):
-            raise DocumentFileUnavailable(
-                "Os bytes guardados não passaram pela verificação de integridade"
-            )
         try:
-            path = self.blobs.resolve_path(storage_key)
+            source = self.blobs.open_verified(storage_key, digest, size)
         except BlobIntegrityError as error:
             raise DocumentFileUnavailable(
-                "O arquivo local não pode ser aberto"
+                "O arquivo não pode ser aberto ou não passou pela verificação de integridade"
             ) from error
-        return path, str(item["mime_type"]), str(item["name"])
+        return source, str(item["mime_type"]), str(item["name"]), size
 
     def extract_source_text(self, document_id: str) -> dict[str, str]:
         """Releitura local sob demanda; texto bruto nunca é persistido no SQLite."""
-        path, mime_type, _ = self.content(document_id)
-        extraction = extract_local_document(path, mime_type)
+        source, mime_type, _, _ = self.content(document_id)
+        with _materialize_stream(source, mime_type) as source_path:
+            extraction = extract_local_document(source_path, mime_type)
         if not extraction.source_text.strip():
             raise ValueError(
                 "Este arquivo não tem texto local suficiente para um perfil por rótulo"
@@ -193,6 +198,29 @@ def _safe_filename(value: str | None, mime_type: str) -> str:
         "image/jpeg": ".jpg",
     }.get(mime_type, ".bin")
     return f"documento{suffix}"
+
+
+@contextmanager
+def _materialize_stream(source: BinaryIO, mime_type: str) -> Iterator[Path]:
+    """Materializa bytes verificados só enquanto os extratores locais precisam de Path."""
+    suffix = {
+        "application/pdf": ".pdf",
+        "application/xml": ".xml",
+        "image/png": ".png",
+        "image/jpeg": ".jpg",
+    }.get(mime_type, ".bin")
+    try:
+        with tempfile.TemporaryDirectory(
+            prefix="financial-interpreter-document-"
+        ) as directory:
+            path = Path(directory) / f"content{suffix}"
+            with path.open("xb") as destination:
+                shutil.copyfileobj(source, destination, length=64 * 1024)
+                destination.flush()
+            path.chmod(0o600)
+            yield path
+    finally:
+        source.close()
 
 
 __all__ = [

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from typing import BinaryIO
 from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 try:
@@ -241,14 +242,14 @@ def create_documents_router(
     def document_content(document_id: str):
         require_ready()
         try:
-            path, mime_type, filename = service.content(document_id)
+            source, mime_type, filename, size_bytes = service.content(document_id)
         except DocumentNotFound as error:
             raise HTTPException(
                 status_code=404, detail="Documento não encontrado"
             ) from error
         except DocumentFileUnavailable as error:
             raise HTTPException(
-                status_code=410, detail="Arquivo local indisponível ou corrompido"
+                status_code=410, detail="Arquivo indisponível ou corrompido"
             ) from error
         disposition = (
             "inline"
@@ -258,13 +259,14 @@ def create_documents_router(
         content_disposition = (
             f"{disposition}; filename*=UTF-8''{quote(filename, safe='')}"
         )
-        return FileResponse(
-            path,
+        return StreamingResponse(
+            _stream_blob(source),
             media_type=mime_type,
             headers={
                 "Content-Disposition": content_disposition,
                 "X-Content-Type-Options": "nosniff",
                 "Cache-Control": "private, no-store",
+                "Content-Length": str(size_bytes),
             },
         )
 
@@ -276,7 +278,7 @@ def create_documents_router(
         except DocumentNotFound as error:
             raise HTTPException(status_code=404, detail="Documento não encontrado") from error
         except DocumentFileUnavailable as error:
-            raise HTTPException(status_code=410, detail="Arquivo local indisponível ou corrompido") from error
+            raise HTTPException(status_code=410, detail="Arquivo indisponível ou corrompido") from error
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
 
@@ -354,6 +356,14 @@ def _safe_upload_error(error: BlobStoreError) -> str:
     if "Formato não suportado" in message or "não é um formato" in message:
         return "unsupported_format"
     return "file_rejected"
+
+
+def _stream_blob(source: BinaryIO) -> Iterator[bytes]:
+    try:
+        while chunk := source.read(64 * 1024):
+            yield chunk
+    finally:
+        source.close()
 
 
 __all__ = ["ClassificationUpdate", "create_documents_router"]

@@ -8,7 +8,7 @@ import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Protocol
 
 DEFAULT_MAX_BYTES = 20_000_000
 _CHUNK_SIZE = 64 * 1024
@@ -39,6 +39,25 @@ class StoredBlob:
     storage_key: str
     path: Path
     created: bool
+
+
+class BlobReference(Protocol):
+    """Metadados persistidos pelo ledger sem impor um caminho de filesystem."""
+
+    sha256: str
+    size_bytes: int
+    detected_mime: str
+    storage_key: str
+
+
+class DocumentBlobStorePort(Protocol):
+    """Contrato mínimo para salvar e reabrir bytes fora do repositório SQL."""
+
+    def put(self, source: BinaryIO) -> BlobReference: ...
+
+    def open_verified(
+        self, storage_key: str, expected_sha256: str, expected_size: int
+    ) -> BinaryIO: ...
 
 
 def detect_supported_mime(prefix: bytes) -> str:
@@ -149,6 +168,16 @@ class DocumentBlobStore:
             raise BlobIntegrityError("O blob não existe ou não é um arquivo regular")
         return path.open("rb")
 
+    def open_verified(
+        self, storage_key: str, expected_sha256: str, expected_size: int
+    ) -> BinaryIO:
+        """Confere o conteúdo persistido antes de entregá-lo ao consumidor."""
+        if not self.verify(storage_key, expected_sha256, expected_size):
+            raise BlobIntegrityError(
+                "Os bytes guardados não passaram pela verificação de integridade"
+            )
+        return self.open(storage_key)
+
     def resolve_path(self, storage_key: str) -> Path:
         """Resolve uma chave apenas se o alvo for um arquivo regular existente."""
         path = self._resolve_key(storage_key)
@@ -212,9 +241,11 @@ def _fsync_directory(directory: Path) -> None:
 
 __all__ = [
     "BlobIntegrityError",
+    "BlobReference",
     "BlobStoreError",
     "BlobTooLarge",
     "DocumentBlobStore",
+    "DocumentBlobStorePort",
     "StoredBlob",
     "UnsupportedBlob",
     "detect_supported_mime",

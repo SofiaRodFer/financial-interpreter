@@ -13,7 +13,7 @@ from ...connectors.extraction.local_documents import (
     ExtractionResult,
     suggested_values,
 )
-from ...infrastructure.file_store import StoredBlob
+from ...infrastructure.file_store import BlobReference
 from ...modules.documents.decision_payload import classification_decision_payload
 from ...modules.documents.errors import (
     DocumentNotFound,
@@ -248,7 +248,7 @@ class PostgresDocumentRepository(PostgresDocumentReadRepository):
 
     def record_upload(
         self,
-        blob: StoredBlob,
+        blob: BlobReference,
         original_name: str,
         extraction: ExtractionResult,
     ) -> dict[str, Any]:

@@ -16,7 +16,7 @@ from ...connectors.extraction.local_documents import (
     suggested_values,
 )
 from ...infrastructure.database import DocumentsDatabase
-from ...infrastructure.file_store import StoredBlob
+from ...infrastructure.file_store import BlobReference
 from .decision_payload import classification_decision_payload
 from .errors import (
     DocumentGroupConflict,
@@ -85,7 +85,7 @@ class DocumentRepository:
 
     def record_upload(
         self,
-        blob: StoredBlob,
+        blob: BlobReference,
         original_name: str,
         extraction: ExtractionResult,
     ) -> dict[str, Any]:

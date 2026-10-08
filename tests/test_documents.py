@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 from financial_interpreter.config import Settings
 from financial_interpreter.connectors.extraction import macos_vision
@@ -158,6 +159,19 @@ class DocumentFoundationTests(unittest.TestCase):
             app = FastAPI()
             router = create_documents_router(service)
             app.include_router(router)
+            with TestClient(app) as client:
+                content = client.get(f"/api/documents/{first['id']}/content")
+                self.assertEqual(content.status_code, 200)
+                self.assertEqual(content.content, NFE_XML)
+                self.assertEqual(content.headers["content-length"], str(len(NFE_XML)))
+                self.assertEqual(content.headers["x-content-type-options"], "nosniff")
+                self.assertEqual(content.headers["cache-control"], "private, no-store")
+
+                stored = DocumentRepository(database).get(first["id"])
+                blobs.resolve_path(stored["storage_key"]).write_bytes(b"corrupted")
+                unavailable = client.get(f"/api/documents/{first['id']}/content")
+                self.assertEqual(unavailable.status_code, 410)
+
             classification_endpoint = next(
                 route.endpoint
                 for route in router.routes
