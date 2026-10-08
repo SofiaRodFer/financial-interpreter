@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -11,7 +12,10 @@ from uuid import uuid4
 import pytest
 from dotenv import dotenv_values
 
-from financial_interpreter.connectors.google_drive_blob_store import DriveStoredBlob
+from financial_interpreter.connectors.google_drive_blob_store import (
+    _BLOB_HASH_PROPERTY,
+    DriveStoredBlob,
+)
 from financial_interpreter.infrastructure.job_store import (
     JobIdempotencyConflict,
 )
@@ -22,6 +26,9 @@ from financial_interpreter.infrastructure.postgres.drive_move_approvals import (
 from financial_interpreter.infrastructure.postgres.drive_move_plans import (
     PostgresDriveMovePlanStore,
 )
+from financial_interpreter.infrastructure.postgres.drive_move_worker import (
+    PostgresDriveMoveWorkerFactory,
+)
 from financial_interpreter.infrastructure.postgres.job_store import PostgresJobStore
 from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
 from financial_interpreter.infrastructure.worker import PersistedJobWorker
@@ -29,8 +36,92 @@ from financial_interpreter.modules.documents.drive_move_jobs import (
     ApprovedDriveMove,
 )
 from financial_interpreter.modules.documents.drive_move_plans import DriveMovePlanItem
+from financial_interpreter.modules.documents.drive_move_service import (
+    ResolvedDriveMoveTarget,
+)
 
 pytestmark = pytest.mark.integration
+
+
+class _SyntheticRequest:
+    def __init__(self, response):
+        self.response = response
+
+    def execute(self):
+        return dict(self.response) if isinstance(self.response, dict) else self.response
+
+
+class _SyntheticDriveFiles:
+    def __init__(self, root_id, blob):
+        self.items = {
+            root_id: {
+                "id": root_id,
+                "name": "Synthetic test root",
+                "mimeType": "application/vnd.google-apps.folder",
+                "parents": [],
+                "capabilities": {"canAddChildren": True},
+                "trashed": False,
+            },
+            blob.file_id: {
+                "id": blob.file_id,
+                "name": blob.name,
+                "mimeType": blob.detected_mime,
+                "parents": [root_id],
+                "size": str(blob.size_bytes),
+                "appProperties": {_BLOB_HASH_PROPERTY: blob.sha256},
+                "capabilities": {"canMoveItemWithinDrive": True},
+                "trashed": False,
+            },
+        }
+        self.created_folders = []
+        self.updates = []
+
+    def get(self, **kwargs):
+        return _SyntheticRequest(self.items[kwargs["fileId"]])
+
+    def list(self, **kwargs):
+        parent_match = re.search(r"'([^']+)' in parents", kwargs["q"])
+        name_match = re.search(r"name = '((?:\\'|[^'])*)'", kwargs["q"])
+        parent_id = parent_match.group(1) if parent_match else None
+        name = name_match.group(1).replace("\\'", "'") if name_match else None
+        folders = [
+            item
+            for item in self.items.values()
+            if item.get("parents") == [parent_id]
+            and item.get("name") == name
+            and item.get("mimeType") == "application/vnd.google-apps.folder"
+            and item.get("trashed") is not True
+        ]
+        return _SyntheticRequest({"files": folders})
+
+    def create(self, **kwargs):
+        self.created_folders.append(kwargs)
+        folder_id = f"synthetic-destination-{len(self.created_folders)}"
+        folder = {
+            "id": folder_id,
+            **kwargs["body"],
+            "capabilities": {"canAddChildren": True},
+            "trashed": False,
+        }
+        self.items[folder_id] = folder
+        return _SyntheticRequest(folder)
+
+    def update(self, **kwargs):
+        self.updates.append(kwargs)
+        item = self.items[kwargs["fileId"]]
+        if kwargs.get("addParents"):
+            item["parents"] = [kwargs["addParents"]]
+        if kwargs.get("body"):
+            item.update(kwargs["body"])
+        return _SyntheticRequest(item)
+
+
+class _SyntheticDrive:
+    def __init__(self, root_id, blob):
+        self.files_resource = _SyntheticDriveFiles(root_id, blob)
+
+    def files(self):
+        return self.files_resource
 
 
 def _documents_database() -> PostgresDatabase:
@@ -365,26 +456,35 @@ def test_postgres_document_job_store_lifecycle_is_owner_scoped_and_concurrent():
                    )""",
                 (owner_id, drive_move.approval_id),
             ).fetchone()[0]
-        restored_snapshots: list[str] = []
+        synthetic_drive = _SyntheticDrive(drive_move.root_folder_id, drive_move.blob)
 
-        def validate_drive_snapshot(job, context) -> None:
-            restored = ApprovedDriveMove.from_job(job)
-            assert restored == drive_move
-            assert approvals.is_current(restored, now=now)
-            context.assert_lease()
-            restored_snapshots.append(restored.plan_hash)
+        class SyntheticConnections:
+            def resolve(self, requested_owner, target_id):
+                assert requested_owner == owner_id
+                assert target_id == drive_move.target_id
+                return ResolvedDriveMoveTarget(
+                    target_id=target_id,
+                    category="Contas",
+                    folder_label="Energia",
+                    period_layout="YYYY/MM",
+                    connection_id=drive_move.drive_connection_id,
+                    root_folder_id=drive_move.root_folder_id,
+                    drive_resource=synthetic_drive,
+                )
 
-        drive_worker = PersistedJobWorker(
-            store,
-            {"execute_plan": validate_drive_snapshot},
+        drive_worker = PostgresDriveMoveWorkerFactory(
+            database, SyntheticConnections(), clock=lambda: now
+        ).create(
+            owner_id,
             worker_id="synthetic-drive-plan-worker",
             lease_seconds=10,
             heartbeat_seconds=3,
-            idle_seconds=0.01,
-            clock=lambda: now,
         )
         assert drive_worker.run_once()
-        assert restored_snapshots == [drive_move.plan_hash]
+        moved_file = synthetic_drive.files_resource.items[drive_move.blob.file_id]
+        assert moved_file["parents"] != [drive_move.root_folder_id]
+        assert len(synthetic_drive.files_resource.created_folders) == 4
+        assert len(synthetic_drive.files_resource.updates) == 1
         assert store.get(drive_job.id).status == "succeeded"
 
         conflicting_command = replace(
