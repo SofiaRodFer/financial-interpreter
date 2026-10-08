@@ -1,4 +1,4 @@
-"""Casos de uso do acervo local e da revisão humana de classificação."""
+"""Casos de uso documentais e revisão humana de classificação."""
 
 from __future__ import annotations
 
@@ -20,8 +20,9 @@ from .classification_service import (
     DOCUMENT_TYPES,
     DocumentClassificationService,
 )
+from .errors import DocumentNotFound
 from .groups import DocumentGroupService
-from .repository import DocumentNotFound, DocumentRepository
+from .repository_port import DocumentRepositoryPort
 
 
 class DocumentFileUnavailable(RuntimeError):
@@ -30,7 +31,7 @@ class DocumentFileUnavailable(RuntimeError):
 
 class DocumentService:
     def __init__(
-        self, repository: DocumentRepository, blobs: DocumentBlobStorePort
+        self, repository: DocumentRepositoryPort, blobs: DocumentBlobStorePort
     ) -> None:
         self.repository = repository
         self.blobs = blobs

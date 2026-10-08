@@ -23,8 +23,14 @@ from financial_interpreter.infrastructure.file_store import (
     DocumentBlobStore,
     UnsupportedBlob,
 )
+from financial_interpreter.infrastructure.postgres.document_reads import (
+    PostgresDocumentRepository,
+)
 from financial_interpreter.modules.documents.repository import (
     DocumentRepository,
+)
+from financial_interpreter.modules.documents.repository_port import (
+    DocumentRepositoryPort,
 )
 from financial_interpreter.modules.documents.routes import (
     BillPaymentGroupLink,
@@ -50,6 +56,18 @@ NFE_XML = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 class DocumentFoundationTests(unittest.TestCase):
+    def test_sqlite_and_postgres_repositories_share_the_document_service_port(self):
+        with TemporaryDirectory() as directory:
+            sqlite_repository = DocumentRepository(
+                DocumentsDatabase(Path(directory) / "documents.sqlite3")
+            )
+            postgres_repository = PostgresDocumentRepository(
+                SimpleNamespace(), "9aaabcde-f012-4abc-8def-0123456789ab"
+            )
+
+            self.assertIsInstance(sqlite_repository, DocumentRepositoryPort)
+            self.assertIsInstance(postgres_repository, DocumentRepositoryPort)
+
     def test_document_infrastructure_can_use_a_separate_sqlite_database(self):
         with TemporaryDirectory() as directory:
             financial_path = Path(directory) / "financial.sqlite3"

@@ -20,7 +20,9 @@ from ...modules.documents.errors import (
     DocumentRevisionConflict,
     InvalidDocumentGroup,
 )
+from ...modules.documents.groups import DocumentGroupRepository
 from ...modules.documents.values import bill_payment_role, normalize_document_amount
+from .document_groups import PostgresDocumentGroupRepository
 from .session import PostgresDatabase
 
 
@@ -243,8 +245,65 @@ class PostgresDocumentReadRepository:
         }
 
 
-class PostgresDocumentRepository(PostgresDocumentReadRepository):
+class PostgresDocumentRepository(
+    PostgresDocumentReadRepository, DocumentGroupRepository
+):
     """Read and ingest document metadata after the blob adapter stores bytes."""
+
+    def _group_repository(self) -> PostgresDocumentGroupRepository:
+        return PostgresDocumentGroupRepository(self._database, self._owner_id)
+
+    def is_grouping_ready(self) -> bool:
+        return self._group_repository().is_grouping_ready()
+
+    def create_bill_payment_group(
+        self,
+        primary_document_id: str,
+        related_document_id: str,
+        *,
+        expected_primary_revision: int,
+        expected_related_revision: int,
+    ) -> dict[str, Any]:
+        return self._group_repository().create_bill_payment_group(
+            primary_document_id,
+            related_document_id,
+            expected_primary_revision=expected_primary_revision,
+            expected_related_revision=expected_related_revision,
+        )
+
+    def add_bill_payment_member(
+        self,
+        anchor_document_id: str,
+        group_id: str,
+        related_document_id: str,
+        *,
+        expected_anchor_revision: int,
+        expected_related_revision: int,
+        expected_group_revision: int,
+    ) -> dict[str, Any]:
+        return self._group_repository().add_bill_payment_member(
+            anchor_document_id,
+            group_id,
+            related_document_id,
+            expected_anchor_revision=expected_anchor_revision,
+            expected_related_revision=expected_related_revision,
+            expected_group_revision=expected_group_revision,
+        )
+
+    def remove_bill_payment_member(
+        self,
+        anchor_document_id: str,
+        group_id: str,
+        related_document_id: str,
+        *,
+        expected_group_revision: int,
+    ) -> dict[str, Any]:
+        return self._group_repository().remove_bill_payment_member(
+            anchor_document_id,
+            group_id,
+            related_document_id,
+            expected_group_revision=expected_group_revision,
+        )
 
     def record_upload(
         self,
