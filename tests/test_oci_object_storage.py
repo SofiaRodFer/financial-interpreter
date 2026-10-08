@@ -14,6 +14,7 @@ from financial_interpreter.infrastructure.oci_object_storage import (
 )
 
 _PDF = b"%PDF-1.4\nsynthetic bill\n%%EOF\n"
+_OTHER_PDF = b"%PDF-1.4\na different synthetic bill\n%%EOF\n"
 
 
 class _ServiceError(Exception):
@@ -131,8 +132,8 @@ def test_stage_round_trip_is_content_verified_and_cleanup_is_guarded_by_etag():
     assert staged.created is True
     assert client.put_calls[0]["if_none_match"] == "*"
     assert client.put_calls[0]["checksum_algorithm"] == "SHA256"
-    assert client.put_calls[0]["object"].startswith(
-        "document-staging/f89189c6-4c79-49a4-85f6-0501ef61537e/"
+    assert client.put_calls[0]["object"] == (
+        "document-staging/f89189c6-4c79-49a4-85f6-0501ef61537e.bin"
     )
 
     with store.open_verified(
@@ -180,6 +181,40 @@ def test_uncertain_upload_is_reconciled_after_the_provider_commits_then_times_ou
     assert len(client.get_calls) == 1
 
 
+def test_recovery_finds_exact_intake_object_and_computes_verified_metadata():
+    client = _ObjectStorageClient()
+    store = _store(client)
+    staged = store.put_for_intake(
+        io.BytesIO(_PDF), intake_id="f89189c6-4c79-49a4-85f6-0501ef61537e"
+    )
+
+    recovered = store.recover_for_intake(
+        intake_id="f89189c6-4c79-49a4-85f6-0501ef61537e"
+    )
+    missing = store.recover_for_intake(intake_id="9943c456-5aa8-44da-a299-c496e6690c01")
+
+    assert recovered is not None
+    assert recovered.sha256 == staged.sha256
+    assert recovered.size_bytes == staged.size_bytes
+    assert recovered.detected_mime == staged.detected_mime
+    assert recovered.storage_key == staged.storage_key
+    assert recovered.created is False
+    assert missing is None
+
+
+def test_reusing_an_intake_id_with_different_bytes_is_rejected_without_second_object():
+    client = _ObjectStorageClient()
+    store = _store(client)
+    intake_id = "f89189c6-4c79-49a4-85f6-0501ef61537e"
+
+    store.put_for_intake(io.BytesIO(_PDF), intake_id=intake_id)
+    with pytest.raises(BlobIntegrityError, match="falhou na verificação"):
+        store.put_for_intake(io.BytesIO(_OTHER_PDF), intake_id=intake_id)
+
+    assert len(client.objects) == 1
+    assert len(client.put_calls) == 2
+
+
 def test_conflicting_or_corrupt_stage_object_is_never_overwritten_or_deleted():
     client = _ObjectStorageClient()
     store = _store(client)
@@ -219,9 +254,7 @@ def test_local_validation_and_invalid_keys_fail_before_cloud_access():
         store.open_verified("oci-stage:../../outside", "a" * 64, len(_PDF))
     with pytest.raises(BlobIntegrityError, match="referência.*inválida"):
         store.open_verified(
-            "oci-stage:document-staging/not-a-uuid/aa/" + "a" * 64 + ".bin",
-            "a" * 64,
-            len(_PDF),
+            "oci-stage:document-staging/not-a-uuid.bin", "a" * 64, len(_PDF)
         )
 
     assert client.put_calls == []

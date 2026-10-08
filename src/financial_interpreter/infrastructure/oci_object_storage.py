@@ -107,7 +107,7 @@ class OciObjectStorageStagingStore:
                 Path(staging) / "validated", max_bytes=self.max_bytes
             ).put(source)
             self._assert_bucket_private()
-            object_name = self._object_name(safe_intake_id, staged.sha256)
+            object_name = self._object_name(safe_intake_id)
             content_sha256 = base64.b64encode(bytes.fromhex(staged.sha256)).decode(
                 "ascii"
             )
@@ -159,6 +159,25 @@ class OciObjectStorageStagingStore:
                 True,
             )
 
+    def recover_for_intake(self, *, intake_id: str | UUID) -> OciStagedBlob | None:
+        """Recover an upload written before its PostgreSQL transaction committed."""
+        safe_intake_id = _normalize_intake_id(intake_id)
+        self._assert_bucket_private()
+        object_name = self._object_name(safe_intake_id)
+        try:
+            content, _headers = self._read_object(object_name)
+        except _ObjectNotFound:
+            return None
+        digest = hashlib.sha256(content).hexdigest()
+        detected_mime = self._verify_content(content, digest, len(content))
+        return OciStagedBlob(
+            digest,
+            len(content),
+            detected_mime,
+            _storage_key(object_name),
+            False,
+        )
+
     def open_verified(
         self, storage_key: str, expected_sha256: str, expected_size: int
     ) -> BinaryIO:
@@ -201,8 +220,8 @@ class OciObjectStorageStagingStore:
             ) from None
         return True
 
-    def _object_name(self, intake_id: str, digest: str) -> str:
-        name = f"{self.prefix}/{intake_id}/{digest[:2]}/{digest}.bin"
+    def _object_name(self, intake_id: str) -> str:
+        name = f"{self.prefix}/{intake_id}.bin"
         if len(name.encode("utf-8")) > _MAX_OBJECT_KEY_BYTES:
             raise ValueError("object name OCI excede o limite")
         return name
@@ -214,18 +233,13 @@ class OciObjectStorageStagingStore:
         prefix = f"{self.prefix}/"
         if not object_name.startswith(prefix):
             raise BlobIntegrityError("A referência do staging OCI é inválida")
-        parts = object_name.removeprefix(prefix).split("/")
+        file_name = object_name.removeprefix(prefix)
+        intake_id = file_name.removesuffix(".bin")
         try:
-            intake_id = _normalize_intake_id(parts[0]) if parts else None
+            canonical_id = _normalize_intake_id(intake_id)
         except ValueError:
             raise BlobIntegrityError("A referência do staging OCI é inválida") from None
-        if (
-            len(parts) != 3
-            or parts[0] != intake_id
-            or not parts[2].endswith(".bin")
-            or not _DIGEST.fullmatch(parts[2][:-4])
-            or parts[1] != parts[2][:-4][:2]
-        ):
+        if file_name != f"{canonical_id}.bin":
             raise BlobIntegrityError("A referência do staging OCI é inválida")
         return object_name
 
