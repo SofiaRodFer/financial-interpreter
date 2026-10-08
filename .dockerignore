@@ -1,0 +1,23 @@
+# Allowlist: credentials, databases, browser profiles and local artifacts never enter build context.
+**
+!pyproject.toml
+!README.md
+!src/
+!src/**
+!frontend/
+!frontend/**
+!tests/
+!tests/**
+!scripts/
+!scripts/check.py
+!scripts/check_supabase.py
+!scripts/secrets.py
+!packaging/
+!packaging/containers/
+!packaging/containers/**
+**/__pycache__
+**/*.pyc
+**/*.egg-info
+**/node_modules
+**/.env*
+**/*.tsbuildinfo

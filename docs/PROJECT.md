@@ -68,7 +68,7 @@ bloquear composição e testes sintéticos independentes.
 | OCR/worker | Tesseract português + Poppler e worker implementados; falta execução Linux OCI real com amostras sintéticas e reinício/retry. |
 | Credenciais | Leitor/escritor Vault, suporte SDK a identidade de instância e perfil local explícito, transferência segura para dotenv. PAT de banco restrito criado sem expiração por pedido da usuária e verificado; acesso à Vault provado pelo Cloud Shell. Falta identidade da instância. |
 | UI/Auth/Google | UI documental com AuthGate/fila. Login real e OAuth servidor Drive/Sheets pendentes; a interface financeira legada ainda precisa consumir a sessão autenticada. |
-| Infra/recuperação | Pacote Linux e serviços API/intake/Drive preparados; execução real, IAM/bucket/TLS e backup/restore não estão demonstrados. Nenhum recurso pago autorizado por esta revisão. |
+| Infra/recuperação | Imagem Docker e Compose API/intake/Drive preparados, CI ARM64/AMD64 com publicação privada e deploy por digest/rollback. Contêiner validado localmente no Linux ARM64; instalação OCI, conexão CD, TLS e backup/restore pendentes. Somente recursos gratuitos autorizados. |
 
 Projetos remotos registrados anteriormente: `fi-finance-synthetic` e
 `fi-documents-synthetic`, Free/São Paulo; somente dados sintéticos. Vault tem registro
