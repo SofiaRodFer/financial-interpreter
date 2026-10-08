@@ -10,6 +10,7 @@ import type {
   RuleSummary,
   RuleTestResult,
   DocumentItem,
+  DocumentIntakeReceipt,
   DocumentStatus,
   DriveMoveApprovalResult,
   DriveMovePlanPreview,
@@ -75,6 +76,22 @@ export const documentsApi = {
     });
     return result.items;
   },
+  receiveIntake: (file: File, idempotencyKey: string) => {
+    const filename = file.name.split(/[\\/]/).pop() || "documento";
+    return request<DocumentIntakeReceipt>(
+      `/api/document-intakes?filename=${encodeURIComponent(filename)}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": file.type || "application/octet-stream",
+          "Idempotency-Key": idempotencyKey,
+        },
+        body: file,
+      },
+    );
+  },
+  intakeStatus: (id: string) =>
+    request<DocumentIntakeReceipt>(`/api/document-intakes/${encodeURIComponent(id)}`),
   revise: (id: string, classification: ClassificationUpdate, expectedRevision: number) =>
     request<DocumentItem>(`/api/documents/${encodeURIComponent(id)}/classification`, {
       method: "PATCH",

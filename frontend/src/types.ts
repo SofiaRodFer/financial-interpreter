@@ -307,6 +307,19 @@ export type UploadItem =
   | (DocumentItem & { status: "stored" })
   | { status: "failed"; name: string; error: string };
 
+export type DocumentIntakeStatus = "receiving" | "queued" | "completed" | "needs_attention";
+
+export type DocumentIntakeReceipt = {
+  id: string;
+  status: DocumentIntakeStatus;
+  original_name: string;
+  document_id: string | null;
+  job_id: string | null;
+  created_at: string;
+  updated_at: string;
+  deduplicated: boolean;
+};
+
 export type ClassificationUpdate = {
   document_type: DocumentType;
   category: DocumentCategory;

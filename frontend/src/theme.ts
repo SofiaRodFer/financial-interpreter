@@ -17,8 +17,12 @@ const theme = {
     focus: "var(--color-focus)",
     focusRing: "var(--color-focus-ring)",
     success: "var(--color-success-text)",
+    successSurface: "var(--color-success-surface)",
     warning: "var(--color-warning-text)",
+    warningSurface: "var(--color-warning-surface)",
     danger: "var(--color-danger-text)",
+    dangerSurface: "var(--color-danger-surface)",
+    accentSubtle: "var(--color-accent-subtle)",
   },
 } as const;
 

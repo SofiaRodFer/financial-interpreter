@@ -3,6 +3,9 @@ import type { FormEvent } from "react";
 import styled from "styled-components";
 import { documentsApi } from "./api";
 import BillPaymentLinks from "./BillPaymentLinks";
+import IntakeQueue from "./IntakeQueue";
+import type { IntakeQueueEntry } from "./IntakeQueue";
+import { clearDocumentIntakeKey, documentIntakeKey } from "./document-intake-key";
 import DrivePage from "./DrivePage";
 import DriveMovePlanPanel from "./DriveMovePlanPanel";
 import RulesPage from "./RulesPage";
@@ -15,8 +18,11 @@ import type {
   DocumentTarget,
   DocumentType,
   ExtractedField,
-  UploadItem,
+  DocumentIntakeReceipt,
 } from "./types";
+
+const MAX_DOCUMENT_UPLOAD_BYTES = 20 * 1024 * 1024;
+const SUPPORTED_DOCUMENT_FILE = /\.(pdf|png|jpe?g|xml)$/i;
 
 const AppShell = styled.div`
   min-height: 100vh;
@@ -136,7 +142,7 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
-  const [uploadResults, setUploadResults] = useState<UploadItem[]>([]);
+  const [intakeQueue, setIntakeQueue] = useState<IntakeQueueEntry[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const selectedIdRef = useRef<string | null>(null);
 
@@ -207,6 +213,122 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
     : false;
   const classificationReviewed = Boolean(selected?.classification.confirmed && !draftDirty);
 
+  function updateIntakeEntry(id: string, updates: Partial<IntakeQueueEntry>) {
+    setIntakeQueue((current) => current.map((entry) => entry.id === id ? { ...entry, ...updates } : entry));
+  }
+
+  function addIntakeEntries(entries: IntakeQueueEntry[]) {
+    setIntakeQueue((current) => [...entries, ...current].slice(0, 24));
+  }
+
+  function applyReceipt(entryId: string, receipt: DocumentIntakeReceipt) {
+    updateIntakeEntry(entryId, {
+      receiptId: receipt.id,
+      stage: receipt.status,
+      documentId: receipt.document_id ?? undefined,
+      message: receipt.status === "queued"
+        ? "Recebido pelo backend. A leitura local está aguardando processamento."
+        : receipt.status === "completed"
+          ? "Leitura concluída; confira a classificação sugerida."
+          : receipt.status === "needs_attention"
+            ? "O original foi preservado e precisa de revisão manual."
+            : undefined,
+    });
+  }
+
+  async function monitorIntake(entryId: string, receiptId: string) {
+    for (let attempt = 0; attempt < 15; attempt += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 2000));
+      try {
+        const receipt = await documentsApi.intakeStatus(receiptId);
+        applyReceipt(entryId, receipt);
+        if (receipt.status === "completed") {
+          await refresh(receipt.document_id ?? selectedIdRef.current);
+          return;
+        }
+        if (receipt.status === "needs_attention") return;
+      } catch {
+        updateIntakeEntry(entryId, {
+          message: "O envio foi confirmado, mas não consegui atualizar o estado agora. Tente verificar novamente.",
+        });
+        return;
+      }
+    }
+    updateIntakeEntry(entryId, {
+      message: "Recebido e ainda na fila. O processamento pode continuar enquanto o app estiver fechado.",
+    });
+  }
+
+  async function submitHostedIntake(entry: IntakeQueueEntry): Promise<boolean> {
+    if (!entry.idempotencyKey) {
+      updateIntakeEntry(entry.id, { stage: "failed", message: "Não foi possível preparar uma chave segura para este envio." });
+      return false;
+    }
+    updateIntakeEntry(entry.id, { stage: "uploading", message: "Enviando o original com segurança…" });
+    let receipt: DocumentIntakeReceipt;
+    try {
+      receipt = await documentsApi.receiveIntake(entry.file, entry.idempotencyKey);
+    } catch (reason) {
+      updateIntakeEntry(entry.id, {
+        stage: "failed",
+        message: reason instanceof Error
+          ? reason.message
+          : "Não foi possível confirmar o envio. A próxima tentativa reutilizará a mesma chave.",
+      });
+      return false;
+    }
+    await clearDocumentIntakeKey(entry.file).catch(() => undefined);
+    applyReceipt(entry.id, receipt);
+    if (receipt.status === "queued") void monitorIntake(entry.id, receipt.id);
+    if (receipt.status === "completed") {
+      await refresh(receipt.document_id ?? selectedIdRef.current).catch((reason: unknown) => {
+        setError(reason instanceof Error ? reason.message : "O arquivo foi recebido, mas a lista não atualizou.");
+      });
+    }
+    return true;
+  }
+
+  async function retryIntake(entryId: string) {
+    const entry = intakeQueue.find((item) => item.id === entryId);
+    if (!entry) return;
+    setBusy(true);
+    setError("");
+    if (isHosted) {
+      await submitHostedIntake(entry);
+    } else {
+      updateIntakeEntry(entry.id, { stage: "uploading", message: "Enviando novamente…" });
+      try {
+        const [result] = await documentsApi.upload([entry.file]);
+        if (result?.status === "stored") {
+          updateIntakeEntry(entry.id, { stage: "completed", documentId: result.id, message: "Arquivo salvo no acervo local." });
+          await refresh(result.id).catch((reason: unknown) => {
+            setError(reason instanceof Error ? reason.message : "O arquivo foi salvo, mas a lista não atualizou.");
+          });
+        } else {
+          updateIntakeEntry(entry.id, { stage: "failed", message: result?.status === "failed" ? result.error : "O servidor não confirmou o arquivo." });
+        }
+      } catch (reason) {
+        updateIntakeEntry(entry.id, { stage: "failed", message: reason instanceof Error ? reason.message : "Não foi possível enviar o arquivo." });
+      }
+    }
+    setBusy(false);
+  }
+
+  async function checkIntake(entryId: string) {
+    const entry = intakeQueue.find((item) => item.id === entryId);
+    if (!entry?.receiptId) return;
+    try {
+      const receipt = await documentsApi.intakeStatus(entry.receiptId);
+      applyReceipt(entry.id, receipt);
+      if (receipt.status === "queued") void monitorIntake(entry.id, receipt.id);
+      if (receipt.status === "completed") await refresh(receipt.document_id ?? selectedIdRef.current);
+    } catch (reason) {
+      updateIntakeEntry(entry.id, {
+        message: reason instanceof Error ? reason.message : "Não foi possível consultar o estado do envio.",
+      });
+    }
+  }
+
   async function selectDocument(id: string) {
     if (id === selectedId && selected) return;
     setError("");
@@ -250,11 +372,68 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
     setBusy(true);
     setError("");
     setMessage(`Recebendo ${selectedFiles.length} arquivo(s)…`);
+    if (isHosted) {
+      try {
+        const entries: IntakeQueueEntry[] = [];
+        for (const file of selectedFiles) {
+          if (file.size > MAX_DOCUMENT_UPLOAD_BYTES || !SUPPORTED_DOCUMENT_FILE.test(file.name)) {
+            entries.push({
+              id: crypto.randomUUID(),
+              file,
+              stage: "failed",
+              message: file.size > MAX_DOCUMENT_UPLOAD_BYTES
+                ? "Arquivo acima do limite de 20 MB."
+                : "Formato não aceito. Envie PDF, PNG, JPEG ou XML.",
+            });
+          } else {
+            entries.push({
+              id: crypto.randomUUID(),
+              file,
+              idempotencyKey: await documentIntakeKey(file),
+              stage: "waiting",
+            });
+          }
+        }
+        addIntakeEntries(entries);
+        let accepted = 0;
+        for (const entry of entries) {
+          if (entry.stage !== "waiting") continue;
+          if (await submitHostedIntake(entry)) accepted += 1;
+        }
+        setMessage(accepted
+          ? `${accepted} arquivo(s) recebido(s). A leitura e a classificação seguem na fila para revisão.`
+          : "Nenhum arquivo foi recebido. Confira o formato e o limite de tamanho.");
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : "Não foi possível preparar os arquivos para envio.");
+      } finally {
+        setBusy(false);
+        if (inputRef.current) inputRef.current.value = "";
+      }
+      return;
+    }
+
+    const entries = selectedFiles.map((file) => ({
+      id: crypto.randomUUID(),
+      file,
+      stage: "uploading" as const,
+    }));
+    addIntakeEntries(entries);
     try {
       const results = await documentsApi.upload(selectedFiles);
-      setUploadResults(results);
       const successful = results.filter((item) => item.status === "stored");
-      await refresh(successful[0]?.id ?? selectedId);
+      entries.forEach((entry, index) => {
+        const result = results[index];
+        if (!result) {
+          updateIntakeEntry(entry.id, { stage: "failed", message: "O servidor não retornou o estado deste arquivo." });
+        } else if (result.status === "stored") {
+          updateIntakeEntry(entry.id, { stage: "completed", documentId: result.id, message: "Arquivo salvo no acervo local." });
+        } else {
+          updateIntakeEntry(entry.id, { stage: "failed", message: result.error });
+        }
+      });
+      await refresh(successful[0]?.id ?? selectedId).catch((reason: unknown) => {
+        setError(reason instanceof Error ? reason.message : "O envio foi concluído, mas a lista não atualizou.");
+      });
       const rejected = results.filter((item) => item.status === "failed").length;
       setMessage(
         successful.length
@@ -262,6 +441,10 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
           : "Nenhum arquivo foi recebido. Confira os formatos e o limite de tamanho.",
       );
     } catch (reason) {
+      entries.forEach((entry) => updateIntakeEntry(entry.id, {
+        stage: "failed",
+        message: reason instanceof Error ? reason.message : "Não foi possível receber este arquivo.",
+      }));
       setError(reason instanceof Error ? reason.message : "Não foi possível receber os arquivos.");
     } finally {
       setBusy(false);
@@ -412,13 +595,14 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
           </div>
 
           {(message || error) && <div className={`alert ${error ? "error" : "success"}`} role={error ? "alert" : "status"}>{error || message}</div>}
-          {uploadResults.some((item) => item.status === "failed") && (
-            <div className="upload-errors" role="status">
-              {uploadResults.filter((item) => item.status === "failed").map((item, index) => item.status === "failed" && (
-                <span key={`${item.name}-${index}`}>{item.name}: {item.error === "file_too_large" ? "acima de 20 MB" : item.error === "unsupported_format" ? "formato não aceito" : "arquivo rejeitado"}</span>
-              ))}
-            </div>
-          )}
+          <IntakeQueue
+            entries={intakeQueue}
+            hosted={isHosted}
+            busy={busy}
+            onRetry={(id) => void retryIntake(id)}
+            onCheck={(id) => void checkIntake(id)}
+            onDismiss={(id) => setIntakeQueue((current) => current.filter((entry) => entry.id !== id))}
+          />
 
           <div className="document-queue" aria-label="Documentos recebidos">
             {visibleDocuments.length ? visibleDocuments.map((document) => (
