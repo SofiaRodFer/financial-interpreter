@@ -37,6 +37,7 @@ from .modules.documents.classification_service_factory import (
 )
 from .modules.documents.drive_move_service_factory import DriveMovePlanServiceFactory
 from .modules.documents.group_service_factory import DocumentGroupServiceFactory
+from .modules.documents.intake_service_factory import DocumentIntakeServiceFactory
 from .modules.documents.read_service_factory import DocumentReadServiceFactory
 from .modules.documents.service_factory import DocumentTargetServiceFactory
 from .modules.finance.account_alias import AccountAliasService
@@ -248,6 +249,7 @@ def create_app(
     document_classification_service_factory: DocumentClassificationServiceFactory
     | None = None,
     document_group_service_factory: DocumentGroupServiceFactory | None = None,
+    document_intake_service_factory: DocumentIntakeServiceFactory | None = None,
     document_read_service_factory: DocumentReadServiceFactory | None = None,
     drive_move_plan_service_factory: DriveMovePlanServiceFactory | None = None,
     auth_verifier: AccessTokenVerifier | None = None,
@@ -364,12 +366,14 @@ def create_app(
         document_target_service_factory is not None
         or document_classification_service_factory is not None
         or document_group_service_factory is not None
+        or document_intake_service_factory is not None
         or document_read_service_factory is not None
         or drive_move_plan_service_factory is not None
     )
     if (
         document_group_service_factory is not None
         or document_classification_service_factory is not None
+        or document_intake_service_factory is not None
         or drive_move_plan_service_factory is not None
     ) and document_read_service_factory is None:
         raise RuntimeError(
@@ -401,6 +405,7 @@ def create_app(
             or document_target_service_factory is not None
             or document_classification_service_factory is not None
             or document_group_service_factory is not None
+            or document_intake_service_factory is not None
             or document_read_service_factory is not None
             or drive_move_plan_service_factory is not None
         ):
@@ -1644,7 +1649,17 @@ def create_app(
                     document_classification_service_factory is not None
                 ),
                 grouping_enabled=document_group_service_factory is not None,
+                uploads_enabled=document_intake_service_factory is not None,
                 drive_move_enabled=drive_move_plan_service_factory is not None,
+            )
+        )
+    if document_intake_service_factory is not None:
+        from .modules.documents.intake_routes import create_document_intake_router
+
+        app.include_router(
+            create_document_intake_router(
+                document_intake_service_factory,
+                get_authenticated_principal,
             )
         )
     if document_classification_service_factory is not None:

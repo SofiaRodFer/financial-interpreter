@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 from uuid import uuid4
 
@@ -8,12 +9,16 @@ import pytest
 from dotenv import dotenv_values
 
 from financial_interpreter.infrastructure.oci_object_storage import OciStagedBlob
+from financial_interpreter.infrastructure.postgres.document_intake_service_factory import (
+    PostgresDocumentIntakeServiceFactory,
+)
 from financial_interpreter.infrastructure.postgres.document_intakes import (
     DocumentIntakeConflict,
     PostgresDocumentIntakeStore,
 )
 from financial_interpreter.infrastructure.postgres.job_store import PostgresJobStore
 from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
+from financial_interpreter.modules.authentication import AuthenticatedPrincipal
 
 pytestmark = pytest.mark.integration
 
@@ -116,6 +121,71 @@ def test_stage_and_job_reject_out_of_range_blob_metadata_without_mutation():
                     (owner_id, job_key),
                 ).fetchone()[0]
                 == 0
+            )
+    finally:
+        _cleanup(database, owner_id, intake_id, job_key)
+
+
+def test_request_scoped_intake_service_enqueues_one_synthetic_upload_per_key():
+    database = _documents_database()
+    owner_id = uuid4()
+    idempotency_key = f"synthetic-api:{uuid4()}"
+    original = b"%PDF-1.4\nSynthetic document intake\n%%EOF\n"
+
+    class Staging:
+        max_bytes = 20_000_000
+
+        def __init__(self):
+            self.calls = 0
+
+        def put_for_intake(self, source, *, intake_id):
+            self.calls += 1
+            content = source.read()
+            return OciStagedBlob(
+                sha256=hashlib.sha256(content).hexdigest(),
+                size_bytes=len(content),
+                detected_mime="application/pdf",
+                storage_key=f"oci-stage:synthetic/{intake_id}.bin",
+                created=True,
+            )
+
+    staging = Staging()
+    service = PostgresDocumentIntakeServiceFactory(
+        database, staging
+    ).document_intake_service(AuthenticatedPrincipal(owner_id))
+    intake_id = None
+    job_key = None
+    try:
+        first = service.receive(
+            io.BytesIO(original),
+            "synthetic-bill.pdf",
+            source_kind="local_upload",
+            idempotency_key=idempotency_key,
+        )
+        intake_id = first["id"]
+        job_key = f"document-intake:{intake_id}"
+        repeated = service.receive(
+            io.BytesIO(original),
+            "synthetic-bill.pdf",
+            source_kind="local_upload",
+            idempotency_key=idempotency_key,
+        )
+
+        assert first["status"] == "queued"
+        assert first["deduplicated"] is False
+        assert repeated["id"] == intake_id
+        assert repeated["deduplicated"] is True
+        assert service.get(intake_id)["status"] == "queued"
+        assert staging.calls == 1
+        assert PostgresJobStore(database, owner_id).get(first["job_id"]) is not None
+        with database.owner_transaction(owner_id) as connection:
+            assert (
+                connection.execute(
+                    """SELECT count(*) FROM docstore.jobs
+                       WHERE owner_id=%s AND idempotency_key=%s""",
+                    (owner_id, job_key),
+                ).fetchone()[0]
+                == 1
             )
     finally:
         _cleanup(database, owner_id, intake_id, job_key)

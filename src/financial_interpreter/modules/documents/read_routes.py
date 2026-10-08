@@ -18,6 +18,7 @@ def create_document_read_router(
     *,
     classification_enabled: bool = False,
     grouping_enabled: bool = False,
+    uploads_enabled: bool = False,
     drive_move_enabled: bool = False,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/documents", tags=["document-reads"])
@@ -59,7 +60,7 @@ def create_document_read_router(
             "ready": ready,
             "grouping_ready": grouping_ready,
             "storage_mode": "hosted",
-            "uploads_enabled": False,
+            "uploads_enabled": uploads_enabled,
             "classification_enabled": classification_enabled,
             "content_available": False,
             "rule_execution_enabled": False,

@@ -10,6 +10,11 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 from ...infrastructure.file_store import BlobReference
+from ...modules.documents.intake_service import (
+    DocumentIntakeConflict,
+    DocumentIntakeError,
+    DocumentIntakeNotFound,
+)
 from .job_store import PostgresJobStore
 from .session import PostgresDatabase
 
@@ -27,18 +32,6 @@ _COLUMNS = """
     id, source_kind, idempotency_key, original_name, status, storage_key,
     sha256, size_bytes, detected_mime, document_id, job_id, created_at, updated_at
 """
-
-
-class DocumentIntakeError(RuntimeError):
-    """Invalid state or conflicting idempotent document intake."""
-
-
-class DocumentIntakeConflict(DocumentIntakeError):
-    """The same idempotency key was reused for a different intake payload."""
-
-
-class DocumentIntakeNotFound(DocumentIntakeError):
-    """The receipt does not belong to the authenticated owner or does not exist."""
 
 
 @dataclass(frozen=True)
