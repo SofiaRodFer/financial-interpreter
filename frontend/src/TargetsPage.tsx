@@ -21,7 +21,7 @@ const blankDraft = (kind: TargetKind): TargetDraft => ({
   active: true,
 });
 
-export default function TargetsPage({ kind }: { kind: TargetKind }) {
+export default function TargetsPage({ kind, labelProfilesEnabled = true }: { kind: TargetKind; labelProfilesEnabled?: boolean }) {
   const [items, setItems] = useState<DocumentTarget[]>([]);
   const [ready, setReady] = useState<boolean | null>(null);
   const [draft, setDraft] = useState<TargetDraft | null>(null);
@@ -104,7 +104,7 @@ export default function TargetsPage({ kind }: { kind: TargetKind }) {
       setDraft(null);
       setProfileTargetId(null);
       setAllowShared(false);
-      setMessage("Cadastro salvo localmente. A nova versão do destino não move arquivos antigos.");
+      setMessage("Cadastro salvo. A nova versão do destino não move arquivos antigos.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Não foi possível salvar o cadastro.");
     } finally {
@@ -149,7 +149,7 @@ export default function TargetsPage({ kind }: { kind: TargetKind }) {
       </div>
 
       <div className="target-notice">
-        <strong>Destino lógico local</strong>
+        <strong>Destino lógico</strong>
         <span>O app mostra e versiona o caminho planejado. O Drive ainda não está conectado, então esta tela não cria nem move pastas ou arquivos.</span>
       </div>
 
@@ -201,7 +201,7 @@ export default function TargetsPage({ kind }: { kind: TargetKind }) {
                 <code>{item.destination_sample.join(" / ")}</code>
                 <span className={`target-active-pill ${item.active ? "" : "off"}`}>{item.active ? "Ativo" : "Inativo"}</span>
                 <div className="target-card-actions">
-                  {item.active && <button className="button secondary" type="button" aria-expanded={profileTargetId === item.id} onClick={() => setProfileTargetId((current) => current === item.id ? null : item.id)}>Configurar leitura</button>}
+                  {item.active && labelProfilesEnabled && <button className="button secondary" type="button" aria-expanded={profileTargetId === item.id} onClick={() => setProfileTargetId((current) => current === item.id ? null : item.id)}>Configurar leitura</button>}
                   <button className="button secondary" type="button" onClick={() => edit(item)}>Editar</button>
                 </div>
               </article>

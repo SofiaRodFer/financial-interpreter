@@ -37,7 +37,12 @@ const typeLabels: Record<DocumentType, string> = {
 
 const categories: DocumentCategory[] = ["Contas", "Notas fiscais", "Outros"];
 
-const emptyStatus: DocumentStatus = { ready: false, grouping_ready: false, message: "Verificando acervo local…" };
+const emptyStatus: DocumentStatus = {
+  ready: false,
+  grouping_ready: false,
+  storage_mode: "local",
+  message: "Verificando acervo…",
+};
 
 function asClassification(document: DocumentItem): ClassificationUpdate {
   const classification = document.classification;
@@ -189,7 +194,12 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
     [documents, scope],
   );
   const hasMore = documents.length < totalDocuments;
-  const originalUrl = selected ? `${selected.content_url}?v=${selected.sha256}` : "";
+  const originalUrl = selected?.content_url ? `${selected.content_url}?v=${selected.sha256}` : "";
+  const isHosted = status.storage_mode === "hosted";
+  const contentAvailable = status.content_available !== false;
+  const uploadsEnabled = status.uploads_enabled !== false;
+  const classificationEnabled = status.classification_enabled !== false;
+  const driveTestEnabled = status.drive_test_enabled !== false;
   const selectedTarget = targets.find((item) => item.id === draft?.target_id);
   const draftDirty = selected && draft
     ? JSON.stringify(draft) !== JSON.stringify(asClassification(selected))
@@ -230,6 +240,10 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
   }
 
   async function receiveFiles(files: FileList | File[]) {
+    if (!uploadsEnabled) {
+      setMessage("O envio hospedado será habilitado quando o armazenamento remoto estiver conectado.");
+      return;
+    }
     const selectedFiles = Array.from(files);
     if (!selectedFiles.length) return;
     setBusy(true);
@@ -256,6 +270,7 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
 
   async function saveClassification(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!classificationEnabled) return;
     if (!selected || !draft) return;
     setBusy(true);
     setError("");
@@ -300,15 +315,15 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
       <AppShell as="main" className="setup-page">
         <header className="setup-header">
           <a href="/" className="back-link">← Interpretador Financeiro</a>
-          <span className="local-mark">● Dados locais</span>
+          <span className="local-mark">● {isHosted ? "Backend hospedado" : "Dados locais"}</span>
         </header>
         <section className="setup-card">
           <div className="setup-icon" aria-hidden="true">▤</div>
           <p className="eyebrow">ACERVO DOCUMENTAL</p>
-          <h1>Prepare o espaço local</h1>
-          <p>O banco financeiro existente continua intacto. Para ativar as tabelas novas, feche o app e execute este comando no terminal:</p>
-          <code>financial-interpreter init-documents</code>
-          <p className="muted">A inicialização cria um backup do banco existente antes da migração. Nenhuma conexão com o Google Drive é feita nesta etapa.</p>
+          <h1>{isHosted ? "Acervo hospedado indisponível" : "Prepare o espaço local"}</h1>
+          <p>{isHosted ? status.message : "O banco financeiro existente continua intacto. Para ativar as tabelas novas, feche o app e execute este comando no terminal:"}</p>
+          {!isHosted && <code>financial-interpreter init-documents</code>}
+          {!isHosted && <p className="muted">A inicialização cria um backup do banco existente antes da migração. Nenhuma conexão com o Google Drive é feita nesta etapa.</p>}
           <button className="button secondary" onClick={() => refresh().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Falha ao verificar o acervo."))}>Verificar novamente</button>
           {error && <p className="alert error" role="alert">{error}</p>}
         </section>
@@ -348,12 +363,12 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
           <button className={`side-link ${section === "accounts" ? "active" : ""}`} onClick={() => { setSection("accounts"); void reloadTargets(); }}><span aria-hidden="true">◷</span> Contas recorrentes</button>
           <button className={`side-link ${section === "subjects" ? "active" : ""}`} onClick={() => { setSection("subjects"); void reloadTargets(); }}><span aria-hidden="true">▤</span> Assuntos</button>
           <button className={`side-link ${section === "rules" ? "active" : ""}`} onClick={() => setSection("rules")}><span aria-hidden="true">⌁</span> Regras por exemplo</button>
-          <button className={`side-link ${section === "drive" ? "active" : ""}`} onClick={() => setSection("drive")}><span aria-hidden="true">↗</span> Google Drive (teste)</button>
-          <div className="sidebar-bottom"><span className="privacy-dot" />Arquivos guardados neste Mac</div>
+          <button className={`side-link ${section === "drive" ? "active" : ""}`} disabled={!driveTestEnabled} title={!driveTestEnabled ? "A conexão com Drive ainda não está habilitada no backend hospedado." : undefined} onClick={() => setSection("drive")}><span aria-hidden="true">↗</span> Google Drive (teste)</button>
+          <div className="sidebar-bottom"><span className="privacy-dot" />{isHosted ? "Metadados no PostgreSQL" : "Arquivos guardados neste Mac"}</div>
         </aside>
 
         <main className="main-content">
-          {section === "accounts" || section === "subjects" ? <TargetsPage kind={section === "accounts" ? "account" : "subject"} /> : section === "rules" ? <RulesPage onOpenTargets={(kind) => setSection(kind)} /> : section === "drive" ? <DrivePage /> : <>
+          {section === "accounts" || section === "subjects" ? <TargetsPage kind={section === "accounts" ? "account" : "subject"} labelProfilesEnabled={status.label_profiles_enabled !== false} /> : section === "rules" ? <RulesPage onOpenTargets={(kind) => setSection(kind)} ruleExecutionEnabled={status.rule_execution_enabled !== false} labelProfilesEnabled={status.label_profiles_enabled !== false} /> : section === "drive" ? <DrivePage /> : <>
           <div className="page-heading">
             <div>
               <p className="eyebrow">DOCUMENTOS · {scope === "inbox" ? "REVISÃO" : "ACERVO"}</p>
@@ -361,17 +376,17 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
               <p className="heading-subtitle">
                 {scope === "inbox"
                 ? `${pendingDocuments} documento(s) aguardando sua revisão`
-                  : `${totalDocuments} documento(s) no acervo local`}
+                  : `${totalDocuments} documento(s) no ${isHosted ? "acervo hospedado" : "acervo local"}`}
               </p>
             </div>
-            <label className={`upload-button ${busy ? "disabled" : ""}`}>
-              <span aria-hidden="true">＋</span> Adicionar arquivos
+            <label className={`upload-button ${busy || !uploadsEnabled ? "disabled" : ""}`} title={!uploadsEnabled ? "O envio hospedado ainda não está conectado." : undefined}>
+              <span aria-hidden="true">＋</span> {uploadsEnabled ? "Adicionar arquivos" : "Envio ainda indisponível"}
               <input
                 ref={inputRef}
                 type="file"
                 accept=".pdf,.png,.jpg,.jpeg,.xml,application/pdf,image/png,image/jpeg,application/xml,text/xml"
                 multiple
-                disabled={busy}
+                disabled={busy || !uploadsEnabled}
                 onChange={(event) => event.target.files && void receiveFiles(event.target.files)}
               />
             </label>
@@ -379,13 +394,13 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
 
           <div
             className={`drop-strip ${dragging ? "dragging" : ""}`}
-            onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+            onDragOver={(event) => { event.preventDefault(); if (uploadsEnabled) setDragging(true); }}
             onDragLeave={() => setDragging(false)}
-            onDrop={(event) => { event.preventDefault(); setDragging(false); void receiveFiles(event.dataTransfer.files); }}
+            onDrop={(event) => { event.preventDefault(); setDragging(false); if (uploadsEnabled) void receiveFiles(event.dataTransfer.files); }}
           >
             <span className="drop-icon" aria-hidden="true">⇧</span>
-            <div><strong>Arraste PDFs, fotos ou XML de NF-e</strong><small>PDF, PNG, JPEG ou XML · até 20 MB por arquivo</small></div>
-            <span className="drop-local">Leitura local</span>
+            <div><strong>{uploadsEnabled ? "Arraste PDFs, fotos ou XML de NF-e" : "Acervo hospedado em modo de leitura"}</strong><small>{uploadsEnabled ? "PDF, PNG, JPEG ou XML · até 20 MB por arquivo" : "Upload e armazenamento binário ainda não estão conectados."}</small></div>
+            <span className="drop-local">{isHosted ? "Somente leitura" : "Leitura local"}</span>
           </div>
 
           {(message || error) && <div className={`alert ${error ? "error" : "success"}`} role={error ? "alert" : "status"}>{error || message}</div>}
@@ -410,9 +425,9 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
                 <span className={`queue-status ${document.classification.confirmed ? "done" : "pending"}`}>{document.classification.confirmed ? "Revisado" : "Revisar"}</span>
               </button>
             )) : (
-              <div className="empty-queue">
-                <span aria-hidden="true">✓</span>
-                <div><strong>{scope === "inbox" ? "Sua caixa está em dia" : "Nenhum documento no acervo"}</strong><small>{scope === "inbox" ? "Arquivos novos aparecerão aqui para revisão." : "Adicione PDFs, fotos ou XML para começar."}</small></div>
+                <div className="empty-queue">
+                  <span aria-hidden="true">✓</span>
+                <div><strong>{scope === "inbox" ? "Sua caixa está em dia" : "Nenhum documento no acervo"}</strong><small>{scope === "inbox" ? (uploadsEnabled ? "Arquivos novos aparecerão aqui para revisão." : "Nenhum documento aguarda revisão nesta conta.") : (uploadsEnabled ? "Adicione PDFs, fotos ou XML para começar." : "O acervo hospedado ainda não recebeu documentos.")}</small></div>
               </div>
             )}
           </div>
@@ -423,7 +438,9 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
               <div className="source-column">
                 <div className="section-heading"><div><p className="step-label">ORIGINAL</p><h2>Documento recebido</h2></div><span className="file-size">{formatBytes(selected.size_bytes)}</span></div>
                 <div className="source-preview">
-                  {selected.mime_type === "application/pdf" ? (
+                  {!contentAvailable || !originalUrl ? (
+                    <div className="source-unavailable"><span aria-hidden="true">▤</span><strong>Conteúdo original não disponível</strong><small>O banco hospedado tem metadados e classificação. O armazenamento seguro dos bytes ainda será conectado.</small></div>
+                  ) : selected.mime_type === "application/pdf" ? (
                     <iframe src={originalUrl} title={`Prévia de ${selected.name}`} />
                   ) : selected.mime_type.startsWith("image/") ? (
                     <img src={originalUrl} alt={`Prévia de ${selected.name}`} />
@@ -432,8 +449,8 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
                   )}
                 </div>
                 <div className="extraction-card">
-                  <div className="extraction-heading"><span className="reader-mark">✦</span><div><strong>Leitura local</strong><small>{selected.extraction_state === "succeeded" ? "Concluída" : selected.extraction_state === "needs_password" ? "Aguardando senha" : "Revisão manual"}</small></div></div>
-                  <p>{extractionMessage(selected)}</p>
+                  <div className="extraction-heading"><span className="reader-mark">✦</span><div><strong>{isHosted ? "Extração registrada" : "Leitura local"}</strong><small>{selected.extraction_state === "succeeded" ? "Concluída" : selected.extraction_state === "needs_password" ? "Aguardando senha" : "Revisão manual"}</small></div></div>
+                  <p>{isHosted ? "Os campos desta extração foram registrados no backend e permanecem disponíveis para consulta." : extractionMessage(selected)}</p>
                   {selected.extracted_fields?.length ? (
                     <div className="evidence-list">
                       {selected.extracted_fields.slice(0, 5).map((field, index) => (
@@ -445,25 +462,25 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
               </div>
 
               <div className="classification-column">
-                <div className="section-heading"><div><p className="step-label">SUGESTÃO LOCAL</p><h2>{draft.category === "Contas" ? "Classificar conta" : "Classificar documento"}</h2></div><span className={`review-pill ${classificationReviewed ? "done" : "pending"}`}>{classificationReviewed ? "Revisado" : draftDirty && selected.classification.confirmed ? "Alterações pendentes" : "Pendente"}</span></div>
-                {selected.rule_suggestion?.status === "suggested" && selected.rule_suggestion.selected && <div className="rule-suggestion-card"><div><span>REGRA LOCAL · SUGESTÃO</span><strong>{selected.rule_suggestion.selected.target_name} · pasta “{selected.rule_suggestion.selected.folder_label}”</strong><small>{selected.rule_suggestion.candidates.filter((item) => item.decision === "match").map((item) => `${item.rule_name} v${item.rule_version}`).join(" · ")}</small></div><p>{selected.rule_suggestion.selected.destination_preview?.join(" / ") ?? "Conta reconhecida; período ainda precisa ser confirmado."}</p>{!selected.rule_suggestion.selected.strong_identity && <small className="rule-suggestion-warning">Esta regra não tem identidade forte. Revise com atenção.</small>}<button className="button secondary" type="button" onClick={useRuleSuggestion}>Usar na revisão</button></div>}
+                <div className="section-heading"><div><p className="step-label">{classificationEnabled ? (isHosted ? "CLASSIFICAÇÃO ATUAL" : "SUGESTÃO LOCAL") : "METADADOS"}</p><h2>{draft.category === "Contas" ? "Classificar conta" : "Classificar documento"}</h2></div><span className={`review-pill ${classificationReviewed ? "done" : "pending"}`}>{classificationReviewed ? "Revisado" : draftDirty && selected.classification.confirmed ? "Alterações pendentes" : "Pendente"}</span></div>
+                {selected.rule_suggestion?.status === "suggested" && selected.rule_suggestion.selected && <div className="rule-suggestion-card"><div><span>{isHosted ? "REGRA · SUGESTÃO" : "REGRA LOCAL · SUGESTÃO"}</span><strong>{selected.rule_suggestion.selected.target_name} · pasta “{selected.rule_suggestion.selected.folder_label}”</strong><small>{selected.rule_suggestion.candidates.filter((item) => item.decision === "match").map((item) => `${item.rule_name} v${item.rule_version}`).join(" · ")}</small></div><p>{selected.rule_suggestion.selected.destination_preview?.join(" / ") ?? "Conta reconhecida; período ainda precisa ser confirmado."}</p>{!selected.rule_suggestion.selected.strong_identity && <small className="rule-suggestion-warning">Esta regra não tem identidade forte. Revise com atenção.</small>}<button className="button secondary" type="button" disabled={!classificationEnabled} onClick={useRuleSuggestion}>Usar na revisão</button></div>}
                 {selected.rule_suggestion?.status === "conflict" && <div className="rule-warning" role="alert">Regras publicadas encontraram destinos diferentes: {selected.rule_suggestion.candidates.map((item) => item.rule_name).join(", ")}. Escolha a classificação manualmente.</div>}
                 {selected.rule_suggestion?.status === "needs_data" && <div className="rule-warning">Uma regra publicada depende de campos que não foram encontrados nesta leitura. Revise a evidência e classifique manualmente.</div>}
-                {selected.decision?.approval_kind === "human" && <p className="rule-help">Esta classificação está registrada como uma decisão local confirmada{selected.decision.result.suggestion_applied ? " a partir de uma sugestão de regra" : " por revisão manual"}.</p>}
-                <p className="review-instruction">Confira os dados encontrados e corrija o que precisar. Nada será enviado ao Drive ao salvar.</p>
+                {selected.decision?.approval_kind === "human" && <p className="rule-help">Esta classificação está registrada como uma decisão {isHosted ? "confirmada" : "local confirmada"}{selected.decision.result.suggestion_applied ? " a partir de uma sugestão de regra" : " por revisão manual"}.</p>}
+                <p className="review-instruction">{classificationEnabled ? "Confira os dados encontrados e corrija o que precisar. Nada será enviado ao Drive ao salvar." : "Metadados disponíveis para consulta. A edição da classificação será habilitada junto com a composição hospedada de documentos."}</p>
                 <form className="classification-form" onSubmit={(event) => void saveClassification(event)}>
                   <label>Tipo documental
-                    <select value={draft.document_type} onChange={(event) => setDraftField("document_type", event.target.value as DocumentType)}>
+                    <select disabled={!classificationEnabled} value={draft.document_type} onChange={(event) => setDraftField("document_type", event.target.value as DocumentType)}>
                       {(Object.keys(typeLabels) as DocumentType[]).map((type) => <option value={type} key={type}>{typeLabels[type]}</option>)}
                     </select>
                   </label>
                   <label>Categoria
-                    <select value={draft.category} onChange={(event) => setDraft((current) => current ? { ...current, category: event.target.value as DocumentCategory, target_id: "", target_name: "", period: "" } : current)}>
+                    <select disabled={!classificationEnabled} value={draft.category} onChange={(event) => setDraft((current) => current ? { ...current, category: event.target.value as DocumentCategory, target_id: "", target_name: "", period: "" } : current)}>
                       {categories.map((category) => <option value={category} key={category}>{category}</option>)}
                     </select>
                   </label>
                   <label className="full-field">{draft.category === "Contas" ? "Conta recorrente" : "Assunto"}
-                    <select value={draft.target_id} onChange={(event) => {
+                    <select disabled={!classificationEnabled} value={draft.target_id} onChange={(event) => {
                       const target = targets.find((item) => item.id === event.target.value);
                       setDraft((current) => current ? { ...current, target_id: target?.id ?? "", target_name: target?.name ?? "" } : current);
                     }}>
@@ -471,13 +488,13 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
                       {targets.filter((item) => item.category === draft.category && item.active).map((item) => <option value={item.id} key={item.id}>{item.name} · pasta “{item.folder_label}”</option>)}
                       {draft.target_id && (!selectedTarget || !selectedTarget.active || selectedTarget.category !== draft.category) && <option value={draft.target_id}>{draft.target_name} · cadastro inativo ou incompatível</option>}
                     </select>
-                    {!draft.target_id && <input value={draft.target_name} maxLength={120} placeholder={draft.category === "Contas" ? "Ex.: Energia · Casa" : "Ex.: Móveis da sala"} onChange={(event) => setDraftField("target_name", event.target.value)} />}
+                    {!draft.target_id && <input disabled={!classificationEnabled} value={draft.target_name} maxLength={120} placeholder={draft.category === "Contas" ? "Ex.: Energia · Casa" : "Ex.: Móveis da sala"} onChange={(event) => setDraftField("target_name", event.target.value)} />}
                   </label>
                   <label>{draft.category === "Contas" ? "Competência" : "Mês do documento"}
-                    <input type="month" value={draft.period} onChange={(event) => setDraftField("period", event.target.value)} />
+                    <input disabled={!classificationEnabled} type="month" value={draft.period} onChange={(event) => setDraftField("period", event.target.value)} />
                   </label>
                   <label>Valor lido
-                    <input inputMode="decimal" value={draft.amount} placeholder="Ex.: 184,90" onChange={(event) => setDraftField("amount", event.target.value)} />
+                    <input disabled={!classificationEnabled} inputMode="decimal" value={draft.amount} placeholder="Ex.: 184,90" onChange={(event) => setDraftField("amount", event.target.value)} />
                   </label>
 
                   <div className="destination-preview full-field">
@@ -487,11 +504,11 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
                   </div>
 
                   <div className="form-actions full-field">
-                    <span className="local-only">● Salvo somente neste Mac</span>
-                    <button className="save-button" type="submit" disabled={busy}>{busy ? "Salvando…" : "Salvar classificação"}</button>
+                    <span className="local-only">● {classificationEnabled ? (isHosted ? "Classificação hospedada" : "Salvo somente neste Mac") : "Somente leitura"}</span>
+                    <button className="save-button" type="submit" disabled={busy || !classificationEnabled}>{busy ? "Salvando…" : "Salvar classificação"}</button>
                   </div>
                 </form>
-                <div className="review-footnote"><strong>Histórico preservado</strong><span>Salvar cria uma nova revisão e mantém a sugestão original e o arquivo recebido.</span></div>
+                <div className="review-footnote"><strong>Histórico preservado</strong><span>{classificationEnabled ? "Salvar cria uma nova revisão e mantém a sugestão original e o arquivo recebido." : "A revisão é exibida sem alterar o registro hospedado."}</span></div>
                 <BillPaymentLinks
                   selected={selected}
                   documents={documents}

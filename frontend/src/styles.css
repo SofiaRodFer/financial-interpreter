@@ -115,6 +115,10 @@ a { color: inherit; }
 .source-preview { display: grid; height: clamp(270px, 38vw, 445px); overflow: hidden; place-items: center; border: 1px solid var(--color-border-accent); border-radius: 8px; background: var(--color-accent-subtle); }
 .source-preview iframe { width: 100%; height: 100%; border: 0; background: var(--color-surface); }
 .source-preview img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+.source-unavailable { display: flex; max-width: 340px; flex-direction: column; align-items: center; gap: 9px; padding: 24px; text-align: center; }
+.source-unavailable > span { display: grid; width: 46px; height: 46px; place-items: center; border-radius: 12px; color: var(--color-accent); background: var(--color-surface); font-size: 20px; }
+.source-unavailable strong { color: var(--color-accent); font-size: 13px; }
+.source-unavailable small { color: var(--color-text-muted); font-size: 11px; line-height: 1.5; }
 .xml-preview { display: flex; max-width: 320px; flex-direction: column; align-items: center; gap: 8px; padding: 25px; text-align: center; }
 .xml-preview > span { display: grid; width: 48px; height: 48px; place-items: center; border-radius: 12px; color: var(--green); background: var(--color-surface); font-size: 17px; font-weight: 800; }
 .xml-preview strong { font-size: 13px; }
@@ -138,6 +142,7 @@ a { color: inherit; }
 .classification-form label { display: block; min-width: 0; color: var(--color-accent); font-size: 10px; font-weight: 700; }
 .classification-form input, .classification-form select { display: block; width: 100%; min-width: 0; height: 39px; margin-top: 5px; padding: 8px 10px; border: 1px solid var(--color-border-accent); border-radius: 7px; outline: none; color: var(--ink); background: var(--color-surface); font-size: 12px; }
 .classification-form input:focus, .classification-form select:focus { border-color: var(--color-border-accent); box-shadow: 0 0 0 3px var(--color-focus-ring); }
+.classification-form input:disabled, .classification-form select:disabled { color: var(--color-text-muted); background: var(--color-surface-muted); cursor: not-allowed; opacity: 1; }
 .full-field { grid-column: 1 / -1; }
 .destination-preview { display: flex; flex-direction: column; gap: 6px; padding: 11px; border: 1px solid var(--color-border-accent); border-radius: 7px; background: var(--color-accent-subtle); }
 .destination-preview > span { color: var(--green); font-size: 9px; font-weight: 800; letter-spacing: .09em; }

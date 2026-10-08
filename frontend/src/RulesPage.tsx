@@ -44,7 +44,7 @@ function fieldMap(fields: ExtractedField[] | undefined): Record<string, Extracte
   return result;
 }
 
-export default function RulesPage({ onOpenTargets }: { onOpenTargets: (kind: "accounts" | "subjects") => void }) {
+export default function RulesPage({ onOpenTargets, ruleExecutionEnabled = true, labelProfilesEnabled = true }: { onOpenTargets: (kind: "accounts" | "subjects") => void; ruleExecutionEnabled?: boolean; labelProfilesEnabled?: boolean }) {
   const [ready, setReady] = useState<boolean | null>(null);
   const [docs, setDocs] = useState<DocumentItem[]>([]);
   const [targets, setTargets] = useState<DocumentTarget[]>([]);
@@ -185,6 +185,10 @@ export default function RulesPage({ onOpenTargets }: { onOpenTargets: (kind: "ac
     if (selected?.kind === "account") setPeriodField("competence");
     else if (selected?.kind === "subject") setPeriodField("organization_period");
     if (!selected || !exampleId) return;
+    if (!labelProfilesEnabled) {
+      setMessage("Este backend salva rascunhos; leitura complementar por rótulos ainda não está conectada.");
+      return;
+    }
     setLoadingLabelProfile(true);
     setError("");
     try {
@@ -226,6 +230,7 @@ export default function RulesPage({ onOpenTargets }: { onOpenTargets: (kind: "ac
   }
 
   async function runTest() {
+    if (!ruleExecutionEnabled) return;
     if (!negativeId) {
       setError("Escolha um exemplo negativo para confirmar o que esta regra deve rejeitar.");
       return;
@@ -253,6 +258,7 @@ export default function RulesPage({ onOpenTargets }: { onOpenTargets: (kind: "ac
   }
 
   async function publish() {
+    if (!ruleExecutionEnabled) return;
     if (!savedRule || !testResult?.can_publish || isDirty) return;
     setBusy(true);
     setError("");
@@ -354,8 +360,9 @@ export default function RulesPage({ onOpenTargets }: { onOpenTargets: (kind: "ac
     <section className="rules-page">
       <div className="page-heading rules-heading">
         <div><p className="eyebrow">DOCUMENTOS · CONFIGURAÇÃO</p><h1>Regras por exemplo</h1><p className="heading-subtitle">Escolha um documento, selecione os dados que identificam a conta ou assunto e teste antes de publicar.</p></div>
-        <span className="local-mark"><i /> Sem conexão com o Drive</span>
+        <span className="local-mark"><i /> {ruleExecutionEnabled ? "Sem conexão com o Drive" : "Somente rascunhos hospedados"}</span>
       </div>
+      {!ruleExecutionEnabled && <div className="target-notice"><strong>Teste e publicação ainda indisponíveis</strong><span>Você pode cadastrar e editar rascunhos por owner. A composição hospedada de extrações e documentos ainda precisa ser conectada para testar, publicar ou ativar regras.</span></div>}
       {(error || message) && <div className={`alert ${error ? "error" : "success"}`} role={error ? "alert" : "status"}>{error || message}</div>}
 
       <div className="rule-wizard">
@@ -365,7 +372,7 @@ export default function RulesPage({ onOpenTargets }: { onOpenTargets: (kind: "ac
 
         <div className="rule-stage">
           {step === 0 && <>
-            <p className="step-label">ETAPA 1 · EXEMPLO E DESTINO</p><h2>Escolha o documento e a conta que ele deve reconhecer</h2><p className="rule-help">A regra usa o leitor geral e o perfil publicado para a conta. O documento fica guardado como exemplo local.</p>
+            <p className="step-label">ETAPA 1 · EXEMPLO E DESTINO</p><h2>Escolha o documento e a conta que ele deve reconhecer</h2><p className="rule-help">A regra usa os campos de extração registrados para o documento. Salvar mantém apenas o rascunho e não move arquivos.</p>
             {loading ? <div className="empty-queue">Carregando documentos…</div> : <label className="rule-select">Documento de exemplo
               <select value={exampleId} onChange={(event) => void selectExample(event.target.value)}><option value="">Selecione um documento</option>{docs.map((item) => <option value={item.id} key={item.id}>{item.name} · {item.classification.document_type}</option>)}</select>
             </label>}
@@ -423,7 +430,7 @@ export default function RulesPage({ onOpenTargets }: { onOpenTargets: (kind: "ac
           {step === 5 && <>
             <p className="step-label">ETAPA 6 · TESTAR</p><h2>Confira um positivo e um negativo</h2><p className="rule-help">O primeiro documento precisa corresponder. O segundo deve ser rejeitado. O teste fica vinculado ao hash do rascunho e à versão de leitura dos arquivos.</p>
             <div className="rule-test-pair"><div><span>POSITIVO</span><strong>{example?.name ?? "Exemplo selecionado"}</strong></div><label>NEGATIVO<select value={negativeId} onChange={(event) => { setNegativeId(event.target.value); setTestResult(null); }}><option value="">Escolha outro documento</option>{docs.filter((item) => item.id !== exampleId).map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label></div>
-            <button className="save-button" type="button" disabled={busy || !rule || !negativeId} onClick={() => void runTest()}>{busy ? "Testando…" : "Salvar rascunho e testar"}</button>
+            <button className="save-button" type="button" disabled={!ruleExecutionEnabled || busy || !rule || !negativeId} onClick={() => void runTest()}>{busy ? "Testando…" : ruleExecutionEnabled ? "Salvar rascunho e testar" : "Teste indisponível"}</button>
             {testResult && <div className="rule-test-result"><h3>{testResult.can_publish ? "Teste aprovado" : "Teste precisa de ajuste"}</h3><p>Positivo: {testResult.positive_passed ? "correspondeu" : "não correspondeu"} · Negativo: {testResult.negative_passed ? "foi rejeitado" : "correspondeu ou ficou incerto"}</p>
               {[...testResult.positive, ...testResult.negative].map((item) => <details key={item.document_id}><summary>{item.name} · {stateLabel(item.decision === "match" ? "true" : item.decision === "no_match" ? "false" : "unknown")}</summary><p>Período: {item.period ?? "não identificado"} · Destino: {item.destination_preview?.join(" / ") ?? "aguardando período"}</p>{item.groups.map((group, index) => <div className="rule-condition-result" key={index}><strong>Alternativa {index + 1}: {stateLabel(group.state)}</strong>{group.conditions.map((condition, conditionIndex) => <small key={conditionIndex}>{fieldNames[condition.field] ?? condition.field}: {stateLabel(condition.state)}{condition.actual ? ` · lido: ${condition.actual}` : " · nenhum valor legível"}{condition.evidence ? ` · ${condition.evidence}` : ""}</small>)}</div>)}</details>)}
               {testResult.warnings.map((warning) => <p className="rule-warning" key={warning}>{warning}</p>)}
@@ -434,14 +441,14 @@ export default function RulesPage({ onOpenTargets }: { onOpenTargets: (kind: "ac
             <p className="step-label">ETAPA 7 · PUBLICAR</p><h2>Publique uma versão testada</h2><p className="rule-help">A publicação cria uma versão imutável para gerar sugestões. Não reclassifica o acervo antigo nem move arquivos.</p>
             <div className="rule-publish-card"><strong>{rule?.name ?? "Regra sem nome"}</strong><span>{target ? `${target.name} → ${target.folder_label}/AAAA/MM` : "Destino não selecionado"}</span><span>Arquivamento automático: desligado</span><span>Teste: {testResult?.can_publish && !isDirty ? "válido para este rascunho" : "execute novamente após editar"}</span></div>
             {isDirty && <p className="rule-warning">O rascunho mudou depois do teste. Faça um novo teste antes de publicar.</p>}
-            <button className="save-button" type="button" disabled={busy || !savedRule || !testResult?.can_publish || isDirty} onClick={() => void publish()}>{busy ? "Publicando…" : savedRule?.current_version ? `Publicar versão ${savedRule.current_version + 1}` : "Publicar versão testada"}</button>
+            <button className="save-button" type="button" disabled={!ruleExecutionEnabled || busy || !savedRule || !testResult?.can_publish || isDirty} onClick={() => void publish()}>{busy ? "Publicando…" : ruleExecutionEnabled ? savedRule?.current_version ? `Publicar versão ${savedRule.current_version + 1}` : "Publicar versão testada" : "Publicação indisponível"}</button>
           </>}
 
           <div className="rule-step-actions"><button className="button secondary" type="button" disabled={step === 0 || busy} onClick={() => setStep((current) => Math.max(0, current - 1))}>← Voltar</button>{step < 4 && <button className="save-button" type="button" disabled={!stepNextEnabled[step] || busy} onClick={() => { setError(""); setMessage(""); setStep((current) => Math.min(4, current + 1)); }}>Continuar →</button>}{step === 4 && <button className="save-button" type="button" disabled={!stepNextEnabled[step] || busy} onClick={() => { setError(""); setStep(5); }}>Continuar ao teste →</button>}{step === 5 && <button className="save-button" type="button" disabled={!testResult?.can_publish || busy} onClick={() => setStep(6)}>Continuar para publicar →</button>}</div>
         </div>
       </div>
 
-      <section className="rules-list"><div className="target-list-heading"><h2>Regras salvas</h2><span>{rules.length}</span></div>{loading ? <p>Carregando…</p> : rules.length ? rules.map((item) => <article className="rule-saved-card" key={item.id}><div><strong>{item.name}</strong><small>{item.current_version ? `Versão publicada ${item.current_version}` : "Rascunho"} · {item.enabled ? "ativa para sugestões" : item.current_version ? "desativada" : "ainda não publicada"}</small></div><span>Autoarquivamento desligado</span><div className="rule-card-actions"><button className="button secondary" type="button" disabled={busy || !item.draft} onClick={() => void editRule(item)}>Editar regra</button>{item.current_version > 0 && <button className="button secondary" type="button" disabled={busy} onClick={() => void toggleRule(item)}>{item.enabled ? "Desativar" : "Ativar"}</button>}</div></article>) : <p className="rule-help">Nenhuma regra foi publicada ainda.</p>}</section>
+      <section className="rules-list"><div className="target-list-heading"><h2>Regras salvas</h2><span>{rules.length}</span></div>{loading ? <p>Carregando…</p> : rules.length ? rules.map((item) => <article className="rule-saved-card" key={item.id}><div><strong>{item.name}</strong><small>{item.current_version ? `Versão publicada ${item.current_version}` : "Rascunho"} · {item.enabled ? "ativa para sugestões" : item.current_version ? "desativada" : "ainda não publicada"}</small></div><span>Autoarquivamento desligado</span><div className="rule-card-actions"><button className="button secondary" type="button" disabled={busy || !item.draft} onClick={() => void editRule(item)}>Editar regra</button>{item.current_version > 0 && <button className="button secondary" type="button" disabled={!ruleExecutionEnabled || busy} onClick={() => void toggleRule(item)}>{item.enabled ? "Desativar" : "Ativar"}</button>}</div></article>) : <p className="rule-help">Nenhuma regra foi publicada ainda.</p>}</section>
     </section>
   );
 }

@@ -97,7 +97,7 @@ export type DocumentItem = {
   classification: Classification;
   field_origins: Record<string, FieldOrigin>;
   extracted_fields?: ExtractedField[];
-  content_url?: string;
+  content_url?: string | null;
   duplicate?: boolean;
   rule_suggestion?: RuleSuggestion | null;
   decision?: {
@@ -150,7 +150,18 @@ export type RuleSuggestion = {
   automatic_archive: false;
 };
 
-export type DocumentStatus = { ready: boolean; grouping_ready: boolean; message: string };
+export type DocumentStatus = {
+  ready: boolean;
+  grouping_ready: boolean;
+  storage_mode?: "local" | "hosted";
+  uploads_enabled?: boolean;
+  classification_enabled?: boolean;
+  content_available?: boolean;
+  rule_execution_enabled?: boolean;
+  label_profiles_enabled?: boolean;
+  drive_test_enabled?: boolean;
+  message: string;
+};
 
 export type DriveTestStatus = {
   ready: boolean;
