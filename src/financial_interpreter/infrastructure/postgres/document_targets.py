@@ -34,7 +34,8 @@ class PostgresDocumentTargetRepository(DocumentTargetRepository):
         with self._database.owner_transaction(self._owner_id) as connection:
             rows = connection.execute(
                 """SELECT t.id,t.target_kind,t.name,t.category,t.active,t.revision,
-                          d.folder_label,d.version AS destination_version,d.period_layout
+                          d.folder_label,d.version AS destination_version,d.period_layout,
+                          d.drive_connection_id,d.drive_base_folder_id
                    FROM docstore.document_targets t
                    LEFT JOIN docstore.document_target_destinations d
                      ON d.owner_id=t.owner_id AND d.target_id=t.id AND d.is_current
@@ -249,7 +250,7 @@ def _target_json(row: tuple[Any, ...]) -> dict[str, Any]:
         "destination_version": row[7],
         "period_layout": row[8],
         "destination_sample": ["Documentos", row[3], row[6], "AAAA", "MM"],
-        "drive_configured": False,
+        "drive_configured": bool(row[9] and row[10]),
     }
 
 

@@ -28,6 +28,9 @@ dev = [
 postgres = [
   "psycopg[binary]>=3.2,<4",
 ]
+oci = [
+  "oci>=2.187,<3",
+]
 desktop = [
   "pywebview>=5.4,<6",
   "pyinstaller>=6,<7",
@@ -47,6 +50,8 @@ where = ["src"]
 [tool.setuptools.package-data]
 financial_interpreter = [
   "infrastructure/migrations/*.sql",
+  "infrastructure/postgres/documents/*.sql",
+  "infrastructure/postgres/finance/*.sql",
   "static/theme.css",
   "static/documents/*",
   "static/documents/**/*",
