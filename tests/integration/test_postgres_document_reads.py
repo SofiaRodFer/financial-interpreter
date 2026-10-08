@@ -13,6 +13,9 @@ from fastapi.testclient import TestClient
 from financial_interpreter.config import Settings
 from financial_interpreter.connectors.extraction.local_documents import ExtractionResult
 from financial_interpreter.infrastructure.file_store import StoredBlob
+from financial_interpreter.infrastructure.postgres.document_classification_factory import (
+    PostgresDocumentClassificationServiceFactory,
+)
 from financial_interpreter.infrastructure.postgres.document_read_factory import (
     PostgresDocumentReadServiceFactory,
 )
@@ -352,6 +355,8 @@ def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
     target_ids: list[tuple[object, str]] = []
     rule_ids: list[tuple[object, str]] = []
     read_documents: list[tuple[object, str, str, dict]] = []
+    owner_only_document_id = f"fi-document-api-private-{uuid4().hex}"
+    owner_only_target_id = str(uuid4())
     try:
         for owner in (owner_id, other_owner_id):
             target = DocumentTargetService(
@@ -362,7 +367,7 @@ def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
             target_ids.append((owner, target["id"]))
 
         document_id = f"fi-document-api-{uuid4().hex}"
-        read_target_id = f"fi-document-api-target-{uuid4().hex}"
+        read_target_id = str(uuid4())
         for owner, confirmed in ((owner_id, False), (other_owner_id, True)):
             record = _seed_document(
                 database,
@@ -372,6 +377,17 @@ def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
                 confirmed=confirmed,
             )
             read_documents.append((owner, document_id, read_target_id, record))
+        owner_only_record = _seed_document(
+            database,
+            owner_id,
+            owner_only_document_id,
+            owner_only_target_id,
+            confirmed=False,
+            target_name="Água sintética",
+        )
+        read_documents.append(
+            (owner_id, owner_only_document_id, owner_only_target_id, owner_only_record)
+        )
 
         with TemporaryDirectory(prefix="financial-interpreter-doc-api-") as app_root:
             settings = Settings(
@@ -389,6 +405,9 @@ def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
                     finance_service_factory=object(),
                     document_target_service_factory=(
                         PostgresDocumentTargetServiceFactory(database)
+                    ),
+                    document_classification_service_factory=(
+                        PostgresDocumentClassificationServiceFactory(database)
                     ),
                     document_read_service_factory=(
                         PostgresDocumentReadServiceFactory(database)
@@ -413,12 +432,19 @@ def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
                 assert status["ready"] is True
                 assert status["storage_mode"] == "hosted"
                 assert status["uploads_enabled"] is False
-                assert status["classification_enabled"] is False
+                assert status["classification_enabled"] is True
                 assert status["content_available"] is False
                 assert status["rule_execution_enabled"] is False
                 assert status["drive_test_enabled"] is False
                 assert status["grouping_ready"] is False
                 assert client.get("/api/documents/status").status_code == 401
+                assert (
+                    client.patch(
+                        f"/api/documents/{document_id}/classification",
+                        json={},
+                    ).status_code
+                    == 401
+                )
 
                 owner_page = client.get(
                     "/api/documents?limit=100&offset=0", headers=owner_headers
@@ -426,7 +452,10 @@ def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
                 other_page = client.get(
                     "/api/documents?limit=100&offset=0", headers=other_headers
                 ).json()
-                assert [item["id"] for item in owner_page["items"]] == [document_id]
+                assert {item["id"] for item in owner_page["items"]} == {
+                    document_id,
+                    owner_only_document_id,
+                }
                 assert [item["id"] for item in other_page["items"]] == [document_id]
                 assert owner_page["items"][0]["classification"]["category"] == "Contas"
                 assert (
@@ -445,6 +474,51 @@ def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
                     == "Notas fiscais"
                 )
 
+                classification_payload = {
+                    "document_type": "bill",
+                    "category": "Contas",
+                    "target_name": "Energia revisada",
+                    "target_id": read_target_id,
+                    "period": "2026-09",
+                    "amount": "154,90",
+                    "expected_revision": 1,
+                }
+                revised = client.patch(
+                    f"/api/documents/{document_id}/classification",
+                    headers=owner_headers,
+                    json=classification_payload,
+                )
+                assert revised.status_code == 200, revised.text
+                revised_item = revised.json()
+                assert revised_item["revision"] == 2
+                assert revised_item["classification"]["confirmed"] is True
+                assert (
+                    revised_item["classification"]["target_name"] == "Energia revisada"
+                )
+                assert revised_item["content_url"] is None
+                assert "storage_key" not in revised_item
+
+                other_owner_document = client.get(
+                    f"/api/documents/{document_id}", headers=other_headers
+                ).json()
+                assert other_owner_document["revision"] == 1
+                assert (
+                    other_owner_document["classification"]["category"]
+                    == "Notas fiscais"
+                )
+                stale = client.patch(
+                    f"/api/documents/{document_id}/classification",
+                    headers=owner_headers,
+                    json=classification_payload,
+                )
+                assert stale.status_code == 409
+                cross_owner = client.patch(
+                    f"/api/documents/{owner_only_document_id}/classification",
+                    headers=other_headers,
+                    json={**classification_payload, "target_id": ""},
+                )
+                assert cross_owner.status_code == 404
+
                 owner_items = client.get(
                     "/api/documents/accounts", headers=owner_headers
                 ).json()["items"]
@@ -454,6 +528,7 @@ def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
                 assert {item["id"] for item in owner_items} == {
                     target_ids[0][1],
                     read_target_id,
+                    owner_only_target_id,
                 }
                 assert {item["id"] for item in other_items} == {target_ids[1][1]}
 
@@ -673,7 +748,9 @@ def _remove_ingested_document(database, owner_id, document_id):
         )
 
 
-def _seed_document(database, owner_id, document_id, target_id, *, confirmed):
+def _seed_document(
+    database, owner_id, document_id, target_id, *, confirmed, target_name=None
+):
     from uuid import UUID
 
     from psycopg.types.json import Jsonb
@@ -686,7 +763,9 @@ def _seed_document(database, owner_id, document_id, target_id, *, confirmed):
     approval_id = f"fi-document-approval-{uuid4().hex}"
     category = "Contas" if not confirmed else "Notas fiscais"
     target_kind = "account" if not confirmed else "subject"
-    target_name = "Energia sintética" if not confirmed else "Fornecedor sintético"
+    target_name = target_name or (
+        "Energia sintética" if not confirmed else "Fornecedor sintético"
+    )
     period = "2026-09" if not confirmed else "2026-08"
     values = {
         "category": category,
@@ -789,6 +868,24 @@ def _seed_document(database, owner_id, document_id, target_id, *, confirmed):
 
 
 def _remove_document(database, owner_id, document_id, target_id, record):
+    with database.owner_transaction(owner_id) as connection:
+        connection.execute(
+            """DELETE FROM docstore.document_approvals
+               WHERE owner_id=%s AND decision_id IN (
+                   SELECT id FROM docstore.document_decisions
+                   WHERE owner_id=%s AND document_id=%s
+               )""",
+            (owner_id, owner_id, document_id),
+        )
+        connection.execute(
+            "DELETE FROM docstore.document_decisions WHERE owner_id=%s AND document_id=%s",
+            (owner_id, document_id),
+        )
+        connection.execute(
+            """DELETE FROM docstore.audit_events
+               WHERE owner_id=%s AND entity_type='document' AND entity_id=%s""",
+            (owner_id, document_id),
+        )
     for table, column, value in (
         ("document_approvals", "id", record["approval_id"]),
         ("document_decisions", "id", record["decision_id"]),

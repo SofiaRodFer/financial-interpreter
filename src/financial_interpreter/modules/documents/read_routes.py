@@ -15,6 +15,8 @@ from .read_service_factory import DocumentReadServiceFactory
 def create_document_read_router(
     factory: DocumentReadServiceFactory,
     get_principal: Callable[[Request], AuthenticatedPrincipal],
+    *,
+    classification_enabled: bool = False,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/documents", tags=["document-reads"])
 
@@ -52,12 +54,12 @@ def create_document_read_router(
             "grouping_ready": False,
             "storage_mode": "hosted",
             "uploads_enabled": False,
-            "classification_enabled": False,
+            "classification_enabled": classification_enabled,
             "content_available": False,
             "rule_execution_enabled": False,
             "label_profiles_enabled": False,
             "drive_test_enabled": False,
-            "message": "Acervo hospedado em modo de leitura; arquivos e classificação aguardam adapters próprios"
+            "message": "Acervo hospedado disponível para consulta e revisão de classificação"
             if ready
             else "O schema documental hospedado não está disponível",
         }

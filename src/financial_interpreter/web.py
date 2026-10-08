@@ -32,6 +32,9 @@ from .modules.authentication import (
     APIAuthenticationMiddleware,
     AuthenticatedPrincipal,
 )
+from .modules.documents.classification_service_factory import (
+    DocumentClassificationServiceFactory,
+)
 from .modules.documents.read_service_factory import DocumentReadServiceFactory
 from .modules.documents.service_factory import DocumentTargetServiceFactory
 from .modules.finance.account_alias import AccountAliasService
@@ -240,6 +243,8 @@ def create_app(
     transaction_listing_service: TransactionListingService | None = None,
     finance_service_factory: FinanceServiceFactory | None = None,
     document_target_service_factory: DocumentTargetServiceFactory | None = None,
+    document_classification_service_factory: DocumentClassificationServiceFactory
+    | None = None,
     document_read_service_factory: DocumentReadServiceFactory | None = None,
     auth_verifier: AccessTokenVerifier | None = None,
 ):
@@ -353,6 +358,7 @@ def create_app(
         )
     has_request_scoped_documents = (
         document_target_service_factory is not None
+        or document_classification_service_factory is not None
         or document_read_service_factory is not None
     )
     if has_request_scoped_documents and auth_verifier is None:
@@ -379,6 +385,7 @@ def create_app(
             runtime_mode != "local"
             or finance_service_factory is not None
             or document_target_service_factory is not None
+            or document_classification_service_factory is not None
             or document_read_service_factory is not None
         ):
             raise HTTPException(
@@ -1607,6 +1614,20 @@ def create_app(
         app.include_router(
             create_document_read_router(
                 document_read_service_factory,
+                get_authenticated_principal,
+                classification_enabled=(
+                    document_classification_service_factory is not None
+                ),
+            )
+        )
+    if document_classification_service_factory is not None:
+        from .modules.documents.classification_routes import (
+            create_document_classification_router,
+        )
+
+        app.include_router(
+            create_document_classification_router(
+                document_classification_service_factory,
                 get_authenticated_principal,
             )
         )

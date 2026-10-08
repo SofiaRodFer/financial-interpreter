@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import unicodedata
 from pathlib import Path
 from typing import BinaryIO
@@ -12,21 +11,12 @@ from ...infrastructure.file_store import (
     BlobIntegrityError,
     DocumentBlobStore,
 )
-from .repository import DocumentNotFound, DocumentRepository
-
-DOCUMENT_CATEGORIES = ("Contas", "Notas fiscais", "Outros")
-DOCUMENT_TYPES = (
-    "unknown",
-    "bill",
-    "payment_receipt",
-    "bank_slip",
-    "nfe",
-    "nfce",
-    "nfse",
-    "receipt",
-    "other",
+from .classification_service import (
+    DOCUMENT_CATEGORIES,
+    DOCUMENT_TYPES,
+    DocumentClassificationService,
 )
-_PERIOD = re.compile(r"^20\d{2}-(0[1-9]|1[0-2])$")
+from .repository import DocumentNotFound, DocumentRepository
 
 
 class DocumentFileUnavailable(RuntimeError):
@@ -39,6 +29,7 @@ class DocumentService:
     ) -> None:
         self.repository = repository
         self.blobs = blobs
+        self.classification_service = DocumentClassificationService(repository)
 
     def is_ready(self) -> bool:
         return self.repository.is_ready()
@@ -134,37 +125,17 @@ class DocumentService:
         target_id: str = "",
         rule_suggestion: dict[str, object] | None = None,
     ) -> dict[str, object]:
-        if document_type not in DOCUMENT_TYPES:
-            raise ValueError("Tipo documental inválido")
-        if category not in DOCUMENT_CATEGORIES:
-            raise ValueError("Categoria documental inválida")
-        if target_id and not self.repository.target_matches_category(target_id, category):
-            raise ValueError("Selecione um cadastro ativo compatível com a categoria")
-        if len(target_name.strip()) > 120:
-            raise ValueError("O nome da conta ou assunto deve ter até 120 caracteres")
-        if period and not _PERIOD.fullmatch(period):
-            raise ValueError("Informe um período válido no formato AAAA-MM")
-        if category == "Contas" and period:
-            year, month = (int(part) for part in period.split("-"))
-            if year < 1900 or month not in range(1, 13):
-                raise ValueError("Competência inválida")
-        if len(amount) > 32:
-            raise ValueError("O valor informado é longo demais")
-        item = self.repository.update_classification(
+        return self.classification_service.revise_classification(
             document_id,
-            expected_revision,
-            {
-                "document_type": document_type,
-                "category": category,
-                "target_name": target_name,
-                "target_id": target_id,
-                "period": period,
-                "amount": amount,
-            },
+            expected_revision=expected_revision,
+            document_type=document_type,
+            category=category,
+            target_name=target_name,
+            target_id=target_id,
+            period=period,
+            amount=amount,
             rule_suggestion=rule_suggestion,
         )
-        item.pop("storage_key", None)
-        return item
 
     def content(self, document_id: str) -> tuple[Path, str, str]:
         item = self.repository.get(document_id)
@@ -190,7 +161,9 @@ class DocumentService:
         path, mime_type, _ = self.content(document_id)
         extraction = extract_local_document(path, mime_type)
         if not extraction.source_text.strip():
-            raise ValueError("Este arquivo não tem texto local suficiente para um perfil por rótulo")
+            raise ValueError(
+                "Este arquivo não tem texto local suficiente para um perfil por rótulo"
+            )
         item = self.repository.get(document_id)
         if item is None:
             raise DocumentNotFound(document_id)
