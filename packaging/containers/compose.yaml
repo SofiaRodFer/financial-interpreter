@@ -15,6 +15,7 @@ x-runtime: &runtime
     APP_RUNTIME_MODE: hosted
     OCI_AUTH_MODE: instance_principal
     POSTGRES_SSL_ROOT_CERT: /run/ca/postgres.crt
+    OMP_THREAD_LIMIT: "1"
   volumes:
     - type: bind
       source: ${FI_POSTGRES_CA:?Set FI_POSTGRES_CA to the public CA file}
@@ -23,7 +24,7 @@ x-runtime: &runtime
       bind:
         create_host_path: false
   tmpfs:
-    - /tmp:size=1073741824,mode=1777
+    - /tmp:size=${FI_TMPFS_BYTES:-134217728},mode=1777
   pids_limit: 128
   stop_grace_period: 90s
   logging:
@@ -35,7 +36,8 @@ services:
   api:
     <<: *runtime
     command: [api]
-    mem_limit: 1g
+    mem_limit: ${FI_API_MEMORY:-192m}
+    memswap_limit: ${FI_API_MEMORY:-192m}
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
       interval: 15s
@@ -45,8 +47,11 @@ services:
   intake:
     <<: *runtime
     command: [intake]
-    mem_limit: 3g
+    mem_limit: ${FI_INTAKE_MEMORY:-256m}
+    memswap_limit: ${FI_INTAKE_MEMORY:-256m}
+    cpus: ${FI_INTAKE_CPUS:-0.5}
   drive:
     <<: *runtime
     command: [drive]
-    mem_limit: 512m
+    mem_limit: ${FI_DRIVE_MEMORY:-128m}
+    memswap_limit: ${FI_DRIVE_MEMORY:-128m}

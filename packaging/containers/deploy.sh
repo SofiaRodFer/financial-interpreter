@@ -1,6 +1,30 @@
 #!/usr/bin/env bash
 # Runs on the OCI host. Registry authentication is provided externally, never as an argument.
-set -euo pipefail
+set -Eeuo pipefail
+# OCI Run Command runs as ocarun. Only deployments explicitly launched by the
+# Vault wrapper use the separately approved Docker sudo permission.
+docker() {
+  if [[ "${FI_DOCKER_SUDO:-0}" == 1 ]]; then
+    : "${FI_DOCKER_CONFIG:?Set FI_DOCKER_CONFIG}"
+    if [[ "$1" == compose ]]; then
+      shift
+      # sudo resets env. Forward only Compose's public paths, image and limits;
+      # regenerate for each call so rollback receives the previous image.
+      python3 - <<'PYENV' > "$FI_DOCKER_CONFIG/compose.env"
+import json, os
+for key in ("FI_IMAGE", "FI_RUNTIME_ENV", "FI_POSTGRES_CA", "FI_API_MEMORY",
+            "FI_INTAKE_MEMORY", "FI_DRIVE_MEMORY", "FI_INTAKE_CPUS", "FI_TMPFS_BYTES"):
+    if key in os.environ:
+        print(key + "=" + json.dumps(os.environ[key]))
+PYENV
+      sudo -n /usr/bin/docker --config "$FI_DOCKER_CONFIG" compose --env-file "$FI_DOCKER_CONFIG/compose.env" "$@"
+    else
+      sudo -n /usr/bin/docker --config "$FI_DOCKER_CONFIG" "$@"
+    fi
+  else
+    command docker "$@"
+  fi
+}
 : "${FI_RUNTIME_ENV:?Set FI_RUNTIME_ENV}"
 : "${FI_POSTGRES_CA:?Set FI_POSTGRES_CA}"
 IMAGE="${1:?Usage: deploy.sh ghcr.io/sofiarodfer/financial-interpreter@sha256:<digest>}"

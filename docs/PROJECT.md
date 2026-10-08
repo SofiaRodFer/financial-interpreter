@@ -138,5 +138,8 @@ OCI de sete dias (2.016 amostras de máximos de cinco minutos) indicam memória 
 60,68%, pico 77,46%; compartilhar deixaria pouca margem. VM substituta confirmada:
 cloud-init done, Docker 29.1.3/Compose 2.40.3 via Run Command, 530 MiB disponíveis e
 45 GB livres. Disco anterior de 50 GB preservado na troca aprovada (total 147 GB).
-Próximo passo: ajustar limites dos containers para 1 GB, instalar imagem, ligar CD
+Limites iniciais e deploy com token Vault temporário implementados; oito testes Linux
+verificam login/limpeza e rollback (com e sem sudo). Fluxo remoto ainda não executado.
+Próximo passo: concluir MFA GitHub e credencial GHCR de leitura, configurar os segredos
+e owner de runtime, instalar imagem e validar consumo real; depois ligar CD
 com credencial restrita, completar Auth/OAuth e executar o fluxo documental real.
