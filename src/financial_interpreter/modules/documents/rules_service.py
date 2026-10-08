@@ -16,7 +16,11 @@ from ...connectors.extraction.labeled_text import (
     validate_label_profile,
 )
 from ...infrastructure.database import DocumentsDatabase
+from ...infrastructure.sqlite_document_rule_drafts import (
+    SQLiteDocumentRuleDraftRepository,
+)
 from ...infrastructure.sqlite_document_targets import SQLiteDocumentTargetRepository
+from .rule_drafts import DocumentRuleDraftRepository, DocumentRuleDraftService
 from .rule_engine import (
     canonical_json,
     content_hash,
@@ -42,11 +46,15 @@ class RuleService:
         document_service: Any | None = None,
         *,
         target_repository: DocumentTargetRepository | None = None,
+        rule_draft_repository: DocumentRuleDraftRepository | None = None,
     ) -> None:
         self.database = database
         self.document_service = document_service
         self.targets = DocumentTargetService(
             target_repository or SQLiteDocumentTargetRepository(database)
+        )
+        self.rule_drafts = DocumentRuleDraftService(
+            rule_draft_repository or SQLiteDocumentRuleDraftRepository(database)
         )
 
     def is_ready(self) -> bool:
@@ -422,86 +430,13 @@ class RuleService:
             )
 
     def list_rules(self) -> list[dict[str, Any]]:
-        with closing(self.database.connect()) as connection:
-            self._require_schema(connection)
-            rows = connection.execute(
-                """SELECT r.id,r.name,r.revision,r.current_version,r.enabled,r.created_at,r.updated_at,
-                          d.draft_json,d.draft_hash,
-                          v.rule_json AS published_json,v.draft_hash AS published_hash,
-                          (SELECT MAX(created_at) FROM document_rule_test_runs t WHERE t.rule_id=r.id) AS last_test_at
-                   FROM document_rules r
-                   LEFT JOIN document_rule_drafts d ON d.rule_id=r.id
-                   LEFT JOIN document_rule_versions v ON v.rule_id=r.id AND v.version=r.current_version
-                   ORDER BY r.updated_at DESC,r.name COLLATE NOCASE"""
-            ).fetchall()
-        return [self._rule_summary(row) for row in rows]
+        return self.rule_drafts.list_rules()
 
     def save_draft(self, value: dict[str, Any], rule_id: str | None = None, expected_revision: int | None = None) -> dict[str, Any]:
-        rule = validate_rule(value)
-        digest = content_hash(rule)
-        now = _now()
-        with closing(self.database.connect()) as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            try:
-                self._require_schema(connection)
-                target_id = rule["actions"].get("account_id") or rule["actions"].get("subject_id")
-                target = connection.execute(
-                    "SELECT target_kind,category,active FROM document_targets WHERE id=?", (target_id,)
-                ).fetchone()
-                expected_kind = "account" if "account_id" in rule["actions"] else "subject"
-                if target is None or not target["active"] or target["target_kind"] != expected_kind or target["category"] != rule["actions"]["document_category"]:
-                    raise ValueError("Selecione uma conta ou assunto ativo da categoria indicada")
-                if rule_id is None:
-                    rule_id = str(uuid4())
-                    connection.execute(
-                        """INSERT INTO document_rules(id,name,revision,current_version,enabled,created_at,updated_at)
-                           VALUES(?,?,1,0,0,?,?)""",
-                        (rule_id, rule["name"], now, now),
-                    )
-                    revision = 1
-                else:
-                    row = connection.execute(
-                        "SELECT revision FROM document_rules WHERE id=?", (rule_id,)
-                    ).fetchone()
-                    if row is None:
-                        raise RuleNotFound(rule_id)
-                    revision = int(row["revision"])
-                    if expected_revision != revision:
-                        raise RuleRevisionConflict(
-                            f"A revisão atual é {revision}; recarregue a regra antes de salvar."
-                        )
-                    revision += 1
-                    connection.execute(
-                        "UPDATE document_rules SET name=?,revision=?,updated_at=? WHERE id=?",
-                        (rule["name"], revision, now, rule_id),
-                    )
-                connection.execute(
-                    """INSERT INTO document_rule_drafts(rule_id,draft_json,draft_hash,updated_at)
-                       VALUES(?,?,?,?) ON CONFLICT(rule_id) DO UPDATE SET
-                       draft_json=excluded.draft_json,draft_hash=excluded.draft_hash,updated_at=excluded.updated_at""",
-                    (rule_id, canonical_json(rule), digest, now),
-                )
-                connection.commit()
-            except Exception:
-                connection.rollback()
-                raise
-        return self.get_rule(str(rule_id))
+        return self.rule_drafts.save_draft(value, rule_id, expected_revision)
 
     def get_rule(self, rule_id: str) -> dict[str, Any]:
-        with closing(self.database.connect()) as connection:
-            self._require_schema(connection)
-            row = connection.execute(
-                """SELECT r.id,r.name,r.revision,r.current_version,r.enabled,r.created_at,r.updated_at,
-                          d.draft_json,d.draft_hash,
-                          v.rule_json AS published_json,v.draft_hash AS published_hash
-                   FROM document_rules r LEFT JOIN document_rule_drafts d ON d.rule_id=r.id
-                   LEFT JOIN document_rule_versions v ON v.rule_id=r.id AND v.version=r.current_version
-                   WHERE r.id=?""",
-                (rule_id,),
-            ).fetchone()
-        if row is None:
-            raise RuleNotFound(rule_id)
-        return self._rule_summary(row)
+        return self.rule_drafts.get_rule(rule_id)
 
     def test_rule(
         self, rule_id: str, *, expected_revision: int, draft_hash: str,
@@ -872,19 +807,6 @@ class RuleService:
         if len(rule["any_of"]) > 1:
             warnings.append("Cada alternativa OR é avaliada separadamente; uma alternativa fraca não herda a força de outra.")
         return warnings
-
-    @staticmethod
-    def _rule_summary(row: sqlite3.Row) -> dict[str, Any]:
-        draft = json.loads(row["draft_json"]) if row["draft_json"] else None
-        published = json.loads(row["published_json"]) if row["published_json"] else None
-        return {
-            "id": row["id"], "name": row["name"], "revision": int(row["revision"]),
-            "current_version": int(row["current_version"]), "enabled": bool(row["enabled"]),
-            "draft": draft, "draft_hash": row["draft_hash"],
-            "published": published, "published_hash": row["published_hash"],
-            "last_test_at": row["last_test_at"] if "last_test_at" in row.keys() else None,
-            "automatic_archive": False,
-        }
 
 def _source_fingerprint(documents: dict[str, dict[str, Any]]) -> str:
     sources = [

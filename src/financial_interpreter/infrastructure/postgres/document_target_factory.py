@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from ...modules.authentication import AuthenticatedPrincipal
+from ...modules.documents.rule_drafts import DocumentRuleDraftService
 from ...modules.documents.service_factory import DocumentTargetServiceFactory
 from ...modules.documents.targets import DocumentTargetService
+from .document_rule_drafts import PostgresDocumentRuleDraftRepository
 from .document_targets import PostgresDocumentTargetRepository
 from .session import PostgresDatabase
 
@@ -20,6 +22,13 @@ class PostgresDocumentTargetServiceFactory(DocumentTargetServiceFactory):
     ) -> DocumentTargetService:
         return DocumentTargetService(
             PostgresDocumentTargetRepository(self._database, principal.owner_id)
+        )
+
+    def document_rule_draft_service(
+        self, principal: AuthenticatedPrincipal
+    ) -> DocumentRuleDraftService:
+        return DocumentRuleDraftService(
+            PostgresDocumentRuleDraftRepository(self._database, principal.owner_id)
         )
 
 

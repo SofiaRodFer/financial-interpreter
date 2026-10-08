@@ -21,6 +21,7 @@ else:
 
 
 from .routes import _local_runtime_dependencies, _require_same_origin
+from .rule_draft_routes import RuleDraftUpdate
 from .rules_service import (
     RuleNotFound,
     RuleRevisionConflict,
@@ -30,11 +31,6 @@ from .rules_service import (
 )
 from .service import DocumentFileUnavailable, DocumentNotFound
 from .target_routes import TargetCreate, TargetUpdate
-
-
-class RuleDraftUpdate(_StrictModel):
-    expected_revision: int = Field(ge=1)
-    rule: dict[str, object]
 
 
 class RuleTestRequest(_StrictModel):

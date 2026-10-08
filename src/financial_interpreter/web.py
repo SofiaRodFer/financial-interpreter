@@ -1539,6 +1539,9 @@ def create_app(
     from .modules.documents.drive_routes import create_drive_test_router
     from .modules.documents.drive_test_service import DriveTestService
     from .modules.documents.routes import create_documents_router
+    from .modules.documents.rule_draft_routes import (
+        create_document_rule_drafts_router,
+    )
     from .modules.documents.rules_routes import create_rules_router
     from .modules.documents.rules_service import RuleService
     from .modules.documents.target_routes import create_document_targets_router
@@ -1561,6 +1564,12 @@ def create_app(
     if document_target_service_factory is not None:
         app.include_router(
             create_document_targets_router(
+                document_target_service_factory,
+                get_authenticated_principal,
+            )
+        )
+        app.include_router(
+            create_document_rule_drafts_router(
                 document_target_service_factory,
                 get_authenticated_principal,
             )

@@ -347,6 +347,7 @@ def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
             return owner_services[token]
 
     target_ids: list[tuple[object, str]] = []
+    rule_ids: list[tuple[object, str]] = []
     try:
         for owner in (owner_id, other_owner_id):
             target = DocumentTargetService(
@@ -428,7 +429,92 @@ def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
                 created = response.json()
                 target_ids.append((owner_id, created["id"]))
                 assert created["destination_version"] == 1
+
+                draft = {
+                    "schema_version": 1,
+                    "name": "Energia · classificação sintética",
+                    "document_types": ["bill"],
+                    "any_of": [
+                        {
+                            "all_of": [
+                                {
+                                    "field": "issuer.name",
+                                    "op": "eq",
+                                    "value": "Companhia sintética",
+                                }
+                            ]
+                        }
+                    ],
+                    "actions": {
+                        "account_id": target_ids[0][1],
+                        "document_category": "Contas",
+                    },
+                    "period_strategy": {
+                        "kind": "explicit_field",
+                        "field": "competence",
+                    },
+                    "automatic_archive": False,
+                    "example_document_ids": [str(uuid4())],
+                }
+                response = client.post(
+                    "/api/documents/rules",
+                    headers=owner_headers,
+                    json=draft,
+                )
+                assert response.status_code == 201
+                saved_rule = response.json()
+                rule_ids.append((owner_id, saved_rule["id"]))
+                assert saved_rule["revision"] == 1
+                assert saved_rule["current_version"] == 0
+                assert saved_rule["enabled"] is False
+                assert saved_rule["draft"]["name"] == draft["name"]
+                assert (
+                    client.get("/api/documents/rules", headers=other_headers).json()[
+                        "items"
+                    ]
+                    == []
+                )
+
+                draft["name"] = "Energia · rascunho revisado"
+                response = client.put(
+                    f"/api/documents/rules/{saved_rule['id']}",
+                    headers=owner_headers,
+                    json={"expected_revision": 1, "rule": draft},
+                )
+                assert response.status_code == 200
+                assert response.json()["revision"] == 2
+                stale = client.put(
+                    f"/api/documents/rules/{saved_rule['id']}",
+                    headers=owner_headers,
+                    json={"expected_revision": 1, "rule": draft},
+                )
+                assert stale.status_code == 409
+                cross_owner = client.put(
+                    f"/api/documents/rules/{saved_rule['id']}",
+                    headers=other_headers,
+                    json={"expected_revision": 2, "rule": draft},
+                )
+                assert cross_owner.status_code == 404
+                assert (
+                    client.post(
+                        f"/api/documents/rules/{saved_rule['id']}/test",
+                        headers=owner_headers,
+                        json={},
+                    ).status_code
+                    == 503
+                )
     finally:
+        for owner, rule_id in rule_ids:
+            with database.owner_transaction(owner) as connection:
+                connection.execute(
+                    """DELETE FROM docstore.document_rule_drafts
+                       WHERE owner_id=%s AND rule_id=%s""",
+                    (owner, rule_id),
+                )
+                connection.execute(
+                    "DELETE FROM docstore.document_rules WHERE owner_id=%s AND id=%s",
+                    (owner, rule_id),
+                )
         for owner, target_id in target_ids:
             with database.owner_transaction(owner) as connection:
                 connection.execute(
