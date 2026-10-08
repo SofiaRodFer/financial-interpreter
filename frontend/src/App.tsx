@@ -5,7 +5,13 @@ import { documentsApi } from "./api";
 import BillPaymentLinks from "./BillPaymentLinks";
 import IntakeQueue from "./IntakeQueue";
 import type { IntakeQueueEntry } from "./IntakeQueue";
-import { clearDocumentIntakeKey, documentIntakeKey } from "./document-intake-key";
+import {
+  clearDocumentIntakeKey,
+  documentIntakeKey,
+  recentDocumentIntakeIds,
+  rememberDocumentIntake,
+  forgetDocumentIntake,
+} from "./document-intake-key";
 import DrivePage from "./DrivePage";
 import DriveMovePlanPanel from "./DriveMovePlanPanel";
 import RulesPage from "./RulesPage";
@@ -222,6 +228,7 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
   }
 
   function applyReceipt(entryId: string, receipt: DocumentIntakeReceipt) {
+    rememberDocumentIntake(receipt.id);
     updateIntakeEntry(entryId, {
       receiptId: receipt.id,
       stage: receipt.status,
@@ -260,7 +267,7 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
   }
 
   async function submitHostedIntake(entry: IntakeQueueEntry): Promise<boolean> {
-    if (!entry.idempotencyKey) {
+    if (!entry.file || !entry.idempotencyKey) {
       updateIntakeEntry(entry.id, { stage: "failed", message: "Não foi possível preparar uma chave segura para este envio." });
       return false;
     }
@@ -291,6 +298,10 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
   async function retryIntake(entryId: string) {
     const entry = intakeQueue.find((item) => item.id === entryId);
     if (!entry) return;
+    if (!entry.file) {
+      updateIntakeEntry(entry.id, { message: "Selecione novamente o arquivo original para tentar o envio." });
+      return;
+    }
     setBusy(true);
     setError("");
     if (isHosted) {
@@ -328,6 +339,33 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
       });
     }
   }
+
+  useEffect(() => {
+    const savedIds = recentDocumentIntakeIds();
+    if (!savedIds.length) return;
+    let active = true;
+    void Promise.all(savedIds.map(async (id) => {
+      try {
+        return await documentsApi.intakeStatus(id);
+      } catch {
+        return null;
+      }
+    })).then((receipts) => {
+      if (!active) return;
+      const restored = receipts.filter((receipt): receipt is DocumentIntakeReceipt => receipt !== null).map((receipt) => ({
+        id: receipt.id,
+        fileName: receipt.original_name,
+        receiptId: receipt.id,
+        documentId: receipt.document_id ?? undefined,
+        stage: receipt.status,
+      }));
+      setIntakeQueue((current) => {
+        const currentReceiptIds = new Set(current.map((entry) => entry.receiptId ?? entry.id));
+        return [...restored.filter((entry) => !currentReceiptIds.has(entry.id)), ...current].slice(0, 24);
+      });
+    });
+    return () => { active = false; };
+  }, []);
 
   async function selectDocument(id: string) {
     if (id === selectedId && selected) return;
@@ -380,6 +418,7 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
             entries.push({
               id: crypto.randomUUID(),
               file,
+              fileName: file.name,
               stage: "failed",
               message: file.size > MAX_DOCUMENT_UPLOAD_BYTES
                 ? "Arquivo acima do limite de 20 MB."
@@ -389,6 +428,7 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
             entries.push({
               id: crypto.randomUUID(),
               file,
+              fileName: file.name,
               idempotencyKey: await documentIntakeKey(file),
               stage: "waiting",
             });
@@ -415,6 +455,7 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
     const entries = selectedFiles.map((file) => ({
       id: crypto.randomUUID(),
       file,
+      fileName: file.name,
       stage: "uploading" as const,
     }));
     addIntakeEntries(entries);
@@ -601,7 +642,11 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
             busy={busy}
             onRetry={(id) => void retryIntake(id)}
             onCheck={(id) => void checkIntake(id)}
-            onDismiss={(id) => setIntakeQueue((current) => current.filter((entry) => entry.id !== id))}
+            onDismiss={(id) => {
+              const entry = intakeQueue.find((item) => item.id === id);
+              if (entry?.receiptId) forgetDocumentIntake(entry.receiptId);
+              setIntakeQueue((current) => current.filter((item) => item.id !== id));
+            }}
           />
 
           <div className="document-queue" aria-label="Documentos recebidos">

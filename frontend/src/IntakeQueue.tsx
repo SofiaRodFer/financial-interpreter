@@ -5,7 +5,8 @@ export type IntakeQueueStage = "waiting" | "uploading" | DocumentIntakeStatus | 
 
 export type IntakeQueueEntry = {
   id: string;
-  file: File;
+  file?: File;
+  fileName: string;
   idempotencyKey?: string;
   stage: IntakeQueueStage;
   receiptId?: string;
@@ -201,12 +202,12 @@ export default function IntakeQueue({
           {entries.slice(0, 8).map((entry) => (
             <Row key={entry.id}>
               <FileDetails>
-                <strong title={entry.file.name}>{entry.file.name}</strong>
+                <strong title={entry.fileName}>{entry.fileName}</strong>
                 <small>{entryMessage(entry, hosted)}</small>
               </FileDetails>
               <RowActions>
                 <Badge $stage={entry.stage} role="status">{stageLabels[entry.stage]}</Badge>
-                {(entry.stage === "failed" || entry.stage === "queued" || entry.stage === "receiving") && (
+                {((entry.stage === "failed" && entry.file) || entry.stage === "queued" || entry.stage === "receiving") && (
                   <ActionButton
                     type="button"
                     disabled={busy}
