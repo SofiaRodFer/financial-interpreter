@@ -277,13 +277,20 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
     setMessage("");
     try {
       const updated = await documentsApi.revise(selected.id, draft, selected.revision);
-      setSelected({ ...updated, content_url: `/api/documents/${updated.id}/content` });
+      setSelected({
+        ...updated,
+        content_url: contentAvailable
+          ? `/api/documents/${updated.id}/content`
+          : null,
+      });
       setDraft(asClassification(updated));
       setDocuments((current) => current.map((item) => item.id === updated.id ? updated : item));
       if (!selected.classification.confirmed) {
         setPendingDocuments((current) => Math.max(0, current - 1));
       }
-      setMessage("Classificação salva nesta revisão. O original continua guardado localmente.");
+      setMessage(isHosted
+        ? "Classificação salva no acervo hospedado. O arquivo original permanece inalterado."
+        : "Classificação salva nesta revisão. O original continua guardado localmente.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Não foi possível salvar a revisão.");
     } finally {
