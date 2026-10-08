@@ -193,6 +193,9 @@ export type DriveTestAttempt = {
     synthetic_file_id?: string;
     synthetic_file_name?: string;
     trashed?: boolean;
+    synthetic_content_verified?: true;
+    synthetic_content_sha256?: string;
+    synthetic_content_size_bytes?: number;
     write_scope_authorized?: true;
   };
 };

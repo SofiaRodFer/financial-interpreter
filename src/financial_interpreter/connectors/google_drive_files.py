@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Mapping
 from io import BytesIO
@@ -109,6 +110,38 @@ class GoogleDriveSyntheticFileClient:
                 "O item não corresponde à prova sintética desta pasta"
             )
         return _public_metadata(metadata)
+
+    def verify_test_artifact_content(
+        self, folder_reference: str, file_id: str, run_id: str
+    ) -> dict[str, Any]:
+        """Download only this run's synthetic PDF and verify its exact bytes."""
+        metadata = self.verify_test_artifact(folder_reference, file_id, run_id)
+        safe_file_id = normalize_drive_folder_reference(file_id)
+        try:
+            content = self._drive.files().get_media(
+                fileId=safe_file_id,
+                supportsAllDrives=True,
+            ).execute()
+        except Exception as error:
+            raise GoogleDriveFileOperationError(
+                "Não foi possível baixar o PDF sintético para conferir os bytes"
+            ) from error
+        if not isinstance(content, bytes):
+            raise GoogleDriveFileOperationError(
+                "O Drive retornou conteúdo inválido para o PDF sintético"
+            )
+        content_sha256 = hashlib.sha256(content).hexdigest()
+        expected_sha256 = hashlib.sha256(_TEST_CONTENT).hexdigest()
+        if len(content) != len(_TEST_CONTENT) or content_sha256 != expected_sha256:
+            raise GoogleDriveFileOperationError(
+                "Os bytes baixados do PDF sintético não correspondem ao conteúdo enviado"
+            )
+        return {
+            **metadata,
+            "content_sha256": content_sha256,
+            "content_size_bytes": len(content),
+            "content_verified": True,
+        }
 
     def find_test_artifacts(
         self, folder_reference: str, run_id: str

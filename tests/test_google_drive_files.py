@@ -14,11 +14,11 @@ from financial_interpreter.connectors.google_drive_files import (
 
 
 class _Request:
-    def __init__(self, response: dict[str, Any]) -> None:
+    def __init__(self, response: Any) -> None:
         self.response = response
 
-    def execute(self) -> dict[str, Any]:
-        return dict(self.response)
+    def execute(self) -> Any:
+        return dict(self.response) if isinstance(self.response, dict) else self.response
 
 
 class _Files:
@@ -37,6 +37,7 @@ class _Files:
             **body,
             "size": "58",
             "trashed": False,
+            "content": kwargs["media_body"].getbytes(0, len(_TEST_CONTENT)),
         }
         self.items[item["id"]] = item
         return _Request(item)
@@ -44,6 +45,10 @@ class _Files:
     def get(self, **kwargs: Any) -> _Request:
         self.get_calls.append(kwargs)
         return _Request(self.items[kwargs["fileId"]])
+
+    def get_media(self, **kwargs: Any) -> _Request:
+        self.get_calls.append(kwargs)
+        return _Request(self.items[kwargs["fileId"]]["content"])
 
     def list(self, **kwargs: Any) -> _Request:
         self.list_calls.append(kwargs)
@@ -73,6 +78,9 @@ class GoogleDriveSyntheticFileTests(unittest.TestCase):
 
         created = client.create_test_artifact("test-root", run_id)
         verified = client.verify_test_artifact("test-root", created["id"], run_id)
+        content_check = client.verify_test_artifact_content(
+            "test-root", created["id"], run_id
+        )
         trashed = client.trash_test_artifact("test-root", created["id"], run_id)
         repeated_trash = client.trash_test_artifact("test-root", created["id"], run_id)
 
@@ -81,6 +89,8 @@ class GoogleDriveSyntheticFileTests(unittest.TestCase):
         )
         self.assertEqual(created["parents"], ["test-root"])
         self.assertEqual(verified["id"], created["id"])
+        self.assertTrue(content_check["content_verified"])
+        self.assertEqual(content_check["content_size_bytes"], len(_TEST_CONTENT))
         self.assertEqual(trashed["id"], created["id"])
         self.assertTrue(trashed["trashed"])
         self.assertTrue(repeated_trash["trashed"])
@@ -89,6 +99,9 @@ class GoogleDriveSyntheticFileTests(unittest.TestCase):
         self.assertTrue(create_call["supportsAllDrives"])
         self.assertEqual(create_call["body"]["parents"], ["test-root"])
         self.assertEqual(create_call["media_body"].mimetype(), "application/pdf")
+        self.assertEqual(
+            drive.files_resource.items[created["id"]]["content"], _TEST_CONTENT
+        )
         self.assertEqual(len(drive.files_resource.update_calls), 1)
         self.assertEqual(
             drive.files_resource.update_calls[0]["body"], {"trashed": True}

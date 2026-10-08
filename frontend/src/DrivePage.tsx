@@ -158,7 +158,7 @@ export default function DrivePage() {
       </section>
 
       {(attempt || error) && <div className={`alert ${error || attempt?.status === "failed" ? "error" : "success"}`} role={error || attempt?.status === "failed" ? "alert" : "status"}>{error || attempt?.message}</div>}
-      {attempt?.status === "succeeded" && attempt.result && <div className="drive-result"><strong>{attempt.result.synthetic_file_name ? "Prova sintética concluída" : "Verificação concluída"}</strong><span>{attempt.result.account_email} · {attempt.result.root_name}</span>{attempt.result.synthetic_file_name ? <small>O PDF sintético foi criado, conferido e enviado à lixeira. Nenhum documento pessoal foi usado.</small> : <small>{attempt.result.direct_children_checked} item(ns) direto(s) conferidos; nenhum arquivo foi alterado.</small>}</div>}
+      {attempt?.status === "succeeded" && attempt.result && <div className="drive-result"><strong>{attempt.result.synthetic_file_name ? "Prova sintética concluída" : "Verificação concluída"}</strong><span>{attempt.result.account_email} · {attempt.result.root_name}</span>{attempt.result.synthetic_file_name ? <small>Os bytes e o SHA-256 do PDF sintético foram conferidos; o arquivo foi enviado à lixeira. Nenhum documento pessoal foi usado.</small> : <small>{attempt.result.direct_children_checked} item(ns) direto(s) conferidos; nenhum arquivo foi alterado.</small>}</div>}
 
       {status.connected && <section className="drive-card">
         <div className="section-heading">

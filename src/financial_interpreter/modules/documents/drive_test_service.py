@@ -340,10 +340,13 @@ class DriveTestService:
             self._set_attempt(
                 operation_id,
                 status="testing",
-                message="Criando, conferindo e enviando à lixeira um PDF sem dados pessoais…",
+                message="Criando o PDF sintético, conferindo seus bytes e enviando-o à lixeira…",
             )
             created = client.synthetic_files.create_test_artifact(folder_id, run_id)
             client.synthetic_files.verify_test_artifact(folder_id, created["id"], run_id)
+            content_check = client.synthetic_files.verify_test_artifact_content(
+                folder_id, created["id"], run_id
+            )
             trashed = client.synthetic_files.trash_test_artifact(folder_id, created["id"], run_id)
             artifact_cleaned = True
             self._store_write_token(token_json)
@@ -358,6 +361,9 @@ class DriveTestService:
                     "synthetic_file_id": trashed["id"],
                     "synthetic_file_name": trashed["name"],
                     "trashed": trashed["trashed"],
+                    "synthetic_content_sha256": content_check["content_sha256"],
+                    "synthetic_content_size_bytes": content_check["content_size_bytes"],
+                    "synthetic_content_verified": content_check["content_verified"],
                     "write_scope_authorized": True,
                 },
             )

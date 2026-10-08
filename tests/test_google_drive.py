@@ -132,6 +132,14 @@ class _FakeClient:
         assert run_id in self.created_synthetic["name"]
         return self.created_synthetic
 
+    def verify_test_artifact_content(self, folder_id: str, file_id: str, run_id: str) -> dict[str, Any]:
+        self.verify_test_artifact(folder_id, file_id, run_id)
+        return {
+            "content_sha256": "a" * 64,
+            "content_size_bytes": 256,
+            "content_verified": True,
+        }
+
     def find_test_artifacts(self, folder_id: str, run_id: str) -> list[dict[str, Any]]:
         if self.created_synthetic and folder_id in self.created_synthetic["parents"] and run_id in self.created_synthetic["name"]:
             return [self.created_synthetic]
@@ -375,6 +383,8 @@ class DriveTestServiceTests(unittest.TestCase):
 
             self.assertEqual(attempt["status"], "succeeded")
             self.assertTrue(attempt["result"]["trashed"])
+            self.assertTrue(attempt["result"]["synthetic_content_verified"])
+            self.assertEqual(len(attempt["result"]["synthetic_content_sha256"]), 64)
             self.assertEqual(client.created_synthetic["parents"], ["test-root"])
             self.assertTrue(client.trashed_synthetic)
             self.assertEqual(oauth.authorize_options[-1]["scopes"], [GOOGLE_DRIVE_FULL_SCOPE])
