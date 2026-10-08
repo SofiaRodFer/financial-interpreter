@@ -21,6 +21,7 @@ from ...modules.documents.errors import (
     InvalidDocumentGroup,
 )
 from ...modules.documents.groups import DocumentGroupRepository
+from ...modules.documents.repository_port import DocumentSourceKind
 from ...modules.documents.values import bill_payment_role, normalize_document_amount
 from .document_groups import PostgresDocumentGroupRepository
 from .session import PostgresDatabase
@@ -310,6 +311,9 @@ class PostgresDocumentRepository(
         blob: BlobReference,
         original_name: str,
         extraction: ExtractionResult,
+        *,
+        source_kind: DocumentSourceKind = "local_upload",
+        external_key: str | None = None,
     ) -> dict[str, Any]:
         from psycopg.types.json import Jsonb
 
@@ -318,7 +322,7 @@ class PostgresDocumentRepository(
         proposed_blob_id = str(uuid4())
         proposed_source_id = str(uuid4())
         proposed_extraction_id = str(uuid4())
-        source_key = f"local-profile:upload:{blob.sha256}"
+        source_key = external_key or f"local-profile:upload:{blob.sha256}"
         values, field_origins = suggested_values(extraction)
         duplicate = False
 
@@ -414,13 +418,14 @@ class PostgresDocumentRepository(
                 """INSERT INTO docstore.document_sources
                    (owner_id,id,document_id,source_kind,external_key,original_name,
                     received_at,provider_metadata_json)
-                   VALUES (%s,%s,%s,'local_upload',%s,%s,%s,%s)
+                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
                    ON CONFLICT (owner_id,source_kind,external_key) DO NOTHING
                    RETURNING id""",
                 (
                     self._owner_id,
                     proposed_source_id,
                     document_id,
+                    source_kind,
                     source_key,
                     original_name,
                     moment,
@@ -432,15 +437,16 @@ class PostgresDocumentRepository(
                     """INSERT INTO docstore.audit_events
                        (owner_id,id,entity_type,entity_id,event_type,after_revision,
                         metadata_json,created_at,actor)
-                       VALUES (%s,%s,'document',%s,%s,%s,%s,%s,'local_user')""",
+                       VALUES (%s,%s,'document',%s,%s,%s,%s,%s,%s)""",
                     (
                         self._owner_id,
                         str(uuid4()),
                         document_id,
                         "source_added_duplicate" if duplicate else "document_ingested",
                         None if duplicate else 1,
-                        Jsonb({"source_kind": "local_upload", "sha256": blob.sha256}),
+                        Jsonb({"source_kind": source_kind, "sha256": blob.sha256}),
                         moment,
+                        "local_user" if source_kind == "local_upload" else "system_ingest",
                     ),
                 )
 

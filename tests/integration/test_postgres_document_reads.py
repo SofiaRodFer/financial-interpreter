@@ -109,10 +109,23 @@ def test_document_ingest_repository_is_idempotent_and_owner_scoped():
     digest = blob.sha256
     repository = PostgresDocumentRepository(database, owner_id)
     document_id = None
+    source_key = f"document-intake:{uuid4()}"
     try:
-        first = repository.record_upload(blob, "conta-sintetica.pdf", extraction)
+        first = repository.record_upload(
+            blob,
+            "conta-sintetica.pdf",
+            extraction,
+            source_kind="telegram",
+            external_key=source_key,
+        )
         document_id = first["id"]
-        second = repository.record_upload(blob, "conta-sintetica.pdf", extraction)
+        second = repository.record_upload(
+            blob,
+            "conta-sintetica.pdf",
+            extraction,
+            source_kind="telegram",
+            external_key=source_key,
+        )
 
         assert first["duplicate"] is False
         assert second["duplicate"] is True
@@ -128,6 +141,11 @@ def test_document_ingest_repository_is_idempotent_and_owner_scoped():
             is None
         )
         with database.owner_transaction(owner_id) as connection:
+            assert connection.execute(
+                """SELECT source_kind,external_key
+                   FROM docstore.document_sources WHERE owner_id=%s AND document_id=%s""",
+                (owner_id, document_id),
+            ).fetchone() == ("telegram", source_key)
             assert (
                 connection.execute(
                     """SELECT count(*) FROM docstore.audit_events

@@ -5,12 +5,15 @@ from __future__ import annotations
 import shutil
 import tempfile
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
-from ...connectors.extraction.local_documents import extract_local_document
+from ...connectors.extraction.local_documents import (
+    ExtractionResult,
+    extract_local_document,
+)
 from ...infrastructure.file_store import (
     BlobIntegrityError,
     DocumentBlobStorePort,
@@ -22,7 +25,7 @@ from .classification_service import (
 )
 from .errors import DocumentNotFound
 from .groups import DocumentGroupService
-from .repository_port import DocumentRepositoryPort
+from .repository_port import DocumentRepositoryPort, DocumentSourceKind
 
 
 class DocumentFileUnavailable(RuntimeError):
@@ -31,10 +34,15 @@ class DocumentFileUnavailable(RuntimeError):
 
 class DocumentService:
     def __init__(
-        self, repository: DocumentRepositoryPort, blobs: DocumentBlobStorePort
+        self,
+        repository: DocumentRepositoryPort,
+        blobs: DocumentBlobStorePort,
+        *,
+        extractor: Callable[[Path, str], ExtractionResult] | None = None,
     ) -> None:
         self.repository = repository
         self.blobs = blobs
+        self.extractor = extractor or extract_local_document
         self.classification_service = DocumentClassificationService(repository)
         self.group_service = DocumentGroupService(repository)
 
@@ -111,15 +119,27 @@ class DocumentService:
         self,
         source: BinaryIO,
         original_name: str | None,
+        *,
+        source_kind: DocumentSourceKind = "local_upload",
+        external_key: str | None = None,
     ) -> dict[str, object]:
+        safe_source_kind, safe_external_key = _source_identity(
+            source_kind, external_key
+        )
         blob = self.blobs.put(source)
         safe_name = _safe_filename(original_name, blob.detected_mime)
         verified_stream = self.blobs.open_verified(
             blob.storage_key, blob.sha256, blob.size_bytes
         )
         with _materialize_stream(verified_stream, blob.detected_mime) as source_path:
-            extraction = extract_local_document(source_path, blob.detected_mime)
-        item = self.repository.record_upload(blob, safe_name, extraction)
+            extraction = self.extractor(source_path, blob.detected_mime)
+        item = self.repository.record_upload(
+            blob,
+            safe_name,
+            extraction,
+            source_kind=safe_source_kind,
+            external_key=safe_external_key,
+        )
         item.pop("storage_key", None)
         return item
 
@@ -167,7 +187,7 @@ class DocumentService:
         """Releitura local sob demanda; texto bruto nunca é persistido no SQLite."""
         source, mime_type, _, _ = self.content(document_id)
         with _materialize_stream(source, mime_type) as source_path:
-            extraction = extract_local_document(source_path, mime_type)
+            extraction = self.extractor(source_path, mime_type)
         if not extraction.source_text.strip():
             raise ValueError(
                 "Este arquivo não tem texto local suficiente para um perfil por rótulo"
@@ -199,6 +219,29 @@ def _safe_filename(value: str | None, mime_type: str) -> str:
         "image/jpeg": ".jpg",
     }.get(mime_type, ".bin")
     return f"documento{suffix}"
+
+
+def _source_identity(
+    source_kind: DocumentSourceKind, external_key: str | None
+) -> tuple[DocumentSourceKind, str | None]:
+    allowed = {"local_upload", "telegram", "whatsapp"}
+    if not isinstance(source_kind, str) or source_kind not in allowed:
+        raise ValueError("source_kind documental não permitido")
+    if external_key is None:
+        if source_kind != "local_upload":
+            raise ValueError("external_key é obrigatório para origem remota")
+        return source_kind, None
+    if (
+        not isinstance(external_key, str)
+        or not external_key
+        or len(external_key) > 240
+        or any(
+            not (char.isascii() and (char.isalnum() or char in "._:-"))
+            for char in external_key
+        )
+    ):
+        raise ValueError("external_key precisa ter até 240 caracteres seguros")
+    return source_kind, external_key
 
 
 @contextmanager

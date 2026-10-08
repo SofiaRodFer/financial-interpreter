@@ -27,6 +27,7 @@ from .errors import (
     InvalidDocumentGroup,
 )
 from .groups import validate_group_classifications, validate_group_metadata
+from .repository_port import DocumentSourceKind
 from .values import bill_payment_role, normalize_document_amount
 
 
@@ -88,6 +89,9 @@ class DocumentRepository:
         blob: BlobReference,
         original_name: str,
         extraction: ExtractionResult,
+        *,
+        source_kind: DocumentSourceKind = "local_upload",
+        external_key: str | None = None,
     ) -> dict[str, Any]:
         moment = datetime.now(UTC).isoformat(timespec="seconds")
         document_id = str(uuid4())
@@ -96,7 +100,7 @@ class DocumentRepository:
         extraction_id = str(uuid4())
         # A repetição do mesmo arquivo pelo mesmo perfil é a mesma origem.
         # Outras fontes (ex.: uma futura integração) terão chaves próprias.
-        source_key = f"local-profile:upload:{blob.sha256}"
+        source_key = external_key or f"local-profile:upload:{blob.sha256}"
         values, field_origins = suggested_values(extraction)
 
         with closing(self.database.connect()) as connection:
@@ -177,20 +181,27 @@ class DocumentRepository:
                     )
 
                 source_exists = connection.execute(
-                    "SELECT 1 FROM document_sources WHERE source_kind='local_upload' AND external_key=?",
-                    (source_key,),
+                    "SELECT 1 FROM document_sources WHERE source_kind=? AND external_key=?",
+                    (source_kind, source_key),
                 ).fetchone()
                 if source_exists is None:
                     connection.execute(
                         """INSERT INTO document_sources
                         (id,document_id,source_kind,external_key,original_name,received_at,provider_metadata_json)
-                        VALUES(?,?,'local_upload',?,?,?,'{}')""",
-                        (source_id, document_id, source_key, original_name, moment),
+                        VALUES(?,?,?,?,?,?,'{}')""",
+                        (
+                            source_id,
+                            document_id,
+                            source_kind,
+                            source_key,
+                            original_name,
+                            moment,
+                        ),
                     )
                     connection.execute(
                         """INSERT INTO audit_events
                         (id,entity_type,entity_id,event_type,after_revision,metadata_json,created_at,actor)
-                        VALUES(?, 'document', ?, ?, ?, ?, ?, 'local_user')""",
+                        VALUES(?, 'document', ?, ?, ?, ?, ?, ?)""",
                         (
                             str(uuid4()),
                             document_id,
@@ -198,10 +209,9 @@ class DocumentRepository:
                             if duplicate
                             else "document_ingested",
                             None if duplicate else 1,
-                            json.dumps(
-                                {"source_kind": "local_upload", "sha256": blob.sha256}
-                            ),
+                            json.dumps({"source_kind": source_kind, "sha256": blob.sha256}),
                             moment,
+                            "local_user" if source_kind == "local_upload" else "system_ingest",
                         ),
                     )
                 connection.commit()

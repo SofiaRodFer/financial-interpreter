@@ -165,6 +165,13 @@ def test_postgres_document_job_store_lifecycle_is_owner_scoped_and_concurrent():
             )
 
     try:
+        remote_job, _ = store.enqueue(
+            "ingest_remote",
+            {"intake_id": str(uuid4())},
+            f"synthetic-intake-{uuid4().hex}",
+            now=now,
+        )
+        ids.append(remote_job.id)
         first, created = store.enqueue(
             "extract",
             {"document_id": f"synthetic-{uuid4().hex}"},
@@ -186,8 +193,15 @@ def test_postgres_document_job_store_lifecycle_is_owner_scoped_and_concurrent():
                 now=now,
             )
 
-        claimed = store.claim("synthetic-worker-a", now=now, lease_seconds=10)
+        claimed = store.claim(
+            "synthetic-worker-a",
+            now=now,
+            lease_seconds=10,
+            job_kinds={"extract"},
+        )
         assert claimed is not None and claimed.id == first.id
+        assert store.get(remote_job.id).status == "queued"
+        assert store.cancel(remote_job.id)
         assert store.heartbeat(
             claimed, now=now + timedelta(seconds=5), lease_seconds=10
         )

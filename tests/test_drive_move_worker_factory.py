@@ -59,6 +59,7 @@ def test_postgres_factory_composes_one_owner_without_starting_the_worker(monkeyp
     assert worker.options["worker_id"] == "synthetic-worker"
     assert worker.options["lease_seconds"] == 12
     assert worker.options["heartbeat_seconds"] == 3
+    assert worker.options["job_kinds"] == {"execute_plan"}
     assert handler.approval_is_current(owner_id, command)
     assert not handler.approval_is_current(other_owner_id, command)
     assert calls["is_current"] == (command, now)

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from ...connectors.extraction.local_documents import ExtractionResult
 from ...infrastructure.file_store import BlobReference
 from .classification_service import DocumentClassificationRepository
 from .groups import DocumentGroupRepository
+
+DocumentSourceKind = Literal["local_upload", "telegram", "whatsapp"]
 
 
 @runtime_checkable
@@ -27,7 +29,10 @@ class DocumentRepositoryPort(
         blob: BlobReference,
         original_name: str,
         extraction: ExtractionResult,
+        *,
+        source_kind: DocumentSourceKind = "local_upload",
+        external_key: str | None = None,
     ) -> dict[str, Any]: ...
 
 
-__all__ = ["DocumentRepositoryPort"]
+__all__ = ["DocumentRepositoryPort", "DocumentSourceKind"]

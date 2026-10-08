@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Collection
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Literal
 from uuid import UUID, uuid4
@@ -20,6 +21,7 @@ from ..job_store import (
     _safe_error_code,
     _serialize_payload,
     _timestamp,
+    _validated_job_kinds,
 )
 from .session import PostgresDatabase
 
@@ -162,6 +164,7 @@ class PostgresJobStore:
         now: datetime | None = None,
         lease_seconds: int = 60,
         max_attempts: int = 5,
+        job_kinds: Collection[JobKind] | None = None,
     ) -> Job | None:
         if not worker_id or len(worker_id) > 200:
             raise ValueError("worker_id é obrigatório e deve ter até 200 caracteres")
@@ -169,21 +172,29 @@ class PostgresJobStore:
             raise ValueError("lease_seconds precisa estar entre 1 e 3600")
         if max_attempts < 1:
             raise ValueError("max_attempts precisa ser positivo")
+        selected_kinds = _validated_job_kinds(job_kinds)
+        if selected_kinds == frozenset():
+            return None
         moment = _now_utc(now)
         now_text = _timestamp(moment)
         lease_until = _timestamp(moment + timedelta(seconds=lease_seconds))
 
         with self.database.owner_transaction(self.owner_id) as connection:
+            kind_filter = " AND kind = ANY(%s)" if selected_kinds is not None else ""
+            parameters: list[object] = [self.owner_id, now_text, now_text]
+            if selected_kinds is not None:
+                parameters.append(sorted(selected_kinds))
+
             for _ in range(50):
                 row = connection.execute(
                     f"""SELECT {_JOB_COLUMNS} FROM docstore.jobs
-                        WHERE owner_id=%s AND (
+                        WHERE owner_id=%s AND ((
                             (status IN ('queued','retry_wait') AND next_run_at <= %s) OR
                             (status='running' AND lease_until IS NOT NULL AND lease_until <= %s)
-                        )
+                        )){kind_filter}
                         ORDER BY next_run_at, created_at, id
                         LIMIT 1 FOR UPDATE SKIP LOCKED""",
-                    (self.owner_id, now_text, now_text),
+                    parameters,
                 ).fetchone()
                 if row is None:
                     return None

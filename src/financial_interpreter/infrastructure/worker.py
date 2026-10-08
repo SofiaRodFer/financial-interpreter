@@ -9,12 +9,18 @@ from __future__ import annotations
 import logging
 import math
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from datetime import UTC, datetime
 from random import SystemRandom
 from typing import Protocol
 
-from .job_store import Job, JobKind, JobLeaseLost, JobStorePort
+from .job_store import (
+    Job,
+    JobKind,
+    JobLeaseLost,
+    JobStorePort,
+    _validated_job_kinds,
+)
 
 _LOGGER = logging.getLogger(__name__)
 _RANDOM = SystemRandom()
@@ -94,6 +100,7 @@ class PersistedJobWorker:
         max_attempts: int = 5,
         idle_seconds: float = 2.0,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        job_kinds: Collection[JobKind] | None = None,
     ) -> None:
         if lease_seconds < 1 or heartbeat_seconds < 1 or heartbeat_seconds >= lease_seconds:
             raise ValueError("Heartbeat deve ser positivo e menor que a lease")
@@ -107,16 +114,29 @@ class PersistedJobWorker:
         self.max_attempts = max_attempts
         self.idle_seconds = idle_seconds
         self.clock = clock
+        self.job_kinds = _validated_job_kinds(job_kinds)
+        if self.job_kinds is not None and not self.job_kinds <= self.handlers.keys():
+            raise ValueError("job_kinds precisa ter um handler registrado")
         self._stop = threading.Event()
 
     def run_once(self) -> bool:
         """Executa no máximo um job pronto. Retorna se houve job reivindicado."""
-        job = self.store.claim(
-            self.worker_id,
-            now=self.clock(),
-            lease_seconds=self.lease_seconds,
-            max_attempts=self.max_attempts,
-        )
+        claim_time = self.clock()
+        if self.job_kinds is None:
+            job = self.store.claim(
+                self.worker_id,
+                now=claim_time,
+                lease_seconds=self.lease_seconds,
+                max_attempts=self.max_attempts,
+            )
+        else:
+            job = self.store.claim(
+                self.worker_id,
+                now=claim_time,
+                lease_seconds=self.lease_seconds,
+                max_attempts=self.max_attempts,
+                job_kinds=self.job_kinds,
+            )
         if job is None:
             return False
         handler = self.handlers.get(job.kind)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -120,6 +120,7 @@ class JobStorePort(Protocol):
         now: datetime | None = None,
         lease_seconds: int = 60,
         max_attempts: int = 5,
+        job_kinds: Collection[JobKind] | None = None,
     ) -> Job | None: ...
 
     def heartbeat(
@@ -189,6 +190,19 @@ def _serialize_payload(payload: dict[str, object]) -> str:
     if len(payload_json.encode("utf-8")) > _MAX_PAYLOAD_BYTES:
         raise ValueError(f"O payload do job ultrapassa {_MAX_PAYLOAD_BYTES} bytes")
     return payload_json
+
+
+def _validated_job_kinds(
+    job_kinds: Collection[JobKind] | None,
+) -> frozenset[JobKind] | None:
+    if job_kinds is None:
+        return None
+    if isinstance(job_kinds, (str, bytes)):
+        raise TypeError("job_kinds deve ser uma coleção de tipos de job")
+    selected = frozenset(job_kinds)
+    if not selected <= _JOB_KINDS:
+        raise ValueError("job_kinds contém um tipo de job não permitido")
+    return selected
 
 
 @contextmanager
@@ -295,6 +309,7 @@ class JobStore:
         now: datetime | None = None,
         lease_seconds: int = 60,
         max_attempts: int = 5,
+        job_kinds: Collection[JobKind] | None = None,
     ) -> Job | None:
         if not worker_id or len(worker_id) > 200:
             raise ValueError("worker_id é obrigatório e deve ter até 200 caracteres")
@@ -302,23 +317,34 @@ class JobStore:
             raise ValueError("lease_seconds precisa estar entre 1 e 3600")
         if max_attempts < 1:
             raise ValueError("max_attempts precisa ser positivo")
+        selected_kinds = _validated_job_kinds(job_kinds)
+        if selected_kinds == frozenset():
+            return None
         moment = _now_utc(now)
         now_text = _timestamp(moment)
         lease_until = _timestamp(moment + timedelta(seconds=lease_seconds))
 
+        kind_filter = ""
+        parameters: list[object] = [now_text, now_text]
+        if selected_kinds is not None:
+            placeholders = ",".join("?" for _ in selected_kinds)
+            kind_filter = f" AND kind IN ({placeholders})"
+            parameters.extend(sorted(selected_kinds))
+
         with _write_transaction(self.database) as connection:
             rows = connection.execute(
-                """
+                f"""
                 SELECT * FROM jobs
-                WHERE (
+                WHERE ((
                     status IN ('queued','retry_wait') AND next_run_at <= ?
                 ) OR (
                     status='running' AND lease_until IS NOT NULL AND lease_until <= ?
-                )
+                ))
+                {kind_filter}
                 ORDER BY next_run_at, created_at, id
                 LIMIT 50
                 """,
-                (now_text, now_text),
+                parameters,
             ).fetchall()
             for row in rows:
                 current = _from_row(row)
@@ -616,6 +642,6 @@ __all__ = [
     "JobLeaseLost",
     "JobStatus",
     "JobStore",
-    "JobStorePort",
     "JobStoreError",
+    "JobStorePort",
 ]

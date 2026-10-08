@@ -84,6 +84,7 @@ class PostgresDriveMoveWorkerFactory:
             max_attempts=max_attempts,
             idle_seconds=idle_seconds,
             clock=self._clock,
+            job_kinds={"execute_plan"},
         )
 
 

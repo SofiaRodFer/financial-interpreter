@@ -257,6 +257,38 @@ class DocumentFoundationTests(unittest.TestCase):
             self.assertIn("recarregue", caught.exception.detail)
             self.assertEqual(service.summary(), {"total": 1, "pending": 0})
 
+    def test_remote_source_identity_is_preserved_and_idempotent(self):
+        with TemporaryDirectory() as directory:
+            database = DocumentsDatabase(f"{directory}/documents.sqlite3")
+            database.apply_migrations()
+            service = DocumentService(
+                DocumentRepository(database),
+                DocumentBlobStore(f"{directory}/documents"),
+            )
+            first = service.receive(
+                io.BytesIO(NFE_XML),
+                "nota.xml",
+                source_kind="telegram",
+                external_key="document-intake:synthetic-001",
+            )
+            duplicate = service.receive(
+                io.BytesIO(NFE_XML),
+                "nota.xml",
+                source_kind="telegram",
+                external_key="document-intake:synthetic-001",
+            )
+
+            self.assertEqual(first["id"], duplicate["id"])
+            self.assertEqual(duplicate["source_count"], 1)
+            with sqlite3.connect(database.path) as connection:
+                source = connection.execute(
+                    "SELECT source_kind,external_key FROM document_sources"
+                ).fetchone()
+            self.assertEqual(
+                source,
+                ("telegram", "document-intake:synthetic-001"),
+            )
+
     def test_bill_payment_groups_require_confirmation_and_can_add_or_remove_receipts(self):
         with TemporaryDirectory() as directory:
             database = DocumentsDatabase(f"{directory}/financial.sqlite3")
