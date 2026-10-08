@@ -32,6 +32,7 @@ from .modules.authentication import (
     APIAuthenticationMiddleware,
     AuthenticatedPrincipal,
 )
+from .modules.documents.read_service_factory import DocumentReadServiceFactory
 from .modules.documents.service_factory import DocumentTargetServiceFactory
 from .modules.finance.account_alias import AccountAliasService
 from .modules.finance.bradesco_import import (
@@ -239,6 +240,7 @@ def create_app(
     transaction_listing_service: TransactionListingService | None = None,
     finance_service_factory: FinanceServiceFactory | None = None,
     document_target_service_factory: DocumentTargetServiceFactory | None = None,
+    document_read_service_factory: DocumentReadServiceFactory | None = None,
     auth_verifier: AccessTokenVerifier | None = None,
 ):
     try:
@@ -349,13 +351,16 @@ def create_app(
         raise RuntimeError(
             "A request-scoped financial service requires authenticated middleware"
         )
-    if document_target_service_factory is not None and auth_verifier is None:
+    has_request_scoped_documents = (
+        document_target_service_factory is not None
+        or document_read_service_factory is not None
+    )
+    if has_request_scoped_documents and auth_verifier is None:
         raise RuntimeError(
             "A request-scoped document service requires authenticated middleware"
         )
     if (
-        document_target_service_factory is not None
-        and finance_service_factory is None
+        has_request_scoped_documents and finance_service_factory is None
     ):
         raise RuntimeError(
             "Request-scoped document services also require request-scoped financial services"
@@ -374,6 +379,7 @@ def create_app(
             runtime_mode != "local"
             or finance_service_factory is not None
             or document_target_service_factory is not None
+            or document_read_service_factory is not None
         ):
             raise HTTPException(
                 status_code=503,
@@ -1592,6 +1598,15 @@ def create_app(
         app.include_router(
             create_document_rule_drafts_router(
                 document_target_service_factory,
+                get_authenticated_principal,
+            )
+        )
+    if document_read_service_factory is not None:
+        from .modules.documents.read_routes import create_document_read_router
+
+        app.include_router(
+            create_document_read_router(
+                document_read_service_factory,
                 get_authenticated_principal,
             )
         )

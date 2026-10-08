@@ -89,6 +89,13 @@ def create_documents_router(
         return {
             "ready": ready,
             "grouping_ready": service.is_grouping_ready() if ready else False,
+            "storage_mode": "local",
+            "uploads_enabled": ready,
+            "classification_enabled": ready,
+            "content_available": ready,
+            "rule_execution_enabled": ready,
+            "label_profiles_enabled": ready,
+            "drive_test_enabled": ready,
             "message": "Acervo local pronto"
             if ready
             else "Acervo local precisa ser inicializado",

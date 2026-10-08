@@ -45,7 +45,7 @@ def create_document_targets_router(
     get_principal: Callable[[Request], AuthenticatedPrincipal],
 ) -> APIRouter:
     router = APIRouter(
-        prefix="/api/documents/configuration",
+        prefix="/api/documents",
         tags=["document-targets"],
     )
 
@@ -68,7 +68,7 @@ def create_document_targets_router(
             )
         return service
 
-    @router.get("/status")
+    @router.get("/configuration/status")
     def configuration_status(request: Request):
         service = service_for(request)
         try:

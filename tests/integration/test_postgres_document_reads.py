@@ -13,6 +13,9 @@ from fastapi.testclient import TestClient
 from financial_interpreter.config import Settings
 from financial_interpreter.connectors.extraction.local_documents import ExtractionResult
 from financial_interpreter.infrastructure.file_store import StoredBlob
+from financial_interpreter.infrastructure.postgres.document_read_factory import (
+    PostgresDocumentReadServiceFactory,
+)
 from financial_interpreter.infrastructure.postgres.document_reads import (
     PostgresDocumentReadRepository,
     PostgresDocumentRepository,
@@ -348,6 +351,7 @@ def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
 
     target_ids: list[tuple[object, str]] = []
     rule_ids: list[tuple[object, str]] = []
+    read_documents: list[tuple[object, str, str, dict]] = []
     try:
         for owner in (owner_id, other_owner_id):
             target = DocumentTargetService(
@@ -356,6 +360,18 @@ def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
                 "account", "Conta sintética", f"Pasta {owner.hex[:8]}", "Contas"
             )
             target_ids.append((owner, target["id"]))
+
+        document_id = f"fi-document-api-{uuid4().hex}"
+        read_target_id = f"fi-document-api-target-{uuid4().hex}"
+        for owner, confirmed in ((owner_id, False), (other_owner_id, True)):
+            record = _seed_document(
+                database,
+                owner,
+                document_id,
+                read_target_id,
+                confirmed=confirmed,
+            )
+            read_documents.append((owner, document_id, read_target_id, record))
 
         with TemporaryDirectory(prefix="financial-interpreter-doc-api-") as app_root:
             settings = Settings(
@@ -374,6 +390,9 @@ def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
                     document_target_service_factory=(
                         PostgresDocumentTargetServiceFactory(database)
                     ),
+                    document_read_service_factory=(
+                        PostgresDocumentReadServiceFactory(database)
+                    ),
                 )
 
             with TestClient(app) as client:
@@ -388,17 +407,58 @@ def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
                     ).json()["ready"]
                     is True
                 )
+                status = client.get(
+                    "/api/documents/status", headers=owner_headers
+                ).json()
+                assert status["ready"] is True
+                assert status["storage_mode"] == "hosted"
+                assert status["uploads_enabled"] is False
+                assert status["classification_enabled"] is False
+                assert status["content_available"] is False
+                assert status["rule_execution_enabled"] is False
+                assert status["drive_test_enabled"] is False
+                assert status["grouping_ready"] is False
+                assert client.get("/api/documents/status").status_code == 401
+
+                owner_page = client.get(
+                    "/api/documents?limit=100&offset=0", headers=owner_headers
+                ).json()
+                other_page = client.get(
+                    "/api/documents?limit=100&offset=0", headers=other_headers
+                ).json()
+                assert [item["id"] for item in owner_page["items"]] == [document_id]
+                assert [item["id"] for item in other_page["items"]] == [document_id]
+                assert owner_page["items"][0]["classification"]["category"] == "Contas"
+                assert (
+                    other_page["items"][0]["classification"]["category"]
+                    == "Notas fiscais"
+                )
+                detail = client.get(
+                    f"/api/documents/{document_id}", headers=owner_headers
+                ).json()
+                assert detail["content_url"] is None
+                assert "storage_key" not in detail
+                assert (
+                    client.get(
+                        f"/api/documents/{document_id}", headers=other_headers
+                    ).json()["classification"]["category"]
+                    == "Notas fiscais"
+                )
+
                 owner_items = client.get(
-                    "/api/documents/configuration/accounts", headers=owner_headers
+                    "/api/documents/accounts", headers=owner_headers
                 ).json()["items"]
                 other_items = client.get(
-                    "/api/documents/configuration/accounts", headers=other_headers
+                    "/api/documents/accounts", headers=other_headers
                 ).json()["items"]
-                assert [item["id"] for item in owner_items] == [target_ids[0][1]]
-                assert [item["id"] for item in other_items] == [target_ids[1][1]]
+                assert {item["id"] for item in owner_items} == {
+                    target_ids[0][1],
+                    read_target_id,
+                }
+                assert {item["id"] for item in other_items} == {target_ids[1][1]}
 
                 response = client.patch(
-                    f"/api/documents/configuration/accounts/{target_ids[0][1]}",
+                    f"/api/documents/accounts/{target_ids[0][1]}",
                     headers=other_headers,
                     json={
                         "name": "Acesso cruzado",
@@ -413,11 +473,11 @@ def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
                     client.get(
                         "/api/documents/status", headers=owner_headers
                     ).status_code
-                    == 503
+                    == 200
                 )
 
                 response = client.post(
-                    "/api/documents/configuration/accounts",
+                    "/api/documents/accounts",
                     headers=owner_headers,
                     json={
                         "name": "Internet sintética",
@@ -515,6 +575,8 @@ def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
                     "DELETE FROM docstore.document_rules WHERE owner_id=%s AND id=%s",
                     (owner, rule_id),
                 )
+        for owner, document_id, target_id, record in read_documents:
+            _remove_document(database, owner, document_id, target_id, record)
         for owner, target_id in target_ids:
             with database.owner_transaction(owner) as connection:
                 connection.execute(
