@@ -2,13 +2,23 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 from pathlib import Path
+from uuid import uuid4
 
 from .config import Settings
 from .connectors.meu_pluggy import MeuPluggyBrowserConnector, MeuPluggyConfig
 from .csv_import import dumps_result as dumps_csv_result
 from .csv_import import parse_csv
 from .infrastructure import build_document_infrastructure
+from .infrastructure.oci_vault import OciVaultSecretReader
+from .infrastructure.postgres.drive_move_connections import (
+    PostgresDriveMoveConnectionProvider,
+)
+from .infrastructure.postgres.drive_move_worker import (
+    PostgresDriveMoveWorkerFactory,
+)
+from .infrastructure.postgres.session import PostgresDatabase
 from .secrets import MacOSKeychain
 from .sheet_history import dumps_result, parse_xlsx
 from .storage import TransactionStore
@@ -23,6 +33,7 @@ def main() -> None:
             "init-documents",
             "migrate-documents",
             "setup-meu-pluggy",
+            "run-drive-worker",
             "import-sheet-history",
             "import-csv",
         ],
@@ -56,6 +67,9 @@ def main() -> None:
         help="Aplica migrate-documents; sem isso, apenas valida e mostra a prévia",
     )
     args = parser.parse_args()
+    if args.command == "run-drive-worker":
+        _run_drive_move_worker(parser)
+        return
     if args.command == "import-csv":
         if not args.file:
             parser.error("import-csv exige --file")
@@ -101,7 +115,9 @@ def main() -> None:
         print(f"{action}; {result.blob_count} arquivo(s) original(is) íntegro(s).")
         print(
             "Tabelas documentais: "
-            + ", ".join(f"{name}={count}" for name, count in result.table_counts.items())
+            + ", ".join(
+                f"{name}={count}" for name, count in result.table_counts.items()
+            )
         )
     elif args.command == "init":
         settings = Settings.from_env()
@@ -144,3 +160,24 @@ def main() -> None:
         )
         result = asyncio.run(connector.bootstrap())
         print(result.message or "Sessão do Meu Pluggy configurada.")
+
+
+def _run_drive_move_worker(parser: argparse.ArgumentParser) -> None:
+    """Start the explicit OCI worker without opening local application stores."""
+    if os.getenv("APP_RUNTIME_MODE", "").strip().lower() != "hosted":
+        parser.error("run-drive-worker exige APP_RUNTIME_MODE=hosted")
+    secret_ocid = os.getenv("DOCUMENTS_DATABASE_SECRET_OCID", "").strip()
+    owner_id = os.getenv("DOCUMENT_WORKER_OWNER_ID", "").strip()
+    if not secret_ocid:
+        parser.error("DOCUMENTS_DATABASE_SECRET_OCID precisa apontar para a Vault")
+    if not owner_id:
+        parser.error("DOCUMENT_WORKER_OWNER_ID precisa identificar o owner autenticado")
+
+    secrets = OciVaultSecretReader()
+    database = PostgresDatabase(secrets.get(secret_ocid))
+    connections = PostgresDriveMoveConnectionProvider(database, secrets)
+    worker_id = os.getenv("DOCUMENT_WORKER_ID", "").strip() or f"drive-{uuid4()}"
+    worker = PostgresDriveMoveWorkerFactory(database, connections).create(
+        owner_id, worker_id
+    )
+    worker.run_forever()
