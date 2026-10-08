@@ -7,7 +7,11 @@ from pathlib import Path
 
 from ..config import Settings
 from .database import DocumentsDatabase
-from .file_store import DEFAULT_MAX_BYTES, DocumentBlobStore
+from .file_store import (
+    DEFAULT_MAX_BYTES,
+    DocumentBlobStore,
+    DocumentBlobStorePort,
+)
 from .job_store import JobStore
 from .paths import resolve_documents_root
 
@@ -22,12 +26,13 @@ class DocumentInfrastructure:
     """
 
     database: DocumentsDatabase
-    blobs: DocumentBlobStore
+    blobs: DocumentBlobStorePort
     jobs: JobStore
 
     @property
-    def documents_root(self) -> Path:
-        return self.blobs.root
+    def documents_root(self) -> Path | None:
+        root = getattr(self.blobs, "root", None)
+        return root if isinstance(root, Path) else None
 
     def initialize_schema(self) -> list[int]:
         """Aplica explicitamente as migrações documentais pendentes."""
@@ -39,17 +44,19 @@ def build_document_infrastructure(
     *,
     migration_directory: str | Path | None = None,
     max_file_bytes: int = DEFAULT_MAX_BYTES,
+    blob_store: DocumentBlobStorePort | None = None,
 ) -> DocumentInfrastructure:
-    """Monta adaptadores a partir da configuração do app sem tocar no disco."""
+    """Monta adaptadores sem persistir nada; SQLite no disco segue como padrão."""
     database_path = getattr(settings, "documents_database_path", None) or settings.database_path
     database = DocumentsDatabase(
         database_path,
         migration_directory=migration_directory,
     )
-    root = resolve_documents_root(database_path, settings.documents_root)
-    blobs = DocumentBlobStore(root, max_bytes=max_file_bytes)
+    if blob_store is None:
+        root = resolve_documents_root(database_path, settings.documents_root)
+        blob_store = DocumentBlobStore(root, max_bytes=max_file_bytes)
     jobs = JobStore(database)
-    return DocumentInfrastructure(database=database, blobs=blobs, jobs=jobs)
+    return DocumentInfrastructure(database=database, blobs=blob_store, jobs=jobs)
 
 
 __all__ = ["DocumentInfrastructure", "build_document_infrastructure"]

@@ -103,6 +103,31 @@ class DocumentFoundationTests(unittest.TestCase):
                     ).fetchone()
                 )
 
+    def test_document_infrastructure_accepts_an_explicit_blob_store_port(self):
+        class FakeBlobStore:
+            def put(self, source):
+                raise AssertionError("the composition must not write a blob")
+
+            def open_verified(self, storage_key, expected_sha256, expected_size):
+                raise AssertionError("the composition must not read a blob")
+
+        with TemporaryDirectory() as directory:
+            documents_path = Path(directory) / "documents.sqlite3"
+            settings = Settings(
+                database_path=Path(directory) / "financial.sqlite3",
+                documents_database_path=documents_path,
+            )
+            remote_blobs = FakeBlobStore()
+
+            infrastructure = build_document_infrastructure(
+                settings, blob_store=remote_blobs
+            )
+
+            self.assertIs(infrastructure.blobs, remote_blobs)
+            self.assertIsNone(infrastructure.documents_root)
+            self.assertEqual(infrastructure.database.path, documents_path.resolve())
+            self.assertFalse(documents_path.exists())
+
     def test_blob_store_detects_content_deduplicates_and_enforces_limits(self):
         with TemporaryDirectory() as directory:
             store = DocumentBlobStore(directory, max_bytes=64)
