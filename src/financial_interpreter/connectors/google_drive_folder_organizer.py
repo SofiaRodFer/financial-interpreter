@@ -181,6 +181,16 @@ class GoogleDriveFolderOrganizer:
             )
         return metadata
 
+    def verify_folder(self, folder_id: str) -> dict[str, Any]:
+        """Read a folder's metadata only when it is the root or its descendant."""
+        normalized_id = normalize_drive_folder_reference(folder_id)
+        metadata = self._require_folder(normalized_id, require_add_children=False)
+        if normalized_id != self.root_folder_id and not self._folder_is_below_root(
+            normalized_id
+        ):
+            raise DriveFolderConflict("A pasta está fora da raiz Drive configurada")
+        return metadata
+
     def move_blob(
         self,
         blob: DriveStoredBlob,

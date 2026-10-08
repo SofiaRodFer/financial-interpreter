@@ -35,6 +35,7 @@ from .modules.authentication import (
 from .modules.documents.classification_service_factory import (
     DocumentClassificationServiceFactory,
 )
+from .modules.documents.drive_move_service_factory import DriveMovePlanServiceFactory
 from .modules.documents.group_service_factory import DocumentGroupServiceFactory
 from .modules.documents.read_service_factory import DocumentReadServiceFactory
 from .modules.documents.service_factory import DocumentTargetServiceFactory
@@ -248,6 +249,7 @@ def create_app(
     | None = None,
     document_group_service_factory: DocumentGroupServiceFactory | None = None,
     document_read_service_factory: DocumentReadServiceFactory | None = None,
+    drive_move_plan_service_factory: DriveMovePlanServiceFactory | None = None,
     auth_verifier: AccessTokenVerifier | None = None,
 ):
     try:
@@ -363,6 +365,7 @@ def create_app(
         or document_classification_service_factory is not None
         or document_group_service_factory is not None
         or document_read_service_factory is not None
+        or drive_move_plan_service_factory is not None
     )
     if (
         document_group_service_factory is not None
@@ -398,6 +401,7 @@ def create_app(
             or document_classification_service_factory is not None
             or document_group_service_factory is not None
             or document_read_service_factory is not None
+            or drive_move_plan_service_factory is not None
         ):
             raise HTTPException(
                 status_code=503,
@@ -1649,6 +1653,17 @@ def create_app(
         app.include_router(
             create_document_classification_router(
                 document_classification_service_factory,
+                get_authenticated_principal,
+            )
+        )
+    if drive_move_plan_service_factory is not None:
+        from .modules.documents.drive_move_routes import (
+            create_drive_move_plan_router,
+        )
+
+        app.include_router(
+            create_drive_move_plan_router(
+                drive_move_plan_service_factory,
                 get_authenticated_principal,
             )
         )

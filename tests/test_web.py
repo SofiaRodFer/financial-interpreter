@@ -171,6 +171,22 @@ class WebApplicationTests(unittest.TestCase):
                     document_target_service_factory=object(),
                 )
 
+    def test_drive_move_factory_requires_authentication_and_financial_scope(self):
+        with patch(
+            "financial_interpreter.web.Settings.from_env", return_value=Settings()
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError, "requires authenticated middleware"
+            ):
+                create_app(drive_move_plan_service_factory=object())
+            with self.assertRaisesRegex(
+                RuntimeError, "also require request-scoped financial services"
+            ):
+                create_app(
+                    auth_verifier=object(),
+                    drive_move_plan_service_factory=object(),
+                )
+
     def test_request_scoped_factory_disables_local_document_routers(self):
         class Verifier:
             def verify(self, _token):

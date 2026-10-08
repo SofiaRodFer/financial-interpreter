@@ -11,6 +11,9 @@ from uuid import UUID
 from ...infrastructure.job_store import Job
 from ...modules.documents.drive_move_jobs import ApprovedDriveMove
 from ...modules.documents.drive_move_plans import DriveMovePlanItem
+from ...modules.documents.drive_move_service import (
+    DriveMovePlanConflict as DomainPlanConflict,
+)
 from .job_store import PostgresJobStore
 from .session import PostgresDatabase
 
@@ -18,7 +21,7 @@ if TYPE_CHECKING:
     from psycopg import Connection
 
 
-class DriveMoveApprovalConflict(RuntimeError):
+class DriveMoveApprovalConflict(DomainPlanConflict):
     """The document or approved operation no longer matches its snapshot."""
 
 

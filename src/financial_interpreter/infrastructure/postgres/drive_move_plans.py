@@ -9,13 +9,16 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from ...modules.documents.drive_move_plans import DriveMovePlanItem
+from ...modules.documents.drive_move_service import (
+    DriveMovePlanConflict as DomainPlanConflict,
+)
 from .session import PostgresDatabase
 
 if TYPE_CHECKING:
     from psycopg import Connection
 
 
-class DriveMovePlanConflict(RuntimeError):
+class DriveMovePlanConflict(DomainPlanConflict):
     """A plan identifier was reused or its document snapshot is stale."""
 
 
