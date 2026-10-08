@@ -196,6 +196,9 @@ export type DriveTestAttempt = {
     synthetic_content_verified?: true;
     synthetic_content_sha256?: string;
     synthetic_content_size_bytes?: number;
+    synthetic_organization_path?: string[];
+    synthetic_moved_and_verified?: true;
+    synthetic_restored_to_root?: true;
     write_scope_authorized?: true;
   };
 };

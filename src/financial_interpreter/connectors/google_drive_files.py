@@ -9,6 +9,10 @@ from uuid import UUID
 
 from .google_drive import GoogleDriveReadOnlyClient, normalize_drive_folder_reference
 from .google_drive_blob_store import GoogleDriveBlobStore
+from .google_drive_folder_organizer import (
+    DriveFolderReference,
+    GoogleDriveFolderOrganizer,
+)
 
 
 def _build_synthetic_pdf() -> bytes:
@@ -118,6 +122,72 @@ class GoogleDriveSyntheticFileClient:
             "content_size_bytes": len(content),
             "content_verified": True,
         }
+
+    def verify_test_folder_roundtrip(
+        self, folder_reference: str, file_id: str, run_id: str
+    ) -> dict[str, Any]:
+        """Move this run's PDF through a synthetic hierarchy and restore it."""
+        folder_id = normalize_drive_folder_reference(folder_reference)
+        safe_run_id = _normalize_run_id(run_id)
+        root_store = self._store(folder_id)
+        organizer = GoogleDriveFolderOrganizer(self._drive, folder_id)
+        root_reference = DriveFolderReference(folder_id, folder_id, ())
+        blob = None
+        container = None
+        cleanup_error = False
+        try:
+            blob = root_store.put(BytesIO(_TEST_CONTENT), test_run_id=safe_run_id)
+            if blob.file_id != file_id:
+                raise GoogleDriveFileOperationError(
+                    "O blob reconciliado não corresponde ao arquivo da prova"
+                )
+            sandbox = f"financial-interpreter-organizer-test-{safe_run_id}"
+            container = organizer.ensure_path((sandbox,), test_run_id=safe_run_id)
+            destination = organizer.ensure_path(
+                (sandbox, "Contas", "Energia sintetica", "2026", "09"),
+                test_run_id=safe_run_id,
+            )
+            moved = organizer.move_blob(blob, destination)
+            if moved.get("parents") != [destination.folder_id]:
+                raise GoogleDriveFileOperationError(
+                    "O arquivo sintético não chegou à pasta de competência"
+                )
+            target_store = self._store(destination.folder_id)
+            target_content = target_store.open_verified(
+                blob.storage_key, blob.sha256, blob.size_bytes
+            )
+            with target_content:
+                if target_content.read() != _TEST_CONTENT:
+                    raise GoogleDriveFileOperationError(
+                        "O conteúdo sintético divergiu depois da movimentação"
+                    )
+            return {
+                "id": blob.file_id,
+                "relative_path": ["Contas", "Energia sintetica", "2026", "09"],
+                "moved_and_verified": True,
+                "restored_to_root": True,
+            }
+        except GoogleDriveFileOperationError:
+            raise
+        except Exception as error:
+            raise GoogleDriveFileOperationError(
+                "Não foi possível validar a hierarquia e movimentação sintética"
+            ) from error
+        finally:
+            if blob is not None:
+                try:
+                    organizer.move_blob(blob, root_reference)
+                except Exception:
+                    cleanup_error = True
+            if container is not None and not cleanup_error:
+                try:
+                    organizer.trash_test_container(container, safe_run_id)
+                except Exception:
+                    cleanup_error = True
+            if cleanup_error:
+                raise GoogleDriveFileOperationError(
+                    "A prova falhou ao restaurar o arquivo ou enviar pastas sintéticas à lixeira"
+                ) from None
 
     def find_test_artifacts(
         self, folder_reference: str, run_id: str

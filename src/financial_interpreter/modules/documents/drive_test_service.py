@@ -90,7 +90,9 @@ class DriveTestService:
                 "revision": 0,
                 "scope": "read_only",
                 "scope_url": GOOGLE_DRIVE_METADATA_READONLY_SCOPE,
-                "write_test_authorized": bool(self.secrets.get(GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY)),
+                "write_test_authorized": bool(
+                    self.secrets.get(GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY)
+                ),
                 "write_scope_url": GOOGLE_DRIVE_FULL_SCOPE,
                 "message": "Execute financial-interpreter init-documents para preparar a conexão de teste.",
             }
@@ -111,7 +113,9 @@ class DriveTestService:
                 "revision": 0,
                 "scope": "read_only",
                 "scope_url": GOOGLE_DRIVE_METADATA_READONLY_SCOPE,
-                "write_test_authorized": bool(self.secrets.get(GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY)),
+                "write_test_authorized": bool(
+                    self.secrets.get(GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY)
+                ),
                 "write_scope_url": GOOGLE_DRIVE_FULL_SCOPE,
                 "message": "Configure a conta e a pasta dedicada para iniciar a prova de leitura.",
             }
@@ -132,9 +136,13 @@ class DriveTestService:
             "revision": int(row["revision"]),
             "scope": "read_only",
             "scope_url": GOOGLE_DRIVE_METADATA_READONLY_SCOPE,
-            "write_test_authorized": bool(self.secrets.get(GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY)),
+            "write_test_authorized": bool(
+                self.secrets.get(GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY)
+            ),
             "write_scope_url": GOOGLE_DRIVE_FULL_SCOPE,
-            "message": "Conectado em modo somente leitura à raiz de teste." if connected else "Reconecte a conta de teste.",
+            "message": "Conectado em modo somente leitura à raiz de teste."
+            if connected
+            else "Reconecte a conta de teste.",
         }
 
     def start_synthetic_file_test(
@@ -145,17 +153,30 @@ class DriveTestService:
         confirm_synthetic_file: bool,
     ) -> dict[str, str]:
         if not confirm_write_scope or not confirm_synthetic_file:
-            raise ValueError("Confirme o escopo Drive da conta dedicada e o teste com arquivo sintético")
+            raise ValueError(
+                "Confirme o escopo Drive da conta dedicada e o teste com arquivo sintético"
+            )
         if not self.is_ready():
-            raise DriveTestNotReady("Execute financial-interpreter init-documents antes da prova")
+            raise DriveTestNotReady(
+                "Execute financial-interpreter init-documents antes da prova"
+            )
         current = self.status()
         if not current["connected"]:
-            raise DriveTestNotReady("Conecte primeiro a conta e a pasta de teste em modo somente leitura")
+            raise DriveTestNotReady(
+                "Conecte primeiro a conta e a pasta de teste em modo somente leitura"
+            )
         if current["revision"] != expected_revision:
-            raise DriveTestConflict("A configuração do Drive mudou; recarregue a página antes de testar")
+            raise DriveTestConflict(
+                "A configuração do Drive mudou; recarregue a página antes de testar"
+            )
         with self._lock:
-            if any(item["status"] in {"authorizing", "verifying", "testing"} for item in self._attempts.values()):
-                raise DriveTestConflict("Já existe uma tentativa de conexão em andamento")
+            if any(
+                item["status"] in {"authorizing", "verifying", "testing"}
+                for item in self._attempts.values()
+            ):
+                raise DriveTestConflict(
+                    "Já existe uma tentativa de conexão em andamento"
+                )
             operation_id = str(uuid4())
             self._attempts[operation_id] = {
                 "id": operation_id,
@@ -198,8 +219,13 @@ class DriveTestService:
                 "A configuração do Drive mudou; recarregue a página antes de conectar"
             )
         with self._lock:
-            if any(item["status"] in {"authorizing", "verifying", "testing"} for item in self._attempts.values()):
-                raise DriveTestConflict("Já existe uma tentativa de conexão em andamento")
+            if any(
+                item["status"] in {"authorizing", "verifying", "testing"}
+                for item in self._attempts.values()
+            ):
+                raise DriveTestConflict(
+                    "Já existe uma tentativa de conexão em andamento"
+                )
             operation_id = str(uuid4())
             self._attempts[operation_id] = {
                 "id": operation_id,
@@ -284,10 +310,25 @@ class DriveTestService:
                 result=result,
             )
         except Exception as error:  # noqa: BLE001 - background job must return a safe terminal status.
-            safe_message = str(error) if isinstance(error, (DriveTestConflict, DriveTestNotReady, DriveAuthorizationError, DriveAccessError, ValueError)) else "Falha ao verificar a conta ou a pasta de teste. Confira a autorização e as permissões."
+            safe_message = (
+                str(error)
+                if isinstance(
+                    error,
+                    (
+                        DriveTestConflict,
+                        DriveTestNotReady,
+                        DriveAuthorizationError,
+                        DriveAccessError,
+                        ValueError,
+                    ),
+                )
+                else "Falha ao verificar a conta ou a pasta de teste. Confira a autorização e as permissões."
+            )
             self._set_attempt(operation_id, status="failed", message=safe_message)
 
-    def _run_synthetic_file_test(self, operation_id: str, expected_revision: int) -> None:
+    def _run_synthetic_file_test(
+        self, operation_id: str, expected_revision: int
+    ) -> None:
         created: dict[str, Any] | None = None
         artifact_cleaned = False
         client: GoogleDriveTestClient | None = None
@@ -305,7 +346,9 @@ class DriveTestService:
             if row is None:
                 raise DriveTestNotReady("Conecte primeiro a conta e a pasta de teste")
             if int(row["revision"]) != expected_revision:
-                raise DriveTestConflict("A configuração mudou; recarregue a página antes de testar")
+                raise DriveTestConflict(
+                    "A configuração mudou; recarregue a página antes de testar"
+                )
             folder_id = row["folder_id"]
             self._set_attempt(
                 operation_id,
@@ -343,20 +386,27 @@ class DriveTestService:
             self._set_attempt(
                 operation_id,
                 status="testing",
-                message="Criando o PDF sintético, conferindo seus bytes e enviando-o à lixeira…",
+                message="Criando um PDF sintético, movendo-o pela hierarquia de pastas e restaurando tudo…",
             )
             created = client.synthetic_files.create_test_artifact(folder_id, run_id)
-            client.synthetic_files.verify_test_artifact(folder_id, created["id"], run_id)
+            client.synthetic_files.verify_test_artifact(
+                folder_id, created["id"], run_id
+            )
             content_check = client.synthetic_files.verify_test_artifact_content(
                 folder_id, created["id"], run_id
             )
-            trashed = client.synthetic_files.trash_test_artifact(folder_id, created["id"], run_id)
+            organization_check = client.synthetic_files.verify_test_folder_roundtrip(
+                folder_id, created["id"], run_id
+            )
+            trashed = client.synthetic_files.trash_test_artifact(
+                folder_id, created["id"], run_id
+            )
             artifact_cleaned = True
             self._store_write_token(token_json)
             self._set_attempt(
                 operation_id,
                 status="succeeded",
-                message="A criação, a conferência e a remoção reversível do PDF sintético foram confirmadas.",
+                message="O PDF sintético percorreu a hierarquia, voltou à raiz e foi enviado à lixeira; as pastas de teste também foram removidas de forma reversível.",
                 result={
                     "account_email": row["display_email"],
                     "root_name": self.status().get("root_name") or "Pasta de teste",
@@ -367,6 +417,13 @@ class DriveTestService:
                     "synthetic_content_sha256": content_check["content_sha256"],
                     "synthetic_content_size_bytes": content_check["content_size_bytes"],
                     "synthetic_content_verified": content_check["content_verified"],
+                    "synthetic_organization_path": organization_check["relative_path"],
+                    "synthetic_moved_and_verified": organization_check[
+                        "moved_and_verified"
+                    ],
+                    "synthetic_restored_to_root": organization_check[
+                        "restored_to_root"
+                    ],
                     "write_scope_authorized": True,
                 },
             )
@@ -377,7 +434,9 @@ class DriveTestService:
                     candidates = (
                         [created]
                         if created is not None and created.get("id")
-                        else client.synthetic_files.find_test_artifacts(folder_id, run_id)
+                        else client.synthetic_files.find_test_artifacts(
+                            folder_id, run_id
+                        )
                     )
                     for candidate in candidates:
                         client.synthetic_files.trash_test_artifact(
@@ -393,11 +452,15 @@ class DriveTestService:
                 GoogleDriveFileOperationError,
                 ValueError,
             )
-            safe_message = str(error) if isinstance(error, safe_errors) else (
-                "Falha na prova sintética do Drive. Nenhum documento pessoal foi usado."
+            safe_message = (
+                str(error)
+                if isinstance(error, safe_errors)
+                else (
+                    "Falha na prova sintética do Drive. Nenhum documento pessoal foi usado."
+                )
             )
             if cleanup_failed:
-                safe_message += " A limpeza automática falhou; confira na pasta o arquivo sintético com o prefixo financial-interpreter-drive-test-."
+                safe_message += " A limpeza automática falhou; confira na pasta o arquivo ou a pasta sintética com o prefixo financial-interpreter-."
             self._set_attempt(operation_id, status="failed", message=safe_message)
 
     def _persist_connection(
@@ -429,8 +492,12 @@ class DriveTestService:
                            capability_mode='read_only_test',token_key_ref=?,status='connected',
                            revision=?,updated_at=? WHERE id=?""",
                         (
-                            identity["subject_id"], account_email,
-                            GOOGLE_DRIVE_TEST_TOKEN_KEY, next_revision, now, _CONNECTION_ID,
+                            identity["subject_id"],
+                            account_email,
+                            GOOGLE_DRIVE_TEST_TOKEN_KEY,
+                            next_revision,
+                            now,
+                            _CONNECTION_ID,
                         ),
                     )
                 else:
@@ -440,8 +507,12 @@ class DriveTestService:
                             status,revision,created_at,updated_at)
                            VALUES(?,?,?,'read_only_test',?,'connected',1,?,?)""",
                         (
-                            _CONNECTION_ID, identity["subject_id"], account_email,
-                            GOOGLE_DRIVE_TEST_TOKEN_KEY, now, now,
+                            _CONNECTION_ID,
+                            identity["subject_id"],
+                            account_email,
+                            GOOGLE_DRIVE_TEST_TOKEN_KEY,
+                            now,
+                            now,
                         ),
                     )
                 root = connection.execute(
@@ -456,8 +527,13 @@ class DriveTestService:
                          display_name=excluded.display_name,active=1,revision=excluded.revision,
                          updated_at=excluded.updated_at""",
                     (
-                        _ROOT_ID, _CONNECTION_ID, folder_id, root_name,
-                        root_revision, now, now,
+                        _ROOT_ID,
+                        _CONNECTION_ID,
+                        folder_id,
+                        root_name,
+                        root_revision,
+                        now,
+                        now,
                     ),
                 )
                 connection.commit()
@@ -469,7 +545,9 @@ class DriveTestService:
         if page_token is not None and len(page_token) > 2048:
             raise ValueError("O token da próxima página é longo demais")
         if not self.is_ready():
-            raise DriveTestNotReady("A migração de conexão do Drive ainda não foi aplicada")
+            raise DriveTestNotReady(
+                "A migração de conexão do Drive ainda não foi aplicada"
+            )
         with closing(self.database.connect()) as connection:
             row = connection.execute(
                 """SELECT c.display_email,c.google_subject_id,c.status,r.folder_id,r.display_name
