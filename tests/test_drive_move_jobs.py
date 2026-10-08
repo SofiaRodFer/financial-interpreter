@@ -29,6 +29,7 @@ from financial_interpreter.modules.documents.drive_move_jobs import (
     ApprovedDriveMove,
     DriveMoveJobHandler,
 )
+from financial_interpreter.modules.documents.drive_move_plans import DriveMovePlanItem
 
 _OWNER = UUID("b5a77131-e056-477c-bc08-37b4ca810f48")
 _CONNECTION = "drive-test-connection"
@@ -232,6 +233,51 @@ def test_move_snapshot_is_persisted_as_an_idempotent_job_without_credentials():
         assert "token" not in payload_text
         assert "secret" not in payload_text
         assert first.payload["plan_hash"] == command.plan_hash
+
+
+def test_drive_move_plan_round_trip_is_immutable_and_owner_approved():
+    command = _command()
+    plan = DriveMovePlanItem(
+        plan_id=command.plan_id,
+        plan_item_id=command.plan_item_id,
+        created_by=str(_OWNER),
+        created_at=command.approved_at,
+        expires_at=command.approval_expires_at,
+        document_id=command.document_id,
+        document_revision=command.document_revision,
+        drive_connection_id=command.drive_connection_id,
+        root_folder_id=command.root_folder_id,
+        expected_source_folder_id=command.expected_source_folder_id,
+        target_path=command.target_path,
+        blob=command.blob,
+    )
+
+    restored = DriveMovePlanItem.from_record(plan.to_record())
+    assert restored == plan
+    assert restored.matches_approved_move(command)
+
+    changed = plan.to_record()
+    changed["target_path"] = ["Contas", "Outra", "2026", "09"]
+    with pytest.raises(ValueError, match="hash"):
+        DriveMovePlanItem.from_record(changed)
+
+    with pytest.raises(PermissionError, match="principal dono"):
+        plan.approve(
+            approval_id=str(uuid4()),
+            approved_by=str(uuid4()),
+            approved_at=_NOW,
+            approval_expires_at=_NOW + timedelta(hours=1),
+        )
+
+    approved = plan.approve(
+        approval_id=str(uuid4()),
+        approved_by=str(_OWNER),
+        approved_at=_NOW,
+        approval_expires_at=_NOW + timedelta(hours=1),
+    )
+    assert approved.plan_id == plan.plan_id
+    assert approved.plan_item_id == plan.plan_item_id
+    assert restored.matches_approved_move(approved)
 
 
 def test_persisted_worker_moves_same_file_and_replays_as_reconciliation():

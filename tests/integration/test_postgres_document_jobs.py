@@ -16,7 +16,11 @@ from financial_interpreter.infrastructure.job_store import (
     JobIdempotencyConflict,
 )
 from financial_interpreter.infrastructure.postgres.drive_move_approvals import (
+    DriveMoveApprovalConflict,
     PostgresDriveMoveApprovalStore,
+)
+from financial_interpreter.infrastructure.postgres.drive_move_plans import (
+    PostgresDriveMovePlanStore,
 )
 from financial_interpreter.infrastructure.postgres.job_store import PostgresJobStore
 from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
@@ -24,6 +28,7 @@ from financial_interpreter.infrastructure.worker import PersistedJobWorker
 from financial_interpreter.modules.documents.drive_move_jobs import (
     ApprovedDriveMove,
 )
+from financial_interpreter.modules.documents.drive_move_plans import DriveMovePlanItem
 
 pytestmark = pytest.mark.integration
 
@@ -285,9 +290,52 @@ def test_postgres_document_job_store_lifecycle_is_owner_scoped_and_concurrent():
                 (owner_id, document_id, drive_move.document_revision, now.isoformat()),
             )
 
+        plan_item = DriveMovePlanItem(
+            plan_id=drive_move.plan_id,
+            plan_item_id=drive_move.plan_item_id,
+            created_by=str(owner_id),
+            created_at=now,
+            expires_at=now + timedelta(hours=2),
+            document_id=drive_move.document_id,
+            document_revision=drive_move.document_revision,
+            drive_connection_id=drive_move.drive_connection_id,
+            root_folder_id=drive_move.root_folder_id,
+            expected_source_folder_id=drive_move.expected_source_folder_id,
+            target_path=drive_move.target_path,
+            blob=drive_move.blob,
+        )
         approvals = PostgresDriveMoveApprovalStore(
             database, owner_id, clock=lambda: now
         )
+        with pytest.raises(DriveMoveApprovalConflict, match="prévia persistida"):
+            approvals.approve_and_enqueue(drive_move, now=now)
+
+        plans = PostgresDriveMovePlanStore(database, owner_id, clock=lambda: now)
+        persisted_plan, plan_created = plans.create(plan_item, now=now)
+        assert plan_created and persisted_plan == plan_item
+        repeated_plan, repeated_plan_created = plans.create(plan_item, now=now)
+        assert not repeated_plan_created and repeated_plan == plan_item
+        assert plans.get(plan_item.plan_id, plan_item.plan_item_id) == plan_item
+        assert (
+            PostgresDriveMovePlanStore(database, other_owner_id).get(
+                plan_item.plan_id, plan_item.plan_item_id
+            )
+            is None
+        )
+        with database.owner_transaction(owner_id) as connection:
+            privileges = connection.execute(
+                """SELECT to_regclass('docstore.drive_move_plans') IS NOT NULL,
+                          has_table_privilege(current_user,
+                              'docstore.drive_move_plans','SELECT'),
+                          has_table_privilege(current_user,
+                              'docstore.drive_move_plans','INSERT'),
+                          has_table_privilege(current_user,
+                              'docstore.drive_move_plans','UPDATE'),
+                          has_table_privilege(current_user,
+                              'docstore.drive_move_plans','DELETE')"""
+            ).fetchone()
+        assert privileges == (True, True, True, False, False)
+
         drive_job, drive_job_created = approvals.approve_and_enqueue(
             drive_move, now=now
         )
@@ -344,6 +392,13 @@ def test_postgres_document_job_store_lifecycle_is_owner_scoped_and_concurrent():
             approval_id=str(uuid4()),
             target_path=("Contas", "Energia", "2026", "10"),
         )
+        conflicting_plan = replace(
+            plan_item,
+            plan_id=conflicting_command.plan_id,
+            plan_item_id=conflicting_command.plan_item_id,
+            target_path=conflicting_command.target_path,
+        )
+        plans.create(conflicting_plan, now=now)
         conflicting_job, _ = store.enqueue(
             "execute_plan",
             {"synthetic_conflict": True},

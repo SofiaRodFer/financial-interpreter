@@ -10,6 +10,7 @@ from uuid import UUID
 
 from ...infrastructure.job_store import Job
 from ...modules.documents.drive_move_jobs import ApprovedDriveMove
+from ...modules.documents.drive_move_plans import DriveMovePlanItem
 from .job_store import PostgresJobStore
 from .session import PostgresDatabase
 
@@ -53,6 +54,7 @@ class PostgresDriveMoveApprovalStore:
             raise DriveMoveApprovalConflict("A aprovação está vencida ou não vigente")
 
         with self.database.owner_transaction(self.owner_id) as connection:
+            self._validate_plan_snapshot(connection, command, moment)
             self._validate_document_snapshot(connection, command)
             snapshot = command.to_payload()
             inserted = connection.execute(
@@ -102,6 +104,35 @@ class PostgresDriveMoveApprovalStore:
                 now=moment,
             )
             return job, job_created
+
+    def _validate_plan_snapshot(
+        self,
+        connection: Connection,
+        command: ApprovedDriveMove,
+        moment: datetime,
+    ) -> None:
+        row = connection.execute(
+            """SELECT plan_hash,snapshot_json
+               FROM docstore.drive_move_plans
+               WHERE owner_id=%s AND plan_id=%s AND plan_item_id=%s""",
+            (self.owner_id, command.plan_id, command.plan_item_id),
+        ).fetchone()
+        if row is None:
+            raise DriveMoveApprovalConflict("A prévia persistida do plano não existe")
+        try:
+            plan = DriveMovePlanItem.from_record(row[1])
+        except (TypeError, ValueError):
+            raise DriveMoveApprovalConflict(
+                "A prévia persistida do plano está inválida"
+            ) from None
+        if (
+            row[0].strip() != plan.plan_hash
+            or not plan.matches_approved_move(command)
+            or moment >= plan.expires_at
+        ):
+            raise DriveMoveApprovalConflict(
+                "A aprovação não corresponde à prévia vigente do plano"
+            )
 
     def is_current(
         self, command: ApprovedDriveMove, *, now: datetime | None = None
