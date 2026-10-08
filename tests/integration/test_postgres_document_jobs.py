@@ -1,0 +1,188 @@
+from __future__ import annotations
+
+import os
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from threading import Barrier
+from uuid import uuid4
+
+import pytest
+from dotenv import dotenv_values
+
+from financial_interpreter.infrastructure.job_store import (
+    JobIdempotencyConflict,
+)
+from financial_interpreter.infrastructure.postgres.job_store import PostgresJobStore
+from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
+
+pytestmark = pytest.mark.integration
+
+
+def _documents_database() -> PostgresDatabase:
+    if os.environ.get("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip(
+            "Set RUN_POSTGRES_INTEGRATION_TESTS=1 to opt into PostgreSQL writes"
+        )
+    env_file = Path(os.environ.get("FINANCIAL_INTERPRETER_ENV_FILE", ".env"))
+    dsn = os.environ.get("DOCUMENTS_POSTGRES_TEST_DSN")
+    if not dsn and env_file.is_file():
+        dsn = dotenv_values(env_file).get("DOCUMENTS_POSTGRES_TEST_DSN")
+    if not dsn:
+        pytest.skip("DOCUMENTS_POSTGRES_TEST_DSN is not configured")
+    return PostgresDatabase(dsn)
+
+
+def test_postgres_document_job_store_lifecycle_is_owner_scoped_and_concurrent():
+    database = _documents_database()
+    owner_id = uuid4()
+    other_owner_id = uuid4()
+    store = PostgresJobStore(database, owner_id)
+    now = datetime(2026, 10, 8, 12, 0, tzinfo=UTC)
+    ids: list[str] = []
+
+    def cleanup() -> None:
+        if not ids:
+            return
+        with database.owner_transaction(owner_id) as connection:
+            connection.execute(
+                """DELETE FROM docstore.audit_events
+                   WHERE owner_id=%s AND entity_type='job' AND entity_id=ANY(%s)""",
+                (owner_id, ids),
+            )
+            connection.execute(
+                "DELETE FROM docstore.job_attempts WHERE owner_id=%s AND job_id=ANY(%s)",
+                (owner_id, ids),
+            )
+            connection.execute(
+                "DELETE FROM docstore.jobs WHERE owner_id=%s AND id=ANY(%s)",
+                (owner_id, ids),
+            )
+
+    try:
+        first, created = store.enqueue(
+            "extract",
+            {"document_id": f"synthetic-{uuid4().hex}"},
+            f"synthetic-idempotency-{uuid4().hex}",
+            now=now,
+        )
+        ids.append(first.id)
+        assert created
+        repeated, created_again = store.enqueue(
+            "extract", first.payload, first.idempotency_key, now=now
+        )
+        assert repeated == first
+        assert not created_again
+        with pytest.raises(JobIdempotencyConflict):
+            store.enqueue(
+                "extract",
+                {"document_id": "different-synthetic-document"},
+                first.idempotency_key,
+                now=now,
+            )
+
+        claimed = store.claim("synthetic-worker-a", now=now, lease_seconds=10)
+        assert claimed is not None and claimed.id == first.id
+        assert store.heartbeat(
+            claimed, now=now + timedelta(seconds=5), lease_seconds=10
+        )
+        store.succeed(claimed, now=now + timedelta(seconds=6))
+        assert store.get(first.id).status == "succeeded"
+
+        retry_job, _ = store.enqueue(
+            "classify",
+            {"document_id": f"synthetic-{uuid4().hex}"},
+            f"synthetic-idempotency-{uuid4().hex}",
+            now=now,
+        )
+        ids.append(retry_job.id)
+        retry_claim = store.claim("synthetic-worker-b", now=now)
+        assert retry_claim is not None and retry_claim.id == retry_job.id
+        assert (
+            store.fail(retry_claim, "synthetic_error", retryable=False, now=now)
+            == "failed"
+        )
+        manually_retried = store.retry_manual(
+            retry_job.id,
+            actor="synthetic-test",
+            expected_status="failed",
+            now=now + timedelta(seconds=1),
+        )
+        assert manually_retried.status == "queued"
+        assert manually_retried.retry_cycle == 1
+        second_claim = store.claim(
+            "synthetic-worker-c", now=now + timedelta(seconds=1), max_attempts=1
+        )
+        assert second_claim is not None and second_claim.id == retry_job.id
+        assert (
+            store.fail(
+                second_claim,
+                "synthetic_retryable",
+                retryable=True,
+                now=now + timedelta(seconds=1),
+                max_attempts=1,
+            )
+            == "needs_attention"
+        )
+        second_manual_retry = store.retry_manual(
+            retry_job.id,
+            actor="synthetic-test",
+            expected_status="needs_attention",
+            now=now + timedelta(seconds=2),
+        )
+        assert second_manual_retry.retry_cycle == 2
+        assert store.cancel(retry_job.id)
+
+        expiring_job, _ = store.enqueue(
+            "scan_drive",
+            {"root_id": f"synthetic-root-{uuid4().hex}"},
+            f"synthetic-idempotency-{uuid4().hex}",
+            now=now,
+        )
+        ids.append(expiring_job.id)
+        expired = store.claim("synthetic-worker-old", now=now, lease_seconds=1)
+        assert expired is not None and expired.id == expiring_job.id
+        reclaimed = store.claim(
+            "synthetic-worker-new", now=now + timedelta(seconds=2), lease_seconds=10
+        )
+        assert reclaimed is not None and reclaimed.id == expiring_job.id
+        assert reclaimed.attempts == 2
+        store.succeed(reclaimed, now=now + timedelta(seconds=3))
+
+        cancelled_job, _ = store.enqueue(
+            "backup",
+            {"backup_id": f"synthetic-{uuid4().hex}"},
+            f"synthetic-idempotency-{uuid4().hex}",
+            now=now,
+        )
+        ids.append(cancelled_job.id)
+        assert store.cancel(cancelled_job.id)
+        assert store.get(cancelled_job.id).status == "cancelled"
+        assert PostgresJobStore(database, other_owner_id).get(first.id) is None
+
+        concurrent_jobs = [
+            store.enqueue(
+                "extract",
+                {"document_id": f"synthetic-{uuid4().hex}"},
+                f"synthetic-idempotency-{uuid4().hex}",
+                now=now,
+            )[0]
+            for _ in range(2)
+        ]
+        ids.extend(job.id for job in concurrent_jobs)
+        barrier = Barrier(2)
+
+        def concurrent_claim(worker: str):
+            barrier.wait(timeout=5)
+            return store.claim(worker, now=now)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            claims = list(
+                executor.map(
+                    concurrent_claim, ("synthetic-worker-x", "synthetic-worker-y")
+                )
+            )
+        assert all(claim is not None for claim in claims)
+        assert {claim.id for claim in claims} == {job.id for job in concurrent_jobs}
+    finally:
+        cleanup()

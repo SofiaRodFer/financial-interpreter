@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Literal, Protocol
 from uuid import uuid4
 
 from .database import DocumentsDatabase
@@ -99,6 +99,62 @@ class Job:
     last_error: str | None
 
 
+class JobStorePort(Protocol):
+    """Contrato compartilhado pelos adaptadores local e hospedado da fila."""
+
+    def enqueue(
+        self,
+        kind: JobKind,
+        payload: dict[str, object],
+        idempotency_key: str,
+        *,
+        now: datetime | None = None,
+    ) -> tuple[Job, bool]: ...
+
+    def get(self, job_id: str) -> Job | None: ...
+
+    def claim(
+        self,
+        worker_id: str,
+        *,
+        now: datetime | None = None,
+        lease_seconds: int = 60,
+        max_attempts: int = 5,
+    ) -> Job | None: ...
+
+    def heartbeat(
+        self,
+        job: Job,
+        *,
+        now: datetime | None = None,
+        lease_seconds: int = 60,
+    ) -> bool: ...
+
+    def succeed(self, job: Job, *, now: datetime | None = None) -> None: ...
+
+    def fail(
+        self,
+        job: Job,
+        error_code: str,
+        *,
+        retryable: bool,
+        retry_after_seconds: float | None = None,
+        now: datetime | None = None,
+        max_attempts: int = 5,
+    ) -> JobStatus: ...
+
+    def cancel(self, job_id: str) -> bool: ...
+
+    def retry_manual(
+        self,
+        job_id: str,
+        *,
+        actor: str,
+        expected_status: Literal["needs_attention", "failed"],
+        now: datetime | None = None,
+    ) -> Job: ...
+
+
 def _now_utc(value: datetime | None = None) -> datetime:
     result = value or datetime.now(UTC)
     if result.tzinfo is None or result.utcoffset() is None:
@@ -119,6 +175,20 @@ def _safe_error_code(value: str | None) -> str | None:
         return None
     safe = "".join(char if char.isalnum() or char in "_.:-" else "_" for char in value)
     return safe[:_MAX_ERROR_CODE_LENGTH] or "unknown_error"
+
+
+def _serialize_payload(payload: dict[str, object]) -> str:
+    _validate_payload_keys(payload)
+    payload_json = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+    if len(payload_json.encode("utf-8")) > _MAX_PAYLOAD_BYTES:
+        raise ValueError(f"O payload do job ultrapassa {_MAX_PAYLOAD_BYTES} bytes")
+    return payload_json
 
 
 @contextmanager
@@ -173,19 +243,10 @@ class JobStore:
             raise ValueError(f"Tipo de job não permitido: {kind}")
         if not isinstance(payload, dict):
             raise TypeError("O payload do job deve ser um objeto")
-        _validate_payload_keys(payload)
         key = idempotency_key.strip()
         if not key or len(key) > 240:
             raise ValueError("idempotency_key deve ter de 1 a 240 caracteres")
-        payload_json = json.dumps(
-            payload,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-            allow_nan=False,
-        )
-        if len(payload_json.encode("utf-8")) > _MAX_PAYLOAD_BYTES:
-            raise ValueError(f"O payload do job ultrapassa {_MAX_PAYLOAD_BYTES} bytes")
+        payload_json = _serialize_payload(payload)
 
         moment = _now_utc(now)
         with _write_transaction(self.database) as connection:
@@ -359,7 +420,7 @@ class JobStore:
         retry_after_seconds: float | None = None,
         now: datetime | None = None,
         max_attempts: int = 5,
-    ) -> str:
+    ) -> JobStatus:
         """Encerra a tentativa vigente em retry_wait, needs_attention ou failed."""
         if max_attempts < 1:
             raise ValueError("max_attempts precisa ser positivo")
@@ -555,5 +616,6 @@ __all__ = [
     "JobLeaseLost",
     "JobStatus",
     "JobStore",
+    "JobStorePort",
     "JobStoreError",
 ]

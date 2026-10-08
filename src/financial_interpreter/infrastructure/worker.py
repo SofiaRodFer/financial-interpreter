@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from random import SystemRandom
 from typing import Protocol
 
-from .job_store import Job, JobKind, JobLeaseLost, JobStore
+from .job_store import Job, JobKind, JobLeaseLost, JobStorePort
 
 _LOGGER = logging.getLogger(__name__)
 _RANDOM = SystemRandom()
@@ -46,7 +46,7 @@ class PermanentJobError(Exception):
 class JobExecutionContext:
     def __init__(
         self,
-        store: JobStore,
+        store: JobStorePort,
         job: Job,
         lost_lease: threading.Event,
         *,
@@ -85,7 +85,7 @@ class PersistedJobWorker:
 
     def __init__(
         self,
-        store: JobStore,
+        store: JobStorePort,
         handlers: Mapping[JobKind, JobHandler],
         *,
         worker_id: str,
