@@ -4,13 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from financial_interpreter.domain import Transaction
+from financial_interpreter.connectors.sheet_history import WorksheetGrid, parse_grid
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
+from financial_interpreter.modules.finance.domain import Transaction
 from financial_interpreter.modules.finance.sheet_reconciliation import (
     HistoricalSheetReconciliationService,
     HistoryWorkbookError,
 )
-from financial_interpreter.sheet_history import WorksheetGrid, parse_grid
-from financial_interpreter.storage import TransactionStore
 
 
 class SyntheticWorkbookParser:

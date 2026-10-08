@@ -6,8 +6,9 @@ from collections import defaultdict
 from collections.abc import Iterable
 from uuid import UUID
 
+from financial_interpreter.connectors.sheet_history import HistoricalEntry
+
 from ...modules.finance.ports import HistoricalSheetImportRepository
-from ...sheet_history import HistoricalEntry
 from .session import PostgresDatabase
 
 

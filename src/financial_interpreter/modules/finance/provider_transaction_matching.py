@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from ...domain import Transaction, normalize_description
+from financial_interpreter.modules.finance.domain import (
+    Transaction,
+    normalize_description,
+)
 
 _IGNORED_DESCRIPTION_TOKENS = {
     "A",

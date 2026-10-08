@@ -41,8 +41,8 @@ ocr-macos = [
 ]
 
 [project.scripts]
-financial-interpreter = "financial_interpreter.cli:main"
-financial-interpreter-desktop = "financial_interpreter.desktop:main"
+financial-interpreter = "financial_interpreter.entrypoints.cli:main"
+financial-interpreter-desktop = "financial_interpreter.entrypoints.desktop:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

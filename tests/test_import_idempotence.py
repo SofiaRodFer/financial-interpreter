@@ -8,16 +8,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from financial_interpreter.bradesco import BradescoPDFParser
-from financial_interpreter.csv_import import parse_csv_text
-from financial_interpreter.domain import (
+from financial_interpreter.connectors.bradesco import BradescoPDFParser
+from financial_interpreter.connectors.csv_import import parse_csv_text
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
+from financial_interpreter.modules.finance.domain import (
     SplitPart,
     Transaction,
     join_transactions,
     split_transaction,
 )
-from financial_interpreter.normalization import normalize_transaction
-from financial_interpreter.storage import TransactionStore
+from financial_interpreter.modules.finance.normalization import normalize_transaction
 
 
 class ImportIdempotenceTests(unittest.TestCase):

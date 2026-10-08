@@ -4,8 +4,9 @@ from dataclasses import replace
 from datetime import date
 from typing import Protocol
 
-from ...domain import Transaction
-from ...normalization import normalize_transaction
+from financial_interpreter.modules.finance.domain import Transaction
+from financial_interpreter.modules.finance.normalization import normalize_transaction
+
 from .account_persistence import persist_transaction_accounts
 from .ports import ManualTransactionRepository
 from .rule_application import TransactionRuleApplicationService

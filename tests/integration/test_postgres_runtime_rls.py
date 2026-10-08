@@ -16,11 +16,14 @@ import pytest
 from dotenv import dotenv_values
 from fastapi import HTTPException
 
-from financial_interpreter.category_catalog import load_category_catalog
-from financial_interpreter.classification_rules import RuleCondition
-from financial_interpreter.config import Settings
+from financial_interpreter.api.app import create_app
+from financial_interpreter.bootstrap.settings import Settings
 from financial_interpreter.connectors.google_sheets import GoogleSheetsClient
-from financial_interpreter.domain import SplitPart, Transaction
+from financial_interpreter.connectors.sheet_history import (
+    HistoricalEntry,
+    HistoryParseResult,
+)
+from financial_interpreter.infrastructure.keychain import MemorySecretStore
 from financial_interpreter.infrastructure.postgres.account_alias import (
     PostgresAccountAliasRepository,
 )
@@ -75,16 +78,19 @@ from financial_interpreter.infrastructure.postgres.transaction_writes import (
 )
 from financial_interpreter.modules.authentication import AuthenticatedPrincipal
 from financial_interpreter.modules.finance.account_alias import AccountAliasService
+from financial_interpreter.modules.finance.category_catalog import load_category_catalog
 from financial_interpreter.modules.finance.category_path import (
     resolve_manual_category_path,
 )
 from financial_interpreter.modules.finance.classification import (
     TransactionClassificationService,
 )
+from financial_interpreter.modules.finance.classification_rules import RuleCondition
 from financial_interpreter.modules.finance.csv_import import (
     CSVImportFile,
     TransactionCSVImportService,
 )
+from financial_interpreter.modules.finance.domain import SplitPart, Transaction
 from financial_interpreter.modules.finance.exclusion_rule_management import (
     ExclusionRuleManagementService,
 )
@@ -134,9 +140,6 @@ from financial_interpreter.modules.finance.transaction_tags import (
     TransactionTagsValidationError,
 )
 from financial_interpreter.modules.settings_management import SettingsManagementService
-from financial_interpreter.secrets import MemorySecretStore
-from financial_interpreter.sheet_history import HistoricalEntry, HistoryParseResult
-from financial_interpreter.web import create_app
 
 pytestmark = pytest.mark.integration
 
@@ -531,7 +534,7 @@ def test_transaction_listing_service_reads_postgres_with_sqlite_compatible_filte
 
         with TemporaryDirectory() as app_data_dir:
             settings = Settings(database_path=Path(app_data_dir) / "synthetic.sqlite3")
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 api = create_app(
                     secret_store=MemorySecretStore(),
                     auth_verifier=object(),
@@ -1597,7 +1600,7 @@ def test_historical_entries_api_reads_only_authenticated_owner():
     factory = PostgresFinanceServiceFactory(database, load_category_catalog())
     with TemporaryDirectory() as app_data_dir:
         settings = Settings(database_path=Path(app_data_dir) / "synthetic.sqlite3")
-        with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+        with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
             app = create_app(
                 auth_verifier=object(),
                 finance_service_factory=factory,
@@ -1739,8 +1742,8 @@ def test_spreadsheet_reconciliation_api_reads_only_authenticated_owner():
     with TemporaryDirectory() as app_data_dir:
         settings = Settings(database_path=Path(app_data_dir) / "synthetic.sqlite3")
         with (
-            patch("financial_interpreter.web.Settings.from_env", return_value=settings),
-            patch("financial_interpreter.web.parse_xlsx", synthetic_parser),
+            patch("financial_interpreter.api.app.Settings.from_env", return_value=settings),
+            patch("financial_interpreter.api.app.parse_xlsx", synthetic_parser),
         ):
             app = create_app(
                 auth_verifier=object(),
@@ -1873,8 +1876,8 @@ def test_bradesco_upload_api_persists_only_to_authenticated_owner():
     with TemporaryDirectory() as app_data_dir:
         settings = Settings(database_path=Path(app_data_dir) / "synthetic.sqlite3")
         with (
-            patch("financial_interpreter.web.Settings.from_env", return_value=settings),
-            patch("financial_interpreter.web.BradescoPDFParser", return_value=parser),
+            patch("financial_interpreter.api.app.Settings.from_env", return_value=settings),
+            patch("financial_interpreter.api.app.BradescoPDFParser", return_value=parser),
         ):
             app = create_app(
                 auth_verifier=object(),
@@ -2051,7 +2054,7 @@ def test_postgres_sheet_export_api_scopes_to_authenticated_owner():
         factory = PostgresFinanceServiceFactory(database, load_category_catalog())
         with TemporaryDirectory() as app_data_dir:
             settings = Settings(database_path=Path(app_data_dir) / "synthetic.sqlite3")
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = create_app(
                     auth_verifier=object(),
                     finance_service_factory=factory,

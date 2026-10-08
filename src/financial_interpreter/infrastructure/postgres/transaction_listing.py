@@ -6,7 +6,8 @@ from datetime import date
 from typing import Any
 from uuid import UUID
 
-from ...domain import Transaction
+from financial_interpreter.modules.finance.domain import Transaction
+
 from ...modules.finance.ports import TransactionListingRepository
 from .mappers import (
     ACCOUNT_SELECT_COLUMNS,

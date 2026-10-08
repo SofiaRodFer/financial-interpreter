@@ -7,12 +7,12 @@ from financial_interpreter.connectors.google_sheets import (
     GoogleSheetsClient,
     GoogleSheetsConfig,
 )
-from financial_interpreter.domain import Transaction
+from financial_interpreter.infrastructure.keychain import MemorySecretStore
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
+from financial_interpreter.modules.finance.domain import Transaction
 from financial_interpreter.modules.finance.sheet_export import (
     TransactionSheetExportService,
 )
-from financial_interpreter.secrets import MemorySecretStore
-from financial_interpreter.storage import TransactionStore
 from tests.test_google_sheets import FakeService
 
 

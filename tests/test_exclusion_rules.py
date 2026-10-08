@@ -3,13 +3,13 @@ from datetime import date
 from decimal import Decimal
 from tempfile import TemporaryDirectory
 
-from financial_interpreter.classification_rules import (
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
+from financial_interpreter.modules.finance.classification_rules import (
     ExclusionRule,
     RuleCondition,
     apply_exclusion_rules,
 )
-from financial_interpreter.domain import Transaction
-from financial_interpreter.storage import TransactionStore
+from financial_interpreter.modules.finance.domain import Transaction
 
 
 class ExclusionRuleTests(unittest.TestCase):

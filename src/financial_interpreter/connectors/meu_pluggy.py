@@ -6,7 +6,7 @@ from getpass import getpass
 from pathlib import Path
 from typing import Any, Protocol
 
-from ..secrets import SecretStore
+from financial_interpreter.infrastructure.keychain import SecretStore
 
 
 class MeuPluggyError(RuntimeError):

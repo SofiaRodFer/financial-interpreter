@@ -4,8 +4,11 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from ...category_suggestions import suggest_categories
-from ...domain import Transaction
+from financial_interpreter.modules.finance.category_suggestions import (
+    suggest_categories,
+)
+from financial_interpreter.modules.finance.domain import Transaction
+
 from .ports import TransactionListingRepository
 
 

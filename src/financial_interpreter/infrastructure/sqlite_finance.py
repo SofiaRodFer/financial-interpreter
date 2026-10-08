@@ -10,25 +10,31 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from .classification_rules import ClassificationRule, ExclusionRule, RuleCondition
-from .domain import (
+from financial_interpreter.connectors.sheet_history import HistoricalEntry
+from financial_interpreter.modules.finance.classification_rules import (
+    ClassificationRule,
+    ExclusionRule,
+    RuleCondition,
+)
+from financial_interpreter.modules.finance.domain import (
     Transaction,
     normalize_description,
     recover_legacy_exported_status,
 )
-from .manual_templates import ManualTemplate
-from .modules.finance.provider_transaction_matching import (
-    match_provider_transaction_candidates,
-)
-from .modules.finance.temporal_backfill import reconcile_derived_temporal_fields
-from .normalization import (
+from financial_interpreter.modules.finance.manual_templates import ManualTemplate
+from financial_interpreter.modules.finance.normalization import (
     AUTO_TRANSFER_CATEGORY,
     AUTO_TRANSFER_PATH,
     is_automatic_transfer,
     is_credit_card_bill_payment,
     is_same_person_transfer,
 )
-from .sheet_history import HistoricalEntry
+from financial_interpreter.modules.finance.provider_transaction_matching import (
+    match_provider_transaction_candidates,
+)
+from financial_interpreter.modules.finance.temporal_backfill import (
+    reconcile_derived_temporal_fields,
+)
 
 
 class TransactionStore:

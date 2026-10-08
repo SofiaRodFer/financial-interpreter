@@ -5,8 +5,9 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any, Protocol
 
-from ...domain import Transaction
-from ...normalization import normalize_transaction
+from financial_interpreter.modules.finance.domain import Transaction
+from financial_interpreter.modules.finance.normalization import normalize_transaction
+
 from .account_persistence import persist_transaction_accounts
 from .ports import BradescoTransactionImportRepository
 from .rule_application import TransactionRuleApplicationService

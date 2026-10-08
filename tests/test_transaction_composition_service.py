@@ -6,16 +6,16 @@ from unittest.mock import patch
 import pytest
 from fastapi import HTTPException
 
-from financial_interpreter.config import Settings
-from financial_interpreter.domain import SplitPart, Transaction
+from financial_interpreter.api.app import create_app
+from financial_interpreter.bootstrap.settings import Settings
+from financial_interpreter.infrastructure.keychain import MemorySecretStore
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
+from financial_interpreter.modules.finance.domain import SplitPart, Transaction
 from financial_interpreter.modules.finance.transaction_composition import (
     TransactionCompositionNotFound,
     TransactionCompositionService,
     TransactionCompositionValidationError,
 )
-from financial_interpreter.secrets import MemorySecretStore
-from financial_interpreter.storage import TransactionStore
-from financial_interpreter.web import create_app
 
 
 def add_transactions(store):
@@ -92,7 +92,7 @@ def test_join_split_routes_keep_response_and_http_error_contracts(tmp_path):
     settings = Settings(database_path=tmp_path / "finance.sqlite3")
     store = TransactionStore(settings.database_path)
     add_transactions(store)
-    with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+    with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
         app = create_app(
             store=store,
             pluggy_connector=object(),

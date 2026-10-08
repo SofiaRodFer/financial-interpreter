@@ -38,8 +38,11 @@ exclusão espelhada, sync bidirecional genérica e aprendizagem que publique reg
   `infrastructure/postgres` e SQLite são adaptadores; `connectors` fala com provedores.
 - `bootstrap/local_finance.py`, `bootstrap/local_documents.py` montam o legado local.
   `bootstrap/hosted.py` monta Auth, dois bancos e fábricas documentais via Vault.
-  `web.py` seleciona o runtime e mantém rotas financeiras ainda a extrair por lote.
-- `api/` concentra modelos/serialização financeira e montagem de rotas documentais.
+  `api/app.py` seleciona o runtime e mantém rotas financeiras ainda a extrair por lote.
+- `api/` concentra a aplicação HTTP, modelos/serialização e montagem de rotas.
+  `entrypoints/` contém CLI e desktop; `bootstrap/settings.py` contém configuração.
+  Modelos/regras financeiros ficam em `modules/finance`; parsers em `connectors`;
+  SQLite financeiro e Keychain em `infrastructure`. A raiz contém só init/main.
   `frontend/src/{app,auth,documents,shared}` separa entrada, login, domínio e tema.
 - Catálogo e arquivos estáticos são recursos do pacote. `dist/macos` recebe app e
   distribuição; `.cache` recebe caches/build/grafo. Dados locais conservam caminhos.

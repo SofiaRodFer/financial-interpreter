@@ -12,9 +12,11 @@ import pytest
 from dotenv import dotenv_values
 from fastapi.testclient import TestClient
 
-from financial_interpreter.config import Settings
+from financial_interpreter.api.app import create_app
+from financial_interpreter.bootstrap.settings import Settings
 from financial_interpreter.connectors.extraction.local_documents import ExtractionResult
 from financial_interpreter.infrastructure.file_store import BlobStoreError, StoredBlob
+from financial_interpreter.infrastructure.keychain import MemorySecretStore
 from financial_interpreter.infrastructure.postgres.document_classification_factory import (
     PostgresDocumentClassificationServiceFactory,
 )
@@ -41,6 +43,7 @@ from financial_interpreter.infrastructure.postgres.drive_blob_store import (
     PostgresDriveBlobStoreFactory,
 )
 from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
 from financial_interpreter.modules.authentication import AuthenticatedPrincipal
 from financial_interpreter.modules.documents.errors import DocumentRevisionConflict
 from financial_interpreter.modules.documents.service import DocumentService
@@ -49,9 +52,6 @@ from financial_interpreter.modules.documents.target_errors import (
     RuleRevisionConflict,
 )
 from financial_interpreter.modules.documents.targets import DocumentTargetService
-from financial_interpreter.secrets import MemorySecretStore
-from financial_interpreter.storage import TransactionStore
-from financial_interpreter.web import create_app
 
 pytestmark = pytest.mark.integration
 
@@ -566,7 +566,7 @@ def test_request_scoped_document_groups_are_owner_scoped_and_revisioned():
                 documents_root=Path(app_root) / "document-blobs",
             )
             with patch(
-                "financial_interpreter.web.Settings.from_env", return_value=settings
+                "financial_interpreter.api.app.Settings.from_env", return_value=settings
             ):
                 app = create_app(
                     store=TransactionStore(settings.database_path),
@@ -787,7 +787,7 @@ def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
                 documents_root=Path(app_root) / "document-blobs",
             )
             with patch(
-                "financial_interpreter.web.Settings.from_env", return_value=settings
+                "financial_interpreter.api.app.Settings.from_env", return_value=settings
             ):
                 app = create_app(
                     store=TransactionStore(settings.database_path),

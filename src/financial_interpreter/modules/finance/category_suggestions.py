@@ -8,7 +8,10 @@ from dataclasses import dataclass
 from math import log1p
 from typing import Any
 
-from .domain import Transaction, normalize_description
+from financial_interpreter.modules.finance.domain import (
+    Transaction,
+    normalize_description,
+)
 
 CategoryPath = tuple[str, str, str]
 

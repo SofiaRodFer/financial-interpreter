@@ -6,15 +6,15 @@ from unittest.mock import patch
 import pytest
 from fastapi import HTTPException
 
-from financial_interpreter.config import Settings
-from financial_interpreter.domain import Transaction
+from financial_interpreter.api.app import create_app
+from financial_interpreter.bootstrap.settings import Settings
+from financial_interpreter.infrastructure.keychain import MemorySecretStore
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
+from financial_interpreter.modules.finance.domain import Transaction
 from financial_interpreter.modules.finance.transaction_lifecycle import (
     TransactionLifecycleNotFound,
     TransactionLifecycleService,
 )
-from financial_interpreter.secrets import MemorySecretStore
-from financial_interpreter.storage import TransactionStore
-from financial_interpreter.web import create_app
 
 
 def transaction():
@@ -60,7 +60,7 @@ def test_exclude_restore_routes_keep_response_and_not_found_behavior(tmp_path):
     settings = Settings(database_path=tmp_path / "finance.sqlite3")
     store = TransactionStore(settings.database_path)
     store.upsert(transaction())
-    with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+    with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
         app = create_app(
             store=store,
             pluggy_connector=object(),

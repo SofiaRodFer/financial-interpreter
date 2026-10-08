@@ -5,10 +5,17 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Protocol
 
-from ...classification_rules import ClassificationRule, ExclusionRule
-from ...domain import Transaction
-from ...manual_templates import ManualTemplate
-from ...sheet_history import HistoricalEntry, HistoryParseResult
+from financial_interpreter.connectors.sheet_history import (
+    HistoricalEntry,
+    HistoryParseResult,
+)
+from financial_interpreter.modules.finance.classification_rules import (
+    ClassificationRule,
+    ExclusionRule,
+)
+from financial_interpreter.modules.finance.domain import Transaction
+from financial_interpreter.modules.finance.manual_templates import ManualTemplate
+
 from .account_persistence import AccountPersistenceRepository
 
 

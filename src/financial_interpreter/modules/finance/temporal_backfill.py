@@ -4,7 +4,10 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import replace
 
-from ...domain import Transaction, earliest_transaction
+from financial_interpreter.modules.finance.domain import (
+    Transaction,
+    earliest_transaction,
+)
 
 _TEMPORAL_FIELDS = (
     "occurred_on",

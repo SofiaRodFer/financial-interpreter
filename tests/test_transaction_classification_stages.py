@@ -3,13 +3,13 @@ from decimal import Decimal
 
 import pytest
 
-from financial_interpreter.domain import Transaction
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
 from financial_interpreter.modules.finance.classification import (
     InvalidClassificationPath,
     TransactionClassificationStageService,
     TransactionNotFound,
 )
-from financial_interpreter.storage import TransactionStore
+from financial_interpreter.modules.finance.domain import Transaction
 
 CATALOG = {
     "Despesas fixas": {

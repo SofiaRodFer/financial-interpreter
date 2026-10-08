@@ -50,9 +50,10 @@ atualiza o destino em `dist/macos`. Testes não devem abrir a base ou os PDFs pe
 
 ```text
 src/financial_interpreter/
-  api/             contratos HTTP, serialização e montagem de rotas
+  api/             aplicação HTTP, contratos, serialização e rotas
+  entrypoints/     CLI e aplicativo desktop
   bootstrap/       composição local e hospedada
-  modules/         casos de uso financeiros e documentais
+  modules/         modelos, regras e casos de uso financeiros/documentais
   infrastructure/  SQLite/PostgreSQL, filas, armazenamento e cofres
   connectors/      Pluggy, Google, leitura/OCR
   resources/       catálogo financeiro incluído no pacote

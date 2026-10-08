@@ -4,7 +4,8 @@ from collections.abc import Iterable
 from dataclasses import replace
 from datetime import UTC, datetime
 
-from ...domain import Transaction
+from financial_interpreter.modules.finance.domain import Transaction
+
 from .ports import GoogleSheetsTransactionGateway, TransactionSheetExportRepository
 
 

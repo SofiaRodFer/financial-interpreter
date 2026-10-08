@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from ...domain import (
+from financial_interpreter.modules.finance.domain import (
     SplitPart,
     Transaction,
     join_transactions,
     split_transaction,
 )
+
 from .ports import TransactionCompositionRepository
 
 

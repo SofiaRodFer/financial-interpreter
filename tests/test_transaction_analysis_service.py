@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from financial_interpreter.domain import Transaction
+from financial_interpreter.modules.finance.domain import Transaction
 from financial_interpreter.modules.finance.transaction_analysis import (
     TransactionAnalysisService,
 )

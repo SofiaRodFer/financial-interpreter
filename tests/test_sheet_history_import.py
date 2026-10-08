@@ -2,21 +2,21 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from financial_interpreter.config import Settings
+from financial_interpreter.api.app import create_app
+from financial_interpreter.bootstrap.settings import Settings
+from financial_interpreter.connectors.sheet_history import (
+    HistoricalEntry,
+    HistoryParseResult,
+    ParseIssue,
+)
+from financial_interpreter.infrastructure.keychain import MemorySecretStore
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
 from financial_interpreter.modules.finance.historical_entries import (
     HistoricalEntriesService,
 )
 from financial_interpreter.modules.finance.sheet_history_import import (
     GoogleSheetHistoryImportService,
 )
-from financial_interpreter.secrets import MemorySecretStore
-from financial_interpreter.sheet_history import (
-    HistoricalEntry,
-    HistoryParseResult,
-    ParseIssue,
-)
-from financial_interpreter.storage import TransactionStore
-from financial_interpreter.web import create_app
 
 
 def parsed_history(*, amount: str = "243.00") -> HistoryParseResult:
@@ -79,7 +79,7 @@ def test_history_import_route_keeps_config_defaults_and_response_shape(tmp_path)
     )
     store = TransactionStore(settings.database_path)
     reader = SyntheticHistoryReader()
-    with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+    with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
         app = create_app(
             store=store,
             sheets_client=reader,

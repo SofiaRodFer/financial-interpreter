@@ -7,7 +7,10 @@ from collections.abc import Sequence
 from dataclasses import fields
 from typing import Any
 
-from ...domain import Transaction, recover_legacy_exported_status
+from financial_interpreter.modules.finance.domain import (
+    Transaction,
+    recover_legacy_exported_status,
+)
 
 _ACCOUNT_FIELDS = (
     "account_id",

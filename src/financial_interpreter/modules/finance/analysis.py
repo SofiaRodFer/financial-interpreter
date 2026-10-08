@@ -9,7 +9,11 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from .domain import Transaction, money, normalize_description
+from financial_interpreter.modules.finance.domain import (
+    Transaction,
+    money,
+    normalize_description,
+)
 
 AUTO_TRANSFER = "AUTOTRANSFERENCIA"
 NO_CATEGORY = "Sem categoria"

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-DEFAULT_CATEGORIES_PATH = Path(__file__).with_name("resources") / "categories.json"
+DEFAULT_CATEGORIES_PATH = Path(__file__).resolve().parents[2] / "resources" / "categories.json"
 
 
 def load_category_catalog(path: str | Path = DEFAULT_CATEGORIES_PATH) -> dict[str, dict[str, list[str]]]:

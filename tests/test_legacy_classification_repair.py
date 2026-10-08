@@ -1,11 +1,11 @@
 from datetime import date
 from decimal import Decimal
 
-from financial_interpreter.domain import Transaction
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
+from financial_interpreter.modules.finance.domain import Transaction
 from financial_interpreter.modules.finance.legacy_classification_repair import (
     LegacyManualClassificationRepairService,
 )
-from financial_interpreter.storage import TransactionStore
 
 
 def manual_transaction(transaction_id, *, category, **values):

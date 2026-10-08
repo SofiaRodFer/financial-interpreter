@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from uuid import UUID
 
-from ...domain import Transaction
+from financial_interpreter.modules.finance.domain import Transaction
+
 from ...modules.finance.ports import TransactionCompositionRepository
 from .session import PostgresDatabase
 from .transaction_listing import PostgresTransactionListingRepository

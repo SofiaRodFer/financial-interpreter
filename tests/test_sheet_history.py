@@ -1,7 +1,7 @@
 import unittest
 from decimal import Decimal
 
-from financial_interpreter.sheet_history import (
+from financial_interpreter.connectors.sheet_history import (
     FormulaParseError,
     WorksheetGrid,
     parse_formula_components,

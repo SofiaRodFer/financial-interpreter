@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from functools import partial
 
-from ..bradesco import BradescoPDFParser
+from financial_interpreter.connectors.bradesco import BradescoPDFParser
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
+
 from ..modules.finance.account_alias import AccountAliasService
 from ..modules.finance.bradesco_import import BradescoImportService
 from ..modules.finance.category_path import resolve_manual_category_path
@@ -29,7 +31,6 @@ from ..modules.finance.transaction_health import TransactionHealthService
 from ..modules.finance.transaction_lifecycle import TransactionLifecycleService
 from ..modules.finance.transaction_listing import TransactionListingService
 from ..modules.finance.transaction_tags import TransactionTagService
-from ..storage import TransactionStore
 
 
 class LocalFinanceServices:

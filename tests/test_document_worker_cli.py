@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 
-from financial_interpreter import cli
+from financial_interpreter.entrypoints import cli
 
 
 def test_hosted_worker_cli_reads_database_secret_and_starts_owner_scoped_worker(

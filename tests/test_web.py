@@ -15,19 +15,19 @@ from uuid import UUID
 from fastapi import HTTPException, UploadFile
 from fastapi.testclient import TestClient
 
-from financial_interpreter.bradesco import BradescoPDFParser
-from financial_interpreter.config import Settings
+from financial_interpreter.api.app import _LazyASGIApp, create_app
+from financial_interpreter.bootstrap.settings import Settings
+from financial_interpreter.connectors.bradesco import BradescoPDFParser
 from financial_interpreter.connectors.google_sheets import (
     GoogleSheetsClient,
     GoogleSheetsConfig,
 )
-from financial_interpreter.domain import Transaction
 from financial_interpreter.infrastructure.database import DocumentsDatabase
+from financial_interpreter.infrastructure.keychain import MemorySecretStore
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
 from financial_interpreter.modules.authentication import AuthenticatedPrincipal
-from financial_interpreter.normalization import normalize_transaction
-from financial_interpreter.secrets import MemorySecretStore
-from financial_interpreter.storage import TransactionStore
-from financial_interpreter.web import _LazyASGIApp, create_app
+from financial_interpreter.modules.finance.domain import Transaction
+from financial_interpreter.modules.finance.normalization import normalize_transaction
 from tests.test_google_sheets import FakeService
 
 
@@ -49,8 +49,8 @@ class FakeResult:
 
 class WebApplicationTests(unittest.TestCase):
     def test_hosted_mode_fails_closed_before_opening_local_databases(self):
-        with patch("financial_interpreter.web.Settings.from_env", return_value=Settings(runtime_mode="hosted")), patch(
-            "financial_interpreter.web.TransactionStore",
+        with patch("financial_interpreter.api.app.Settings.from_env", return_value=Settings(runtime_mode="hosted")), patch(
+            "financial_interpreter.api.app.TransactionStore",
             side_effect=AssertionError("hosted mode must not open the local SQLite store"),
         ):
             with self.assertRaisesRegex(RuntimeError, "request-scoped PostgreSQL composition"):
@@ -73,7 +73,7 @@ class WebApplicationTests(unittest.TestCase):
                     supabase_auth_url="https://synthetic-project.supabase.co",
                     supabase_auth_publishable_key=key,
                 )
-                with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                     app = create_app(
                         store=TransactionStore(settings.database_path),
                         secret_store=MemorySecretStore(),
@@ -99,7 +99,7 @@ class WebApplicationTests(unittest.TestCase):
     def test_auth_client_config_disables_login_for_local_mode(self):
         with TemporaryDirectory() as directory:
             settings = Settings(database_path=Path(directory) / "synthetic.sqlite3")
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = create_app(
                     store=TransactionStore(settings.database_path),
                     secret_store=MemorySecretStore(),
@@ -127,7 +127,7 @@ class WebApplicationTests(unittest.TestCase):
 
         with TemporaryDirectory() as directory:
             settings = Settings(database_path=Path(directory) / "synthetic.sqlite3")
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = create_app(
                     store=TransactionStore(settings.database_path),
                     secret_store=MemorySecretStore(),
@@ -158,9 +158,9 @@ class WebApplicationTests(unittest.TestCase):
 
     def test_scoped_document_factory_requires_scoped_financial_factory(self):
         with patch(
-            "financial_interpreter.web.Settings.from_env", return_value=Settings()
+            "financial_interpreter.api.app.Settings.from_env", return_value=Settings()
         ), patch(
-            "financial_interpreter.web.TransactionStore",
+            "financial_interpreter.api.app.TransactionStore",
             side_effect=AssertionError("the local financial database must not open"),
         ):
             with self.assertRaisesRegex(
@@ -173,7 +173,7 @@ class WebApplicationTests(unittest.TestCase):
 
     def test_drive_move_factory_requires_authentication_and_financial_scope(self):
         with patch(
-            "financial_interpreter.web.Settings.from_env", return_value=Settings()
+            "financial_interpreter.api.app.Settings.from_env", return_value=Settings()
         ):
             with self.assertRaisesRegex(
                 RuntimeError, "requires authenticated middleware"
@@ -211,7 +211,7 @@ class WebApplicationTests(unittest.TestCase):
                 database_path=Path(directory) / "finance.sqlite3",
                 documents_database_path=Path(directory) / "documents.sqlite3",
             )
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = create_app(
                     secret_store=MemorySecretStore(),
                     auth_verifier=Verifier(),
@@ -265,7 +265,7 @@ class WebApplicationTests(unittest.TestCase):
 
         with TemporaryDirectory() as directory:
             settings = Settings(database_path=Path(directory) / "synthetic.sqlite3")
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = create_app(
                     secret_store=MemorySecretStore(),
                     auth_verifier=Verifier(),
@@ -322,7 +322,7 @@ class WebApplicationTests(unittest.TestCase):
 
         with TemporaryDirectory() as directory:
             settings = Settings(database_path=Path(directory) / "synthetic.sqlite3")
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = create_app(
                     secret_store=MemorySecretStore(),
                     auth_verifier=object(),
@@ -411,7 +411,7 @@ class WebTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             settings = self.settings(directory)
             store = TransactionStore(settings.database_path)
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = isolated_app(store=store, pluggy_connector=object())
             endpoint = next(
                 route.endpoint
@@ -450,7 +450,7 @@ class WebTests(unittest.TestCase):
         def endpoint_for(directory, sheets_client):
             settings = self.settings(directory)
             store = TransactionStore(settings.database_path)
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = isolated_app(
                     store=store,
                     sheets_client=sheets_client,
@@ -491,7 +491,7 @@ class WebTests(unittest.TestCase):
                 documents_database_path=documents_path,
             )
             store = TransactionStore(financial_path)
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = isolated_app(store=store, pluggy_connector=object())
 
             self.assertIn("/api/documents/status", app.openapi()["paths"])
@@ -537,7 +537,7 @@ class WebTests(unittest.TestCase):
             rows = []
             sheets = GoogleSheetsClient(MemorySecretStore(), GoogleSheetsConfig("test", Path("unused.json")))
             sheets._service = FakeService(rows)
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = isolated_app(store=store, sheets_client=sheets, pluggy_connector=object())
             endpoints = {route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")}
             export = SimpleNamespace(transaction_ids=[legacy.id])
@@ -549,7 +549,7 @@ class WebTests(unittest.TestCase):
                 1,
             )
             exported_at = store.get(legacy.id).exported_at
-            with patch("financial_interpreter.web.BradescoPDFParser.parse", side_effect=parsed):
+            with patch("financial_interpreter.api.app.BradescoPDFParser.parse", side_effect=parsed):
                 result = asyncio.run(endpoints["/api/import/bradesco/files"](
                     request=SimpleNamespace(state=SimpleNamespace()),
                     files=[UploadFile(io.BytesIO(content), filename="fatura-2026.pdf")], password=None))
@@ -600,11 +600,11 @@ class WebTests(unittest.TestCase):
             old = replace(current, occurred_on=date(2026, 6, 5), occurred_at="2026-06-05", purchase_date=None,
                           installment_number=None, total_installments=None, status="excluded", excluded=True)
             store.upsert(old)
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = isolated_app(store=store, pluggy_connector=object())
             endpoint = next(route.endpoint for route in app.routes if getattr(route, "path", None)=="/api/import/bradesco")
-            with patch("financial_interpreter.web.Path.glob", return_value=[Path("docs-local/fatura-2026.pdf")]), \
-                 patch("financial_interpreter.web.BradescoPDFParser.parse", return_value=records):
+            with patch("financial_interpreter.api.app.Path.glob", return_value=[Path("docs-local/fatura-2026.pdf")]), \
+                 patch("financial_interpreter.api.app.BradescoPDFParser.parse", return_value=records):
                 result = endpoint(password=None)
             self.assertEqual(result["corrected_dates"], 1)
             self.assertEqual(store.get(old.id).occurred_on, date(2026, 9, 5))
@@ -624,7 +624,7 @@ class WebTests(unittest.TestCase):
             rows = []
             sheets = GoogleSheetsClient(MemorySecretStore(), GoogleSheetsConfig("test", Path("unused.json")))
             sheets._service = FakeService(rows)
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = isolated_app(store=store, sheets_client=sheets, pluggy_connector=object())
             endpoints = {route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")}
             request = SimpleNamespace(transaction_ids=[item.id])
@@ -725,7 +725,7 @@ class WebTests(unittest.TestCase):
             rows = []
             sheets = GoogleSheetsClient(MemorySecretStore(), GoogleSheetsConfig("test", Path("unused.json")))
             sheets._service = FakeService(rows)
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = isolated_app(store=store, sheets_client=sheets, pluggy_connector=object())
             endpoints = {route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")}
 
@@ -767,7 +767,7 @@ class WebTests(unittest.TestCase):
                     ),
                 ]
             )
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = isolated_app(store=store, pluggy_connector=object())
             endpoint = next(
                 route.endpoint
@@ -815,7 +815,7 @@ class WebTests(unittest.TestCase):
                     for transaction_id, amount in (("first", "-70"), ("second", "-50"))
                 ]
             )
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = isolated_app(store=store, pluggy_connector=object())
             endpoint = next(
                 route.endpoint
@@ -868,7 +868,7 @@ class WebTests(unittest.TestCase):
                 raw={"transaction": {"id": "pluggy-1", "providerCode": "abc"}},
             )
             store.upsert_many([known, target])
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = isolated_app(store=store, pluggy_connector=object())
             endpoints = {
                 (route.path, method): route.endpoint
@@ -931,7 +931,7 @@ class WebTests(unittest.TestCase):
                 ),
             ]
             store.upsert_many([joined, *originals])
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = isolated_app(store=store, pluggy_connector=object())
             endpoint = next(
                 route.endpoint
@@ -992,7 +992,7 @@ class WebTests(unittest.TestCase):
                 ),
             ]
             store.upsert_many(items)
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = isolated_app(store=store, pluggy_connector=object())
             endpoint = next(
                 route.endpoint
@@ -1023,7 +1023,7 @@ class WebTests(unittest.TestCase):
                     )
                 ]
             )
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = isolated_app(store=store, pluggy_connector=object())
             endpoint = next(
                 route.endpoint
@@ -1072,7 +1072,7 @@ class WebTests(unittest.TestCase):
                 ]
             )
 
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 isolated_app(store=store, pluggy_connector=object())
 
             benefit = store.get("legacy-benefit")
@@ -1091,7 +1091,7 @@ class WebTests(unittest.TestCase):
             base = Settings(database_path=Path(directory) / "db.sqlite3", google_sheets_id="from-env")
             store = TransactionStore(base.database_path)
             keychain = MemorySecretStore()
-            with patch("financial_interpreter.web.Settings.from_env", return_value=base):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=base):
                 app = create_app(
                     store=store,
                     pluggy_connector=object(),
@@ -1130,8 +1130,8 @@ class WebTests(unittest.TestCase):
             store = TransactionStore(settings.database_path)
             secrets = MemorySecretStore()
             secrets.set("pluggy-client-secret", "synthetic-secret")
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings), patch(
-                "financial_interpreter.web.MacOSKeychain",
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings), patch(
+                "financial_interpreter.api.app.MacOSKeychain",
                 side_effect=AssertionError("injected app must not instantiate the platform keychain"),
             ):
                 app = create_app(
@@ -1203,7 +1203,7 @@ class WebTests(unittest.TestCase):
                     amount=Decimal("-1000"),
                 )
             )
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = isolated_app(store=store, pluggy_connector=object())
             endpoints = {
                 route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")
@@ -1296,7 +1296,7 @@ class WebTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             settings = self.settings(directory)
             store = TransactionStore(settings.database_path)
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
                 app = isolated_app(store=store, pluggy_connector=object())
             endpoints = {
                 (route.path, method): route.endpoint
@@ -1381,10 +1381,10 @@ class WebTests(unittest.TestCase):
                     "google_sheets_id": None,
                 },
             )()
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings), patch(
-                "financial_interpreter.web.PluggyApiConnector", return_value=FailingApiConnector()
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings), patch(
+                "financial_interpreter.api.app.PluggyApiConnector", return_value=FailingApiConnector()
             ), patch(
-                "financial_interpreter.web.MeuPluggyBrowserConnector", return_value=WorkingBrowserConnector()
+                "financial_interpreter.api.app.MeuPluggyBrowserConnector", return_value=WorkingBrowserConnector()
             ):
                 app = isolated_app(store=TransactionStore(settings.database_path))
                 route = next(route for route in app.routes if route.path == "/api/sync")
@@ -1433,11 +1433,11 @@ class WebTests(unittest.TestCase):
                     amount=Decimal("99.00"),
                 )
             )
-            with patch("financial_interpreter.web.Settings.from_env", return_value=settings), patch(
-                "financial_interpreter.web.PluggyApiConnector", return_value=api
+            with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings), patch(
+                "financial_interpreter.api.app.PluggyApiConnector", return_value=api
             ), patch(
-                "financial_interpreter.web.MeuPluggyBrowserConnector", return_value=browser
-            ), patch("financial_interpreter.web.MacOSKeychain", return_value=keychain):
+                "financial_interpreter.api.app.MeuPluggyBrowserConnector", return_value=browser
+            ), patch("financial_interpreter.api.app.MacOSKeychain", return_value=keychain):
                 app = isolated_app(store=store)
                 route = next(route for route in app.routes if route.path == "/api/sync")
                 result = asyncio.run(route.endpoint(http_request=local_request()))
@@ -1492,12 +1492,12 @@ class WebTests(unittest.TestCase):
             )()
             browser = GuardBrowserConnector()
             with patch(
-                "financial_interpreter.web.Settings.from_env", return_value=settings
+                "financial_interpreter.api.app.Settings.from_env", return_value=settings
             ), patch(
-                "financial_interpreter.web.PluggyApiConnector",
+                "financial_interpreter.api.app.PluggyApiConnector",
                 return_value=FailingApiConnector(),
             ), patch(
-                "financial_interpreter.web.MeuPluggyBrowserConnector",
+                "financial_interpreter.api.app.MeuPluggyBrowserConnector",
                 return_value=browser,
             ):
                 app = isolated_app(

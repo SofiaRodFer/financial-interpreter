@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .normalization import parse_date, parse_money
+from financial_interpreter.modules.finance.normalization import parse_date, parse_money
 
 
 class CSVImportError(RuntimeError):

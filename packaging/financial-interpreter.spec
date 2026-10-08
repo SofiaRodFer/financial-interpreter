@@ -19,7 +19,7 @@ DATAS = [
 
 
 a = Analysis(
-    [str(ROOT / "src" / "financial_interpreter" / "desktop.py")],
+    [str(ROOT / "src" / "financial_interpreter" / "entrypoints" / "desktop.py")],
     pathex=[str(ROOT / "src")],
     binaries=[],
     datas=DATAS,

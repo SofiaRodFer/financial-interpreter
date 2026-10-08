@@ -5,15 +5,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from financial_interpreter.classification_rules import ExclusionRule
-from financial_interpreter.domain import Transaction
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
+from financial_interpreter.modules.finance.classification_rules import ExclusionRule
+from financial_interpreter.modules.finance.domain import Transaction
 from financial_interpreter.modules.finance.rule_application import (
     TransactionRuleApplicationService,
 )
 from financial_interpreter.modules.finance.transaction_sync import (
     TransactionSyncService,
 )
-from financial_interpreter.storage import TransactionStore
 
 
 class SyncConnector:

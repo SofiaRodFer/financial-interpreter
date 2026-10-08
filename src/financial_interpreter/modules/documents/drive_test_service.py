@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from financial_interpreter.infrastructure.keychain import SecretStore
+
 from ...connectors.google_drive import (
     GOOGLE_DRIVE_FULL_SCOPE,
     GOOGLE_DRIVE_METADATA_READONLY_SCOPE,
@@ -27,7 +29,6 @@ from ...connectors.google_drive_files import (
     GoogleDriveTestClient,
 )
 from ...infrastructure.database import DocumentsDatabase
-from ...secrets import SecretStore
 
 _CONNECTION_ID = "google-drive-test-account"
 _ROOT_ID = "google-drive-test-root"

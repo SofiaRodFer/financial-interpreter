@@ -4,7 +4,8 @@ from decimal import Decimal
 
 import pytest
 
-from financial_interpreter.domain import Transaction
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
+from financial_interpreter.modules.finance.domain import Transaction
 from financial_interpreter.modules.finance.sheet_export import (
     TransactionSheetExportService,
 )
@@ -14,7 +15,6 @@ from financial_interpreter.modules.finance.transaction_health import (
 from financial_interpreter.modules.finance.transaction_source_presence import (
     TransactionSourcePresenceService,
 )
-from financial_interpreter.storage import TransactionStore
 
 
 class SheetsGatewayFake:

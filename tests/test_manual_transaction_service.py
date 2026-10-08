@@ -3,6 +3,7 @@ from decimal import Decimal
 
 import pytest
 
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
 from financial_interpreter.modules.finance.manual_transaction import (
     ManualTransactionService,
     ManualTransactionValidationError,
@@ -10,7 +11,6 @@ from financial_interpreter.modules.finance.manual_transaction import (
 from financial_interpreter.modules.finance.rule_application import (
     TransactionRuleApplicationService,
 )
-from financial_interpreter.storage import TransactionStore
 
 
 def test_manual_transaction_service_normalizes_classifies_and_saves_account(tmp_path):

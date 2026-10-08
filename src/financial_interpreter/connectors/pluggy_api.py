@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID
 
-from ..normalization import LOCAL_TIMEZONE
+from financial_interpreter.modules.finance.normalization import LOCAL_TIMEZONE
 
 _REQUEST_TIMEOUT_SECONDS = 60
 _REQUEST_MAX_ATTEMPTS = 3

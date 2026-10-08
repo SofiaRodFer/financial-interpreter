@@ -9,18 +9,19 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from ...domain import Transaction
+from financial_interpreter.modules.finance.domain import Transaction
+from financial_interpreter.modules.finance.normalization import (
+    AUTO_TRANSFER_CATEGORY,
+    AUTO_TRANSFER_PATH,
+    is_credit_card_bill_payment,
+)
+
 from ...modules.finance.ports import (
     TransactionSourcePresenceRepository,
     TransactionSyncRepository,
 )
 from ...modules.finance.provider_transaction_matching import (
     match_provider_transaction_candidates,
-)
-from ...normalization import (
-    AUTO_TRANSFER_CATEGORY,
-    AUTO_TRANSFER_PATH,
-    is_credit_card_bill_payment,
 )
 from .account_persistence import PostgresAccountPersistenceRepository
 from .mappers import TRANSACTION_SELECT_COLUMNS, transaction_from_postgres_row

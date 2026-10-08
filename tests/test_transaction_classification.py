@@ -3,13 +3,13 @@ from decimal import Decimal
 
 import pytest
 
-from financial_interpreter.domain import Transaction
 from financial_interpreter.modules.finance.classification import (
     InvalidClassificationPath,
     TransactionClassificationService,
     TransactionNotFound,
     TransactionsNotFound,
 )
+from financial_interpreter.modules.finance.domain import Transaction
 
 CATALOG = {"Despesas variáveis": {"Alimentação": ["Supermercado"]}}
 

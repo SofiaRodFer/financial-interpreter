@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from financial_interpreter.config import Settings
+from financial_interpreter.bootstrap.settings import Settings
 
 
 class ConfigTests(unittest.TestCase):

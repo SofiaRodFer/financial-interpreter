@@ -5,11 +5,13 @@ from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from financial_interpreter.classification_rules import ClassificationRule
-from financial_interpreter.domain import Transaction, join_transactions
-from financial_interpreter.manual_templates import ManualTemplate
-from financial_interpreter.sheet_history import HistoricalEntry
-from financial_interpreter.storage import TransactionStore
+from financial_interpreter.connectors.sheet_history import HistoricalEntry
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
+from financial_interpreter.modules.finance.classification_rules import (
+    ClassificationRule,
+)
+from financial_interpreter.modules.finance.domain import Transaction, join_transactions
+from financial_interpreter.modules.finance.manual_templates import ManualTemplate
 
 
 class StorageTests(unittest.TestCase):

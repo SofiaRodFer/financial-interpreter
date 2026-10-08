@@ -3,7 +3,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import replace
 
-from ...domain import Transaction
+from financial_interpreter.modules.finance.domain import Transaction
+
 from .ports import TransactionClassificationRepository
 
 

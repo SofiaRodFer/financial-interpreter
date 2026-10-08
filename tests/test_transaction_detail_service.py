@@ -3,14 +3,14 @@ from decimal import Decimal
 
 import pytest
 
-from financial_interpreter.category_catalog import load_category_catalog
-from financial_interpreter.domain import Transaction
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
+from financial_interpreter.modules.finance.category_catalog import load_category_catalog
+from financial_interpreter.modules.finance.domain import Transaction
 from financial_interpreter.modules.finance.transaction_detail import (
     TransactionDetailNotFound,
     TransactionDetailService,
 )
 from financial_interpreter.modules.finance.transaction_tags import TransactionTagService
-from financial_interpreter.storage import TransactionStore
 
 
 def test_detail_service_loads_account_tags_and_join_children_from_sqlite(tmp_path):

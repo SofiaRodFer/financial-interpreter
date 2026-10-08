@@ -2,9 +2,12 @@ import unittest
 from datetime import date
 from decimal import Decimal
 
-from financial_interpreter.domain import Transaction
-from financial_interpreter.sheet_history import HistoricalEntry, HistoryParseResult
-from financial_interpreter.sheet_reconciliation import reconcile_history
+from financial_interpreter.connectors.sheet_history import (
+    HistoricalEntry,
+    HistoryParseResult,
+)
+from financial_interpreter.modules.finance.domain import Transaction
+from financial_interpreter.modules.finance.reconciliation import reconcile_history
 
 
 def history_entry(

@@ -3,16 +3,16 @@ from datetime import date
 
 import pytest
 
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
 from financial_interpreter.modules.finance.bradesco_import import (
     BradescoImportDocumentError,
     BradescoImportFile,
     BradescoImportService,
 )
+from financial_interpreter.modules.finance.normalization import normalize_transaction
 from financial_interpreter.modules.finance.rule_application import (
     TransactionRuleApplicationService,
 )
-from financial_interpreter.normalization import normalize_transaction
-from financial_interpreter.storage import TransactionStore
 
 
 class SyntheticBradescoParser:

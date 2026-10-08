@@ -6,14 +6,14 @@ from unittest.mock import patch
 import pytest
 from fastapi import HTTPException
 
-from financial_interpreter.config import Settings
+from financial_interpreter.api.app import create_app
+from financial_interpreter.bootstrap.settings import Settings
+from financial_interpreter.infrastructure.keychain import MemorySecretStore
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
 from financial_interpreter.modules.settings_connections import (
     InvalidConnectionSelection,
     SettingsConnectionTestService,
 )
-from financial_interpreter.secrets import MemorySecretStore
-from financial_interpreter.storage import TransactionStore
-from financial_interpreter.web import create_app
 
 
 class GoogleChecker:
@@ -118,7 +118,7 @@ def test_connection_test_route_keeps_invalid_selection_as_http_400(tmp_path):
         documents_root=Path(tmp_path / "documents"),
     )
     store = TransactionStore(settings.database_path)
-    with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+    with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
         app = create_app(store=store, secret_store=MemorySecretStore())
     endpoint = next(
         route.endpoint

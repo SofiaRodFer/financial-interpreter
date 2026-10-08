@@ -11,11 +11,14 @@ from uuid import UUID, uuid4
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from financial_interpreter.config import Settings
+from financial_interpreter.api.app import create_app
+from financial_interpreter.bootstrap.settings import Settings
 from financial_interpreter.infrastructure.file_store import (
     BlobTooLarge,
     detect_supported_mime,
 )
+from financial_interpreter.infrastructure.keychain import MemorySecretStore
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
 from financial_interpreter.modules.authentication import AuthenticatedPrincipal
 from financial_interpreter.modules.documents.intake_routes import (
     create_document_intake_router,
@@ -25,9 +28,6 @@ from financial_interpreter.modules.documents.intake_service import (
     DocumentIntakeService,
 )
 from financial_interpreter.modules.documents.read_service import DocumentReadService
-from financial_interpreter.secrets import MemorySecretStore
-from financial_interpreter.storage import TransactionStore
-from financial_interpreter.web import create_app
 
 _OWNER_ID = UUID("a0a1a2a3-a4a5-46a7-88a9-000000000001")
 _PDF = b"%PDF-1.4\nSynthetic bill\n%%EOF\n"
@@ -259,7 +259,7 @@ def test_web_mount_requires_auth_and_reports_upload_capability():
             documents_database_path=root / "documents.sqlite3",
         )
         with patch(
-            "financial_interpreter.web.Settings.from_env", return_value=settings
+            "financial_interpreter.api.app.Settings.from_env", return_value=settings
         ):
             app = create_app(
                 store=TransactionStore(settings.database_path),

@@ -9,7 +9,9 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import UUID
 
-from financial_interpreter.config import Settings
+from financial_interpreter.api.app import create_app
+from financial_interpreter.bootstrap.settings import Settings
+from financial_interpreter.infrastructure.keychain import MemorySecretStore
 from financial_interpreter.infrastructure.supabase_auth import (
     SupabaseAccessTokenVerifier,
 )
@@ -18,8 +20,6 @@ from financial_interpreter.modules.authentication import (
     AuthenticatedPrincipal,
     AuthenticationError,
 )
-from financial_interpreter.secrets import MemorySecretStore
-from financial_interpreter.web import create_app
 
 OWNER_ID = UUID("b4df7e3f-1c25-4c55-94f8-c4ea3db14a19")
 
@@ -196,7 +196,7 @@ class APIAuthenticationMiddlewareTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             settings = Settings(database_path=Path(directory) / "synthetic.sqlite3")
             with patch(
-                "financial_interpreter.web.Settings.from_env", return_value=settings
+                "financial_interpreter.api.app.Settings.from_env", return_value=settings
             ):
                 app = create_app(
                     secret_store=MemorySecretStore(),

@@ -10,7 +10,7 @@ frontend:
 check: test frontend
 
 run:
-	.venv/bin/uvicorn financial_interpreter.web:app --host 127.0.0.1 --port 8765
+	.venv/bin/uvicorn financial_interpreter.api.app:app --host 127.0.0.1 --port 8765
 
 desktop:
 	./packaging/build-macos.sh

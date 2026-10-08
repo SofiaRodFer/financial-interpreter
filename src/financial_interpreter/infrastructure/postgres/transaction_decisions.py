@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from ...domain import Transaction
+from financial_interpreter.modules.finance.domain import Transaction
+
 from ...modules.finance.ports import (
     TransactionClassificationRepository,
     TransactionLifecycleRepository,

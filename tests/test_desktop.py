@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from financial_interpreter.desktop import _requested_port
+from financial_interpreter.entrypoints.desktop import _requested_port
 
 
 class DesktopTests(unittest.TestCase):

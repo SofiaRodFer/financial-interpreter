@@ -19,11 +19,11 @@ from financial_interpreter.connectors.google_drive import (
     normalize_drive_folder_reference,
 )
 from financial_interpreter.infrastructure.database import DocumentsDatabase
+from financial_interpreter.infrastructure.keychain import MemorySecretStore
 from financial_interpreter.modules.documents.drive_routes import (
     create_drive_test_router,
 )
 from financial_interpreter.modules.documents.drive_test_service import DriveTestService
-from financial_interpreter.secrets import MemorySecretStore
 
 
 class _Request:

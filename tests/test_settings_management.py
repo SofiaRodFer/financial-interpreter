@@ -1,13 +1,13 @@
 import pytest
 
-from financial_interpreter.config import Settings
+from financial_interpreter.bootstrap.settings import Settings
+from financial_interpreter.infrastructure.keychain import MemorySecretStore
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
 from financial_interpreter.modules.settings_management import (
     SettingsManagementService,
     UnallowedSecret,
     UnallowedSetting,
 )
-from financial_interpreter.secrets import MemorySecretStore
-from financial_interpreter.storage import TransactionStore
 
 
 def service_for(tmp_path):

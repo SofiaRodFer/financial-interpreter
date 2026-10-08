@@ -1,13 +1,21 @@
+import unittest
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 
-from financial_interpreter.domain import SplitPart, Transaction, join_transactions, split_transaction
-from financial_interpreter.bradesco import BradescoPDFError, BradescoPDFParser
-from financial_interpreter.normalization import (
+from financial_interpreter.connectors.bradesco import (
+    BradescoPDFError,
+    BradescoPDFParser,
+)
+from financial_interpreter.modules.finance.domain import (
+    SplitPart,
+    Transaction,
+    join_transactions,
+    split_transaction,
+)
+from financial_interpreter.modules.finance.normalization import (
     AUTO_TRANSFER_CATEGORY,
     AUTO_TRANSFER_PATH,
     normalize_transaction,

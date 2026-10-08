@@ -5,7 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..config import Settings
+from financial_interpreter.bootstrap.settings import Settings
+
 from .database import DocumentsDatabase
 from .file_store import (
     DEFAULT_MAX_BYTES,

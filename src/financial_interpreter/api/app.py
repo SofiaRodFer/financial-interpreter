@@ -5,8 +5,12 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from .api.finance_payloads import _NO_ALIAS_OVERRIDE, _serialize, _serialize_template
-from .api.models import (
+from financial_interpreter.api.finance_payloads import (
+    _NO_ALIAS_OVERRIDE,
+    _serialize,
+    _serialize_template,
+)
+from financial_interpreter.api.models import (
     AccountAliasRequest,
     BatchClassificationRequest,
     CategoryUpdate,
@@ -25,105 +29,131 @@ from .api.models import (
     SplitRequest,
     TagsRequest,
 )
-from .bradesco import BradescoPDFParser
-from .category_catalog import load_category_catalog
-from .classification_rules import (
-    MATCH_TYPES,
-    RuleCondition,
+from financial_interpreter.bootstrap.settings import Settings
+from financial_interpreter.connectors.bradesco import BradescoPDFParser
+from financial_interpreter.connectors.google_sheets import (
+    GoogleSheetsClient,
+    GoogleSheetsConfig,
 )
-from .config import Settings
-from .connectors.google_sheets import GoogleSheetsClient, GoogleSheetsConfig
-from .connectors.meu_pluggy import (
+from financial_interpreter.connectors.meu_pluggy import (
     InteractiveAuthenticationRequired,
     MeuPluggyBrowserConnector,
     MeuPluggyConfig,
 )
-from .connectors.meu_pluggy_collector import MeuPluggyPageCollector
-from .connectors.pluggy_api import PluggyApiConfig, PluggyApiConnector
-from .domain import (
-    SplitPart,
+from financial_interpreter.connectors.meu_pluggy_collector import MeuPluggyPageCollector
+from financial_interpreter.connectors.pluggy_api import (
+    PluggyApiConfig,
+    PluggyApiConnector,
 )
-from .modules.authentication import (
+from financial_interpreter.connectors.sheet_history import parse_xlsx
+from financial_interpreter.infrastructure.keychain import MacOSKeychain, SecretStore
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
+from financial_interpreter.modules.authentication import (
     AccessTokenVerifier,
     APIAuthenticationMiddleware,
     AuthenticatedPrincipal,
 )
-from .modules.documents.classification_service_factory import (
+from financial_interpreter.modules.documents.classification_service_factory import (
     DocumentClassificationServiceFactory,
 )
-from .modules.documents.drive_move_service_factory import DriveMovePlanServiceFactory
-from .modules.documents.group_service_factory import DocumentGroupServiceFactory
-from .modules.documents.intake_service_factory import DocumentIntakeServiceFactory
-from .modules.documents.read_service_factory import DocumentReadServiceFactory
-from .modules.documents.service_factory import DocumentTargetServiceFactory
-from .modules.finance.bradesco_import import (
+from financial_interpreter.modules.documents.drive_move_service_factory import (
+    DriveMovePlanServiceFactory,
+)
+from financial_interpreter.modules.documents.group_service_factory import (
+    DocumentGroupServiceFactory,
+)
+from financial_interpreter.modules.documents.intake_service_factory import (
+    DocumentIntakeServiceFactory,
+)
+from financial_interpreter.modules.documents.read_service_factory import (
+    DocumentReadServiceFactory,
+)
+from financial_interpreter.modules.documents.service_factory import (
+    DocumentTargetServiceFactory,
+)
+from financial_interpreter.modules.finance.bradesco_import import (
     BradescoImportDocumentError,
     BradescoImportFile,
 )
-from .modules.finance.classification import (
+from financial_interpreter.modules.finance.category_catalog import load_category_catalog
+from financial_interpreter.modules.finance.classification import (
     InvalidClassificationPath,
     TransactionNotFound,
     TransactionsNotFound,
 )
-from .modules.finance.csv_import import (
+from financial_interpreter.modules.finance.classification_rules import (
+    MATCH_TYPES,
+    RuleCondition,
+)
+from financial_interpreter.modules.finance.csv_import import (
     CSVImportDocumentError,
     CSVImportFile,
 )
-from .modules.finance.exclusion_rule_management import (
+from financial_interpreter.modules.finance.domain import (
+    SplitPart,
+)
+from financial_interpreter.modules.finance.exclusion_rule_management import (
     ExclusionRuleNotFound,
     InvalidExclusionRule,
 )
-from .modules.finance.historical_entries import HistoricalEntriesService
-from .modules.finance.manual_template_management import (
+from financial_interpreter.modules.finance.historical_entries import (
+    HistoricalEntriesService,
+)
+from financial_interpreter.modules.finance.manual_template_management import (
     ManualTemplateValidationError,
 )
-from .modules.finance.manual_transaction import (
+from financial_interpreter.modules.finance.manual_transaction import (
     ManualTransactionValidationError,
 )
-from .modules.finance.rule_management import (
+from financial_interpreter.modules.finance.rule_management import (
     ClassificationRuleNotFound,
     InvalidClassificationRule,
 )
-from .modules.finance.service_factory import FinanceServiceFactory
-from .modules.finance.sheet_export import TransactionSheetExportService
-from .modules.finance.sheet_history_import import GoogleSheetHistoryImportService
-from .modules.finance.sheet_reconciliation import (
+from financial_interpreter.modules.finance.service_factory import FinanceServiceFactory
+from financial_interpreter.modules.finance.sheet_export import (
+    TransactionSheetExportService,
+)
+from financial_interpreter.modules.finance.sheet_history_import import (
+    GoogleSheetHistoryImportService,
+)
+from financial_interpreter.modules.finance.sheet_reconciliation import (
     HistoricalSheetReconciliationService,
     HistoryWorkbookError,
 )
-from .modules.finance.transaction_composition import (
+from financial_interpreter.modules.finance.transaction_composition import (
     TransactionCompositionNotFound,
     TransactionCompositionValidationError,
 )
-from .modules.finance.transaction_detail import (
+from financial_interpreter.modules.finance.transaction_detail import (
     TransactionDetailNotFound,
 )
-from .modules.finance.transaction_lifecycle import (
+from financial_interpreter.modules.finance.transaction_lifecycle import (
     TransactionLifecycleNotFound,
 )
-from .modules.finance.transaction_listing import TransactionListingService
-from .modules.finance.transaction_sync import TransactionSyncService
-from .modules.finance.transaction_tags import (
+from financial_interpreter.modules.finance.transaction_listing import (
+    TransactionListingService,
+)
+from financial_interpreter.modules.finance.transaction_sync import (
+    TransactionSyncService,
+)
+from financial_interpreter.modules.finance.transaction_tags import (
     TransactionTagsNotFound,
     TransactionTagsValidationError,
 )
-from .modules.settings_connections import (
+from financial_interpreter.modules.settings_connections import (
     InvalidConnectionSelection,
     SettingsConnectionTestService,
 )
-from .modules.settings_management import (
+from financial_interpreter.modules.settings_management import (
     SettingsManagementService,
     UnallowedSecret,
     UnallowedSetting,
 )
-from .modules.sheets_reauthorization import (
+from financial_interpreter.modules.sheets_reauthorization import (
     GoogleSheetsNotConfigured,
     GoogleSheetsReauthorizationFailed,
     GoogleSheetsReauthorizationService,
 )
-from .secrets import MacOSKeychain, SecretStore
-from .sheet_history import parse_xlsx
-from .storage import TransactionStore
 
 
 class _LazyASGIApp:
@@ -191,7 +221,7 @@ def create_app(
         )):
             raise RuntimeError("Hosted request-scoped PostgreSQL composition rejects local overrides")
         if finance_service_factory is None:
-            from .bootstrap.hosted import build_hosted_services
+            from financial_interpreter.bootstrap.hosted import build_hosted_services
 
             hosted = build_hosted_services(base_settings)
             auth_verifier = hosted.auth
@@ -264,7 +294,7 @@ def create_app(
         require_local_runtime, "O acervo documental local"
     )
 
-    from .bootstrap.local_finance import LocalFinanceServices
+    from financial_interpreter.bootstrap.local_finance import LocalFinanceServices
 
     bradesco_parser = BradescoPDFParser()
     local_finance = None
@@ -376,7 +406,7 @@ def create_app(
     app = FastAPI(title="Interpretador Financeiro", version="0.1.0")
     if auth_verifier is not None:
         app.add_middleware(APIAuthenticationMiddleware, verifier=auth_verifier)
-    static_dir = Path(__file__).with_name("static")
+    static_dir = Path(__file__).resolve().parents[1] / "static"
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
     @app.get("/auth/client-config", include_in_schema=False)
@@ -1403,7 +1433,7 @@ def create_app(
         return {"status": "exported", **summary}
 
     if finance_service_factory is not None:
-        from .api.documents import mount_scoped_documents
+        from financial_interpreter.api.documents import mount_scoped_documents
 
         mount_scoped_documents(
             app, get_authenticated_principal,
@@ -1415,7 +1445,9 @@ def create_app(
             drive_move_plan_service_factory=drive_move_plan_service_factory,
         )
     else:
-        from .bootstrap.local_documents import mount_local_documents
+        from financial_interpreter.bootstrap.local_documents import (
+            mount_local_documents,
+        )
 
         mount_local_documents(
             app, settings=settings, base_settings=base_settings, store=store,

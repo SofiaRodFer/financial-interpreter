@@ -3,11 +3,12 @@ from decimal import Decimal
 
 import pytest
 
-from financial_interpreter.classification_rules import RuleCondition
-from financial_interpreter.domain import Transaction
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
 from financial_interpreter.modules.finance.classification import (
     InvalidClassificationPath,
 )
+from financial_interpreter.modules.finance.classification_rules import RuleCondition
+from financial_interpreter.modules.finance.domain import Transaction
 from financial_interpreter.modules.finance.rule_application import (
     TransactionRuleApplicationService,
 )
@@ -19,7 +20,6 @@ from financial_interpreter.modules.finance.rule_management import (
 from financial_interpreter.modules.finance.rule_reapplication import (
     TransactionRuleReapplicationService,
 )
-from financial_interpreter.storage import TransactionStore
 
 CATALOG = {"Despesas variáveis": {"Alimentação": ["Supermercado"]}}
 

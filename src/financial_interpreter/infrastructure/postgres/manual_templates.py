@@ -5,7 +5,8 @@ from __future__ import annotations
 from datetime import date
 from uuid import UUID
 
-from ...manual_templates import ManualTemplate
+from financial_interpreter.modules.finance.manual_templates import ManualTemplate
+
 from ...modules.finance.ports import ManualTemplateRepository
 from .session import PostgresDatabase
 

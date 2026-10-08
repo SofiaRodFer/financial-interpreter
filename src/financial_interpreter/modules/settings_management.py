@@ -3,8 +3,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Protocol
 
-from ..config import SECRET_SETTING_KEYS, Settings
-from ..secrets import SecretStore
+from financial_interpreter.bootstrap.settings import SECRET_SETTING_KEYS, Settings
+from financial_interpreter.infrastructure.keychain import SecretStore
 
 CONFIGURABLE_SETTINGS = (
     "google_sheets_id",

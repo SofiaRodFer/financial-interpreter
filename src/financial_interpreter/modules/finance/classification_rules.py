@@ -4,8 +4,10 @@ from dataclasses import dataclass, replace
 from typing import Iterable
 from uuid import uuid4
 
-from .domain import Transaction, normalize_description
-
+from financial_interpreter.modules.finance.domain import (
+    Transaction,
+    normalize_description,
+)
 
 MATCH_TYPES = {"equals", "contains", "starts_with", "ends_with"}
 

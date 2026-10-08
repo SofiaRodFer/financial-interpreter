@@ -8,7 +8,8 @@ from dataclasses import fields, replace
 from typing import Any
 from uuid import UUID
 
-from ...domain import Transaction
+from financial_interpreter.modules.finance.domain import Transaction
+
 from .decision_merge import preserve_local_transaction_decisions
 from .mappers import TRANSACTION_SELECT_COLUMNS, transaction_from_postgres_row
 from .session import PostgresDatabase

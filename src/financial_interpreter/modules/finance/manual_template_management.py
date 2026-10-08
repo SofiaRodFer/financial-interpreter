@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from datetime import date
 
-from ...manual_templates import ManualTemplate
+from financial_interpreter.modules.finance.manual_templates import ManualTemplate
+
 from .ports import ManualTemplateRepository
 
 

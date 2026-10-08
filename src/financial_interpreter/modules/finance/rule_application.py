@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from ...classification_rules import apply_classification_rules, apply_exclusion_rules
-from ...domain import Transaction
+from financial_interpreter.modules.finance.classification_rules import (
+    apply_classification_rules,
+    apply_exclusion_rules,
+)
+from financial_interpreter.modules.finance.domain import Transaction
+
 from .ports import TransactionRuleRepository
 
 

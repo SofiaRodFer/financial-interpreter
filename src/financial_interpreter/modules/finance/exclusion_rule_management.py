@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ...classification_rules import MATCH_TYPES, ExclusionRule, RuleCondition
+from financial_interpreter.modules.finance.classification_rules import (
+    MATCH_TYPES,
+    ExclusionRule,
+    RuleCondition,
+)
+
 from .ports import ExclusionRuleManagementRepository
 from .rule_reapplication import TransactionRuleReapplicationService
 

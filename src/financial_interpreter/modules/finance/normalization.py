@@ -7,8 +7,11 @@ from typing import Any, Mapping
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from .domain import Transaction, money, normalize_description
-
+from financial_interpreter.modules.finance.domain import (
+    Transaction,
+    money,
+    normalize_description,
+)
 
 AUTO_TRANSFER_CATEGORY = "Autotransferência"
 AUTO_TRANSFER_PATH = ("Autotransferências", "Autotransferências", AUTO_TRANSFER_CATEGORY)

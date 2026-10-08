@@ -1,14 +1,14 @@
+import unittest
 from datetime import date
 from decimal import Decimal
-import unittest
 
-from financial_interpreter.classification_rules import (
+from financial_interpreter.modules.finance.classification_rules import (
     ClassificationRule,
     RuleCondition,
     apply_classification_rules,
 )
-from financial_interpreter.domain import Transaction
-from financial_interpreter.normalization import normalize_transaction
+from financial_interpreter.modules.finance.domain import Transaction
+from financial_interpreter.modules.finance.normalization import normalize_transaction
 
 
 class ClassificationRuleTests(unittest.TestCase):

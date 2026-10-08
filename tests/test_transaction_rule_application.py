@@ -2,19 +2,19 @@ from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
-from financial_interpreter.classification_rules import (
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
+from financial_interpreter.modules.finance.classification_rules import (
     ClassificationRule,
     ExclusionRule,
     RuleCondition,
 )
-from financial_interpreter.domain import Transaction
+from financial_interpreter.modules.finance.domain import Transaction
 from financial_interpreter.modules.finance.rule_application import (
     TransactionRuleApplicationService,
 )
 from financial_interpreter.modules.finance.rule_reapplication import (
     TransactionRuleReapplicationService,
 )
-from financial_interpreter.storage import TransactionStore
 
 
 def transaction(identifier: str, description: str, **values) -> Transaction:

@@ -1,9 +1,9 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from financial_interpreter import web
+from financial_interpreter.api import app as web
 from financial_interpreter.bootstrap import hosted
-from financial_interpreter.config import Settings
+from financial_interpreter.bootstrap.settings import Settings
 
 
 def configuration(monkeypatch):
@@ -82,7 +82,7 @@ def test_hosted_composition_redacts_secret_provider_failures(monkeypatch):
 
 
 def test_hosted_settings_do_not_read_dotenv(monkeypatch):
-    from financial_interpreter import config
+    from financial_interpreter.bootstrap import settings as config
 
     monkeypatch.setenv("APP_RUNTIME_MODE", "hosted")
 

@@ -10,6 +10,7 @@ import pytest
 from financial_interpreter.infrastructure.pluggy_webhook_inbox import (
     SQLitePluggyWebhookInbox,
 )
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
 from financial_interpreter.modules.finance.pluggy_webhook_worker import (
     PermanentPluggyWebhookError,
     PluggyWebhookWorker,
@@ -24,7 +25,6 @@ from financial_interpreter.modules.finance.pluggy_webhooks import (
     PluggyWebhookLeaseLost,
     PluggyWebhookParser,
 )
-from financial_interpreter.storage import TransactionStore
 
 ITEM_ID = "00000000-0000-0000-0000-000000000001"
 ACCOUNT_ID = "00000000-0000-0000-0000-000000000002"

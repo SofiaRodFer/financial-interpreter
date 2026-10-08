@@ -10,9 +10,13 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, ClassVar
 
-from ..domain import Transaction
-from ..secrets import SecretStore
-from ..sheet_history import HistoryParseResult, WorksheetGrid, parse_grid
+from financial_interpreter.connectors.sheet_history import (
+    HistoryParseResult,
+    WorksheetGrid,
+    parse_grid,
+)
+from financial_interpreter.infrastructure.keychain import SecretStore
+from financial_interpreter.modules.finance.domain import Transaction
 
 
 class GoogleSheetsError(RuntimeError):

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 
-from ...domain import normalize_description
+from financial_interpreter.modules.finance.domain import normalize_description
 
 CategoryCatalog = Mapping[str, Mapping[str, Sequence[str]]]
 CategoryPath = tuple[str, str, str]

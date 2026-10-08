@@ -7,7 +7,8 @@ from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
-from ...domain import Transaction
+from financial_interpreter.modules.finance.domain import Transaction
+
 from ...modules.finance.ports import BradescoTransactionImportRepository
 from ...modules.finance.temporal_backfill import reconcile_derived_temporal_fields
 from .account_persistence import PostgresAccountPersistenceRepository

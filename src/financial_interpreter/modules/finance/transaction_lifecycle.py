@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from ...domain import Transaction
+from financial_interpreter.modules.finance.domain import Transaction
+
 from .ports import TransactionLifecycleRepository
 
 

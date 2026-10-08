@@ -14,7 +14,7 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 
-from ..secrets import SecretStore
+from financial_interpreter.infrastructure.keychain import SecretStore
 
 GOOGLE_DRIVE_METADATA_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.metadata.readonly"
 GOOGLE_DRIVE_FULL_SCOPE = "https://www.googleapis.com/auth/drive"

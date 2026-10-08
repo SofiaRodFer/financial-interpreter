@@ -3,8 +3,11 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from financial_interpreter.classification_rules import ExclusionRule
-from financial_interpreter.config import Settings
+from financial_interpreter.api.app import create_app
+from financial_interpreter.bootstrap.settings import Settings
+from financial_interpreter.infrastructure.keychain import MemorySecretStore
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
+from financial_interpreter.modules.finance.classification_rules import ExclusionRule
 from financial_interpreter.modules.finance.csv_import import (
     CSVImportDocumentError,
     CSVImportFile,
@@ -13,9 +16,6 @@ from financial_interpreter.modules.finance.csv_import import (
 from financial_interpreter.modules.finance.rule_application import (
     TransactionRuleApplicationService,
 )
-from financial_interpreter.secrets import MemorySecretStore
-from financial_interpreter.storage import TransactionStore
-from financial_interpreter.web import create_app
 
 
 def service(store: TransactionStore) -> TransactionCSVImportService:
@@ -85,7 +85,7 @@ def test_csv_import_route_keeps_existing_upload_response_shape(tmp_path):
     database_path = tmp_path / "finance.sqlite3"
     store = TransactionStore(database_path)
     with patch(
-        "financial_interpreter.web.Settings.from_env",
+        "financial_interpreter.api.app.Settings.from_env",
         return_value=Settings(database_path=database_path),
     ):
         app = create_app(

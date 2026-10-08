@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Protocol
 
-from ...domain import Transaction
+from financial_interpreter.modules.finance.domain import Transaction
 
 
 class LegacyManualClassificationRepairRepository(Protocol):

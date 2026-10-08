@@ -7,10 +7,11 @@ from decimal import Decimal
 
 import pytest
 
-from financial_interpreter.domain import Transaction
 from financial_interpreter.infrastructure.pluggy_webhook_inbox import (
     SQLitePluggyWebhookInbox,
 )
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
+from financial_interpreter.modules.finance.domain import Transaction
 from financial_interpreter.modules.finance.pluggy_webhook_processor import (
     PluggyWebhookProcessor,
 )
@@ -32,7 +33,6 @@ from financial_interpreter.modules.finance.transaction_source_presence import (
 from financial_interpreter.modules.finance.transaction_sync import (
     TransactionSyncService,
 )
-from financial_interpreter.storage import TransactionStore
 
 ITEM_ID = "00000000-0000-0000-0000-000000000001"
 ACCOUNT_ID = "00000000-0000-0000-0000-000000000002"

@@ -11,7 +11,6 @@ from pathlib import Path
 from urllib.error import URLError
 from urllib.request import urlopen
 
-
 HOST = "127.0.0.1"
 APP_SUPPORT = Path.home() / "Library" / "Application Support" / "Financial Interpreter"
 
@@ -92,7 +91,7 @@ def _requested_port() -> int | None:
 def _start_server(port: int):
     import uvicorn
 
-    from financial_interpreter.web import create_app
+    from financial_interpreter.api.app import create_app
 
     server = uvicorn.Server(
         uvicorn.Config(

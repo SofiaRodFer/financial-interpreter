@@ -5,8 +5,9 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from ..category_catalog import load_category_catalog
-from ..config import Settings
+from financial_interpreter.bootstrap.settings import Settings
+from financial_interpreter.modules.finance.category_catalog import load_category_catalog
+
 from ..infrastructure.oci_object_storage import OciObjectStorageStagingStore
 from ..infrastructure.oci_vault import OciVaultSecretReader
 from ..infrastructure.postgres.document_classification_factory import (

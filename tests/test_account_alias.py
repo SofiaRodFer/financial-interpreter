@@ -1,7 +1,7 @@
 from pathlib import Path
 
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
 from financial_interpreter.modules.finance.account_alias import AccountAliasService
-from financial_interpreter.storage import TransactionStore
 
 
 class AccountAliasRepositoryFake:

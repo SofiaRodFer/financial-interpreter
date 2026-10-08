@@ -12,8 +12,15 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from .domain import Transaction, money, normalize_description
-from .sheet_history import HistoricalEntry, HistoryParseResult
+from financial_interpreter.connectors.sheet_history import (
+    HistoricalEntry,
+    HistoryParseResult,
+)
+from financial_interpreter.modules.finance.domain import (
+    Transaction,
+    money,
+    normalize_description,
+)
 
 
 @dataclass(frozen=True)

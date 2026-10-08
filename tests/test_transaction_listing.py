@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 from unittest.mock import patch
 
-from financial_interpreter.domain import Transaction
+from financial_interpreter.modules.finance.domain import Transaction
 from financial_interpreter.modules.finance.transaction_listing import (
     TransactionListingService,
 )

@@ -5,9 +5,12 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from financial_interpreter.classification_rules import RuleCondition
-from financial_interpreter.config import Settings
-from financial_interpreter.domain import Transaction
+from financial_interpreter.api.app import create_app
+from financial_interpreter.bootstrap.settings import Settings
+from financial_interpreter.infrastructure.keychain import MemorySecretStore
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
+from financial_interpreter.modules.finance.classification_rules import RuleCondition
+from financial_interpreter.modules.finance.domain import Transaction
 from financial_interpreter.modules.finance.exclusion_rule_management import (
     ExclusionRuleManagementService,
     ExclusionRuleNotFound,
@@ -19,9 +22,6 @@ from financial_interpreter.modules.finance.rule_application import (
 from financial_interpreter.modules.finance.rule_reapplication import (
     TransactionRuleReapplicationService,
 )
-from financial_interpreter.secrets import MemorySecretStore
-from financial_interpreter.storage import TransactionStore
-from financial_interpreter.web import create_app
 
 
 def transaction(transaction_id: str, description: str, *, origin: str | None = None):
@@ -105,7 +105,7 @@ def test_exclusion_rule_routes_keep_create_update_delete_contract(tmp_path):
         ]
     )
     settings = Settings(database_path=database_path)
-    with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+    with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
         app = create_app(
             store=store, secret_store=MemorySecretStore(), pluggy_connector=object()
         )

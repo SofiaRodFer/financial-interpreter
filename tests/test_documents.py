@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from financial_interpreter.config import Settings
+from financial_interpreter.bootstrap.settings import Settings
 from financial_interpreter.connectors.extraction import macos_vision
 from financial_interpreter.connectors.extraction.local_documents import (
     extract_local_document,

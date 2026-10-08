@@ -3,8 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from ...category_suggestions import suggest_categories
-from ...domain import Transaction
+from financial_interpreter.modules.finance.category_suggestions import (
+    suggest_categories,
+)
+from financial_interpreter.modules.finance.domain import Transaction
+
 from .ports import TransactionDetailRepository
 
 

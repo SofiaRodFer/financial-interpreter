@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ...sheet_history import HistoryParseResult
+from financial_interpreter.connectors.sheet_history import HistoryParseResult
+
 from .ports import GoogleSheetsHistoryReader, HistoricalSheetImportRepository
 
 

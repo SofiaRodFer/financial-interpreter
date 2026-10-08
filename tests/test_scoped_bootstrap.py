@@ -4,16 +4,16 @@ from uuid import UUID
 import pytest
 from fastapi.testclient import TestClient
 
-from financial_interpreter.config import Settings
+from financial_interpreter.api.app import create_app
+from financial_interpreter.bootstrap.settings import Settings
 from financial_interpreter.modules.authentication import AuthenticatedPrincipal
-from financial_interpreter.web import create_app
 
 
 @pytest.mark.parametrize("runtime_mode", ["local", "hosted"])
 def test_scoped_api_never_initializes_local_storage_or_integrations(
     monkeypatch, tmp_path, runtime_mode
 ):
-    from financial_interpreter import web
+    from financial_interpreter.api import app as web
     from financial_interpreter.bootstrap import local_documents, local_finance
 
     def forbidden(*_args, **_kwargs):

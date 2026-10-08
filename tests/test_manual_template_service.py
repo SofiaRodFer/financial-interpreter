@@ -2,11 +2,11 @@ from datetime import date
 
 import pytest
 
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
 from financial_interpreter.modules.finance.manual_template_management import (
     ManualTemplateManagementService,
     ManualTemplateValidationError,
 )
-from financial_interpreter.storage import TransactionStore
 
 
 def test_template_service_creates_lists_and_deletes_template(tmp_path):

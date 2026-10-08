@@ -1,6 +1,6 @@
 import unittest
 
-from financial_interpreter.csv_import import parse_csv_text
+from financial_interpreter.connectors.csv_import import parse_csv_text
 
 
 class CSVImportTests(unittest.TestCase):

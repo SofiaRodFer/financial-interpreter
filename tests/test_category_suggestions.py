@@ -1,8 +1,10 @@
 from datetime import date
 from decimal import Decimal
 
-from financial_interpreter.category_suggestions import suggest_categories
-from financial_interpreter.domain import Transaction
+from financial_interpreter.modules.finance.category_suggestions import (
+    suggest_categories,
+)
+from financial_interpreter.modules.finance.domain import Transaction
 
 CATALOG = {
     "Despesas variáveis": {"Alimentação": ["Supermercado"]},

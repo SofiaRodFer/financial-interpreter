@@ -2,8 +2,8 @@ import unittest
 from datetime import date
 from decimal import Decimal
 
-from financial_interpreter.analysis import analyze_periods
-from financial_interpreter.domain import Transaction
+from financial_interpreter.modules.finance.analysis import analyze_periods
+from financial_interpreter.modules.finance.domain import Transaction
 
 
 def transaction(

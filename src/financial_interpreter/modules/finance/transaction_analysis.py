@@ -3,7 +3,8 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from ...analysis import analyze_periods
+from financial_interpreter.modules.finance.analysis import analyze_periods
+
 from .ports import TransactionAnalysisRepository
 
 

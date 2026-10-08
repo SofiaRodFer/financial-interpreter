@@ -5,9 +5,9 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
 
-from ...sheet_history import HistoryParseResult
-from ...sheet_reconciliation import reconcile_history
+from ...connectors.sheet_history import HistoryParseResult
 from .ports import HistoryWorkbookParser, TransactionQueryRepository
+from .reconciliation import reconcile_history
 
 
 class HistoryWorkbookError(ValueError):

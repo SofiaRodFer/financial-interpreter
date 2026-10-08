@@ -1,5 +1,4 @@
-from .cli import main
-
+from financial_interpreter.entrypoints.cli import main
 
 if __name__ == "__main__":
     main()

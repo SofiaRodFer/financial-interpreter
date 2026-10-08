@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from ...domain import Transaction
+from financial_interpreter.modules.finance.domain import Transaction
+
 from ...modules.finance.ports import ManualTransactionRepository
 from .account_persistence import PostgresAccountPersistenceRepository
 from .session import PostgresDatabase

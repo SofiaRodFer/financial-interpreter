@@ -8,8 +8,7 @@ from decimal import DecimalException
 from typing import Any
 from urllib.parse import urldefrag, urljoin, urlparse
 
-from ..normalization import parse_date, parse_money
-
+from financial_interpreter.modules.finance.normalization import parse_date, parse_money
 
 _ROUTE_HINT = re.compile(
     r"cash|credit|card|cart[aã]o|trans|moviment|invest|saldo|conta|fatura",

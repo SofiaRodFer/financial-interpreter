@@ -12,39 +12,49 @@ from uuid import UUID, uuid4
 
 from dotenv import load_dotenv
 
-from .config import Settings
-from .connectors.extraction.ocr import OCRUnavailable
-from .connectors.extraction.tesseract_ocr import (
+from financial_interpreter.bootstrap.settings import Settings
+from financial_interpreter.connectors.csv_import import dumps_result as dumps_csv_result
+from financial_interpreter.connectors.csv_import import parse_csv
+from financial_interpreter.connectors.extraction.ocr import OCRUnavailable
+from financial_interpreter.connectors.extraction.tesseract_ocr import (
     TesseractOCR,
     extract_linux_document,
 )
-from .connectors.meu_pluggy import MeuPluggyBrowserConnector, MeuPluggyConfig
-from .csv_import import dumps_result as dumps_csv_result
-from .csv_import import parse_csv
-from .infrastructure import build_document_infrastructure
-from .infrastructure.oci_object_storage import OciObjectStorageStagingStore
-from .infrastructure.oci_vault import OciVaultSecretReader, VaultSecretReadError
-from .infrastructure.postgres.document_intake_worker import (
+from financial_interpreter.connectors.meu_pluggy import (
+    MeuPluggyBrowserConnector,
+    MeuPluggyConfig,
+)
+from financial_interpreter.connectors.sheet_history import dumps_result, parse_xlsx
+from financial_interpreter.infrastructure import build_document_infrastructure
+from financial_interpreter.infrastructure.keychain import MacOSKeychain
+from financial_interpreter.infrastructure.oci_object_storage import (
+    OciObjectStorageStagingStore,
+)
+from financial_interpreter.infrastructure.oci_vault import (
+    OciVaultSecretReader,
+    VaultSecretReadError,
+)
+from financial_interpreter.infrastructure.postgres.document_intake_worker import (
     PostgresDocumentIntakeWorkerFactory,
 )
-from .infrastructure.postgres.document_service_factory import (
+from financial_interpreter.infrastructure.postgres.document_service_factory import (
     PostgresDocumentServiceFactory,
 )
-from .infrastructure.postgres.drive_blob_store import PostgresDriveBlobStoreFactory
-from .infrastructure.postgres.drive_move_connections import (
+from financial_interpreter.infrastructure.postgres.drive_blob_store import (
+    PostgresDriveBlobStoreFactory,
+)
+from financial_interpreter.infrastructure.postgres.drive_move_connections import (
     PostgresDriveMoveConnectionProvider,
 )
-from .infrastructure.postgres.drive_move_worker import (
+from financial_interpreter.infrastructure.postgres.drive_move_worker import (
     PostgresDriveMoveWorkerFactory,
 )
-from .infrastructure.postgres.migrations import (
+from financial_interpreter.infrastructure.postgres.migrations import (
     PostgresMigrationError,
     PostgresSchemaMigrator,
 )
-from .infrastructure.postgres.session import PostgresDatabase
-from .secrets import MacOSKeychain
-from .sheet_history import dumps_result, parse_xlsx
-from .storage import TransactionStore
+from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
 
 
 class _RunnableWorker(Protocol):
@@ -150,7 +160,9 @@ def main() -> None:
     elif args.command == "migrate-documents":
         if not args.source_db or not args.target_db:
             parser.error("migrate-documents exige --source-db e --target-db explícitos")
-        from .infrastructure.document_data_migration import migrate_document_data
+        from financial_interpreter.infrastructure.document_data_migration import (
+            migrate_document_data,
+        )
 
         result = migrate_document_data(
             args.source_db,

@@ -3,9 +3,10 @@
 from dataclasses import replace
 from typing import Any
 
+from financial_interpreter.modules.finance.domain import Transaction
+from financial_interpreter.modules.finance.manual_templates import ManualTemplate
+
 from ..connectors.google_sheets import GoogleSheetsClient
-from ..domain import Transaction
-from ..manual_templates import ManualTemplate
 
 _NO_ALIAS_OVERRIDE = object()
 

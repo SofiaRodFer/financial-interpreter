@@ -3,13 +3,13 @@ from decimal import Decimal
 
 import pytest
 
-from financial_interpreter.domain import Transaction
+from financial_interpreter.infrastructure.sqlite_finance import TransactionStore
+from financial_interpreter.modules.finance.domain import Transaction
 from financial_interpreter.modules.finance.transaction_tags import (
     TransactionTagService,
     TransactionTagsNotFound,
     TransactionTagsValidationError,
 )
-from financial_interpreter.storage import TransactionStore
 
 
 def test_tag_service_normalizes_and_lists_tags_through_sqlite(tmp_path):

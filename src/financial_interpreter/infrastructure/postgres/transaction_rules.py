@@ -7,11 +7,12 @@ from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
-from ...classification_rules import (
+from financial_interpreter.modules.finance.classification_rules import (
     ClassificationRule,
     ExclusionRule,
     RuleCondition,
 )
+
 from ...modules.finance.ports import (
     ClassificationRuleManagementRepository,
     ExclusionRuleManagementRepository,

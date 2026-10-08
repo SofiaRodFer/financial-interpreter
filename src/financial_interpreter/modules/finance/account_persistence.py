@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from ...domain import Transaction
+from financial_interpreter.modules.finance.domain import Transaction
 
 
 class AccountPersistenceRepository(Protocol):
