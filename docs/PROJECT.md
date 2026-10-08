@@ -101,6 +101,14 @@ explícito. Falta de credencial não justifica outro commit contendo só o mesmo
 
 ## Evidência desta revisão
 
+Sondagem inicial de capacidade (`packaging/containers/benchmark.py`): imagem Linux
+ARM64 em VM local de 1 GB; grupo de processos limitado a 700 MiB, sem swap e a
+0,125 CPU. API real, OCR português de três páginas sintéticas e processo Drive
+ocioso: pico agregado de 275,3 MiB, OCR em 56,09 s, 102 sondagens HTTP sem erro
+(máximo 103 ms), nenhum OOM. Não inclui SO/Docker no pico, integrações externas,
+Drive ativo, arquivos no limite nem carga do menTi. Não prova capacidade de produção
+ou segurança de compartilhar a VM existente; esses consumos ainda precisam ser medidos.
+
 Validação local em contêiner Linux ARM64: **463 testes passaram; 35 foram ignorados**
 (integrações opt-in e OCR exclusivo de macOS). TypeScript/Vite
 compilou e as telas documental/financeira foram inspecionadas com dados sintéticos.
