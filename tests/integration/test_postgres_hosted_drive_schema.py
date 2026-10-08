@@ -40,9 +40,17 @@ def test_hosted_drive_secret_reference_schema_is_owner_scoped_and_read_only():
                           'docstore.google_drive_connections','DELETE'),
                       EXISTS (SELECT 1 FROM pg_catalog.pg_constraint fk
                               WHERE fk.conname='document_target_destinations_drive_connection_fk'
-                                AND fk.conrelid='docstore.document_target_destinations'::regclass)
+                                AND fk.conrelid='docstore.document_target_destinations'::regclass),
+                      EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a
+                              WHERE a.attrelid='docstore.google_drive_connections'::regclass
+                                AND a.attname='intake_root_folder_id'
+                                AND a.atttypid='text'::regtype AND NOT a.attnotnull),
+                      EXISTS (SELECT 1 FROM pg_catalog.pg_constraint ck
+                              WHERE ck.conname='google_drive_connections_intake_root_folder_id_check'
+                                AND ck.conrelid='docstore.google_drive_connections'::regclass
+                                AND ck.convalidated)
                FROM pg_catalog.pg_class c
                WHERE c.oid='docstore.google_drive_connections'::regclass"""
         ).fetchone()
 
-    assert row == (True, True, True, False, False, False, True)
+    assert row == (True, True, True, False, False, False, True, True, True)

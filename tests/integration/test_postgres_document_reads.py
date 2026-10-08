@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from financial_interpreter.config import Settings
 from financial_interpreter.connectors.extraction.local_documents import ExtractionResult
-from financial_interpreter.infrastructure.file_store import StoredBlob
+from financial_interpreter.infrastructure.file_store import BlobStoreError, StoredBlob
 from financial_interpreter.infrastructure.postgres.document_classification_factory import (
     PostgresDocumentClassificationServiceFactory,
 )
@@ -36,6 +36,9 @@ from financial_interpreter.infrastructure.postgres.document_target_factory impor
 )
 from financial_interpreter.infrastructure.postgres.document_targets import (
     PostgresDocumentTargetRepository,
+)
+from financial_interpreter.infrastructure.postgres.drive_blob_store import (
+    PostgresDriveBlobStoreFactory,
 )
 from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
 from financial_interpreter.modules.authentication import AuthenticatedPrincipal
@@ -227,6 +230,48 @@ def test_document_service_factory_composes_owner_scoped_postgres_and_blob_store(
             ).fetchone()[0]
             == 0
         )
+
+
+def test_hosted_drive_blob_resolution_is_lazy_and_fails_closed_without_connection():
+    database = _documents_database()
+    owner_id = uuid4()
+
+    class UnexpectedSecrets:
+        def __init__(self):
+            self.calls = 0
+
+        def get(self, _secret_ocid):
+            self.calls += 1
+            raise AssertionError(
+                "Vault must not be read without a configured connection"
+            )
+
+    class UnexpectedClients:
+        def __init__(self):
+            self.calls = 0
+
+        def create(self, *_args, **_kwargs):
+            self.calls += 1
+            raise AssertionError(
+                "Google must not be called without a configured connection"
+            )
+
+    secrets = UnexpectedSecrets()
+    clients = UnexpectedClients()
+    blob_stores = PostgresDriveBlobStoreFactory(database, secrets, clients=clients)
+    service = PostgresDocumentServiceFactory(database, blob_stores).document_service(
+        AuthenticatedPrincipal(owner_id)
+    )
+
+    assert service.summary() == {"total": 0, "pending": 0}
+    assert secrets.calls == 0
+    assert clients.calls == 0
+
+    with pytest.raises(BlobStoreError, match="Configure uma conexão Drive"):
+        service.blobs.put(io.BytesIO(b"synthetic pdf bytes"))
+
+    assert secrets.calls == 0
+    assert clients.calls == 0
 
 
 def test_document_classification_uses_revision_conflict_and_human_approval():
