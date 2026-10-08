@@ -42,10 +42,13 @@ def test_free_tier_guards_prevent_resource_mutations(monkeypatch, case, capsys):
             provision.main()
 
 
-@pytest.mark.parametrize('micro_count,project_shape', [(1, None), (2, None), (1, 'VM.Standard.A1.Flex')])
-def test_micro_counts_other_apps_and_never_replaces_project_instance(monkeypatch, capsys, micro_count, project_shape):
+@pytest.mark.parametrize('micro_count,project_shape,admin', [
+    (1, None, False), (2, None, False), (1, 'VM.Standard.A1.Flex', False),
+    (1, 'VM.Standard.E2.1.Micro', True),
+])
+def test_micro_counts_other_apps_and_never_replaces_project_instance(monkeypatch, capsys, micro_count, project_shape, admin):
     monkeypatch.setenv('OCI_TENANCY', 'synthetic')
-    monkeypatch.setattr(sys, 'argv', ['provision', '--micro'])
+    monkeypatch.setattr(sys, 'argv', ['provision', '--micro'] + (['--enable-docker-deploy'] if admin else []))
 
     def metadata(*args):
         assert not any(verb in args for verb in ('create', 'launch', 'update', 'delete'))
@@ -65,5 +68,5 @@ def test_micro_counts_other_apps_and_never_replaces_project_instance(monkeypatch
         provision.main()
         assert 'VM.Standard.E2.1.Micro' in capsys.readouterr().out
     else:
-        with pytest.raises(RuntimeError, match='exceed|differs'):
+        with pytest.raises(RuntimeError, match='exceed|differs|cannot modify'):
             provision.main()

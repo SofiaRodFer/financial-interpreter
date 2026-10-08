@@ -66,9 +66,9 @@ bloquear composição e testes sintéticos independentes.
 | API hospedada | Composição implementada com dois bancos, Auth, intake, consulta/revisão, destinos, grupos e planos Drive. Testada com dependências sintéticas; ainda sem deploy real OCI. |
 | PostgreSQL | Adaptadores e migrations documentos v1–v8 / financeiro v1–v3. Históricos dos dois projetos conferidos via API oficial com PAT restrito; versões e checksums atuais, sem DDL. |
 | OCR/worker | Tesseract português + Poppler e worker implementados; falta execução Linux OCI real com amostras sintéticas e reinício/retry. |
-| Credenciais | Leitor/escritor Vault, suporte SDK a identidade de instância e perfil local explícito, transferência segura para dotenv. PAT de banco restrito criado sem expiração por pedido da usuária e verificado; acesso à Vault provado pelo Cloud Shell. Instância criada; acesso por identidade ainda precisa de prova real. |
+| Credenciais | Leitor/escritor Vault, suporte SDK a identidade de instância e perfil local explícito, transferência segura para dotenv. PAT de banco restrito criado sem expiração por pedido da usuária e verificado; acesso à Vault provado pelo Cloud Shell. Instância criada; Run Command e administração Docker autorizada provados na VM substituta. Acesso à Vault pela identidade ainda precisa de prova real. |
 | UI/Auth/Google | UI documental com AuthGate/fila. Login real e OAuth servidor Drive/Sheets pendentes; a interface financeira legada ainda precisa consumir a sessão autenticada. |
-| Infra/recuperação | Docker/Compose e CI ARM64/AMD64 com publicação privada comprovados. Deploy por digest/rollback testado isoladamente. Compartimento, rede sem ingresso, IAM restrito e buckets criados na OCI. VM AMD E2.1.Micro de 1 GB criada após falta de capacidade A1; inicialização em verificação. CD real, TLS e backup/restore pendentes. Somente recursos gratuitos autorizados. |
+| Infra/recuperação | Docker/Compose e CI ARM64/AMD64 com publicação privada comprovados. Deploy por digest/rollback testado isoladamente. Compartimento, rede sem ingresso, IAM restrito e buckets criados na OCI. VM AMD E2.1.Micro de 1 GB criada após falta de capacidade A1; substituta Running, Docker/Compose e administração pelo agente verificados. CD real, TLS e backup/restore pendentes. Somente recursos gratuitos autorizados. |
 
 Projetos remotos registrados anteriormente: `fi-finance-synthetic` e
 `fi-documents-synthetic`, Free/São Paulo; somente dados sintéticos. Vault tem registro
@@ -109,7 +109,7 @@ ocioso: pico agregado de 275,3 MiB, OCR em 56,09 s, 102 sondagens HTTP sem erro
 Drive ativo, arquivos no limite nem carga do menTi. Não prova capacidade de produção
 ou segurança de compartilhar a VM existente; esses consumos ainda precisam ser medidos.
 
-Validação local em contêiner Linux ARM64: **463 testes passaram; 35 foram ignorados**
+CI Linux ARM64/AMD64 no commit dd27845: **468 testes passaram; 35 foram ignorados** por arquitetura
 (integrações opt-in e OCR exclusivo de macOS). TypeScript/Vite
 compilou e as telas documental/financeira foram inspecionadas com dados sintéticos.
 Wheel instalado fora do checkout abriu as duas UIs, API de categorias e incluiu os
@@ -135,6 +135,8 @@ região de origem/armazenamento e não modifica recursos alheios. OCI retornou f
 de capacidade nas duas configurações A1. A alternativa AMD foi criada sem upgrade: nova
 VM isolada de 1 GB/50 GB, dentro da cota de duas AMD/200 GB. menTi permanece intacto: métricas
 OCI de sete dias (2.016 amostras de máximos de cinco minutos) indicam memória mediana
-60,68%, pico 77,46%; compartilhar deixaria pouca margem. Próximo passo: verificar
-bootstrap da nova VM, ajustar limites dos containers para 1 GB, instalar imagem, ligar CD
+60,68%, pico 77,46%; compartilhar deixaria pouca margem. VM substituta confirmada:
+cloud-init done, Docker 29.1.3/Compose 2.40.3 via Run Command, 530 MiB disponíveis e
+45 GB livres. Disco anterior de 50 GB preservado na troca aprovada (total 147 GB).
+Próximo passo: ajustar limites dos containers para 1 GB, instalar imagem, ligar CD
 com credencial restrita, completar Auth/OAuth e executar o fluxo documental real.

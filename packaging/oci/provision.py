@@ -61,6 +61,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--micro", action="store_true", help="Use a separate Always Free AMD 1 GB VM")
+    parser.add_argument("--enable-docker-deploy", action="store_true",
+                        help="New VM only: grant ocarun administrative Docker access (requires approval)")
     parser.add_argument("--ocpus", type=int, choices=(1, 2), default=2)
     args = parser.parse_args()
     tenancy = os.environ["OCI_TENANCY"]
@@ -86,6 +88,8 @@ def main():
     existing = [x for x in instances if x.get("freeform-tags", {}).get("managed-by") == NAME]
     if len(existing) > 1:
         raise RuntimeError("Multiple project instances; review quota before provisioning")
+    if existing and args.enable_docker_deploy:
+        raise RuntimeError("Docker bootstrap cannot modify an existing instance")
     if existing and existing[0]["shape"] != shape:
         raise RuntimeError("Existing instance shape differs; no implicit replacement")
     if existing and not args.micro and (existing[0]["shape-config"]["ocpus"] != args.ocpus
@@ -173,6 +177,16 @@ packages: [docker.io, docker-compose-v2, python3-venv]
 ssh_pwauth: false
 runcmd:
   - [systemctl, enable, --now, docker]
+"""
+    if args.enable_docker_deploy:
+        # Docker can mount the host filesystem: this is administrative access,
+        # explicitly opt-in, not a claim of command-level privilege isolation.
+        cloud_init += """write_files:
+  - path: /etc/sudoers.d/fi-docker-deploy
+    owner: root:root
+    permissions: '0440'
+    content: |
+      ocarun ALL=(root) NOPASSWD: /usr/bin/docker
 """
     if not existing:
         print("Requesting Always Free VM; no automatic retry or paid fallback", flush=True)
