@@ -1503,6 +1503,7 @@ class WebTests(unittest.TestCase):
                 app = isolated_app(
                     finance_service_factory=SyncServiceFactory(),
                     auth_verifier=object(),
+                    pluggy_connector=FailingApiConnector(),
                 )
                 route = next(route for route in app.routes if route.path == "/api/sync")
                 with self.assertRaises(HTTPException) as raised:

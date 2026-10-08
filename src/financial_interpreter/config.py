@@ -46,7 +46,8 @@ class Settings:
     @classmethod
     def from_env(cls) -> Settings:
         env_file = os.getenv("FINANCIAL_INTERPRETER_ENV_FILE")
-        load_dotenv(env_file or None)
+        if os.getenv("APP_RUNTIME_MODE", "local").strip().lower() != "hosted":
+            load_dotenv(env_file or None)
         worksheet = os.getenv("GOOGLE_WORKSHEET", cls.google_worksheet)
         # ``database`` foi usado por versões anteriores; a aba oficial atual
         # é Transacoes e não devemos enviar lançamentos para a aba antiga.

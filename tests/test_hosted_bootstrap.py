@@ -1,0 +1,93 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from financial_interpreter import web
+from financial_interpreter.bootstrap import hosted
+from financial_interpreter.config import Settings
+
+
+def configuration(monkeypatch):
+    refs = {
+        "FINANCE_DATABASE_SECRET_OCID": "ocid1.vaultsecret.oc1.syntheticfinance",
+        "DOCUMENTS_DATABASE_SECRET_OCID": "ocid1.vaultsecret.oc1.syntheticdocuments",
+        "DOCUMENT_STAGING_NAMESPACE": "syntheticnamespace",
+        "DOCUMENT_STAGING_BUCKET": "synthetic-bucket",
+    }
+    for key, value in refs.items():
+        monkeypatch.setenv(key, value)
+    return Settings(
+        runtime_mode="hosted",
+        supabase_auth_url="https://synthetic.supabase.co",
+        supabase_auth_publishable_key="sb_publishable_synthetic",
+    )
+
+
+def test_hosted_boots_with_two_vault_references_and_protected_document_api(monkeypatch):
+    settings = configuration(monkeypatch)
+    requested = []
+
+    class Secrets:
+        def get(self, ocid):
+            requested.append(ocid)
+            database = "finance" if ocid.endswith("finance") else "documents"
+            return f"postgresql://runtime:synthetic@{database}.example.test:5432/postgres?sslmode=verify-full"
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("hosted startup opened local infrastructure")
+
+    monkeypatch.setattr(web.Settings, "from_env", lambda: settings)
+    monkeypatch.setattr(web, "TransactionStore", forbidden)
+    monkeypatch.setattr(web, "MacOSKeychain", forbidden)
+    monkeypatch.setattr(hosted, "OciVaultSecretReader", Secrets)
+    with TestClient(web.create_app()) as client:
+        for path in (
+            "/api/transactions",
+            "/api/accounts",
+            "/api/documents/status",
+            "/api/document-intakes/missing",
+        ):
+            assert client.get(path).status_code == 401
+        config = client.get("/auth/client-config").json()
+        assert config["required"] and config["configured"]
+        assert client.get("/documents/").status_code == 200
+    assert requested == [
+        "ocid1.vaultsecret.oc1.syntheticfinance",
+        "ocid1.vaultsecret.oc1.syntheticdocuments",
+    ]
+
+
+def test_missing_hosted_configuration_fails_before_reading_secrets(monkeypatch):
+    for key in (
+        "FINANCE_DATABASE_SECRET_OCID",
+        "DOCUMENTS_DATABASE_SECRET_OCID",
+        "DOCUMENT_STAGING_NAMESPACE",
+        "DOCUMENT_STAGING_BUCKET",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    with pytest.raises(RuntimeError, match="FINANCE_DATABASE_SECRET_OCID"):
+        hosted.build_hosted_services(Settings(runtime_mode="hosted"))
+
+
+def test_hosted_composition_redacts_secret_provider_failures(monkeypatch):
+    settings = configuration(monkeypatch)
+
+    class Secrets:
+        def get(self, _ocid):
+            raise ValueError("do-not-expose-provider-secret")
+
+    monkeypatch.setattr(hosted, "OciVaultSecretReader", Secrets)
+    with pytest.raises(RuntimeError) as raised:
+        hosted.build_hosted_services(settings)
+    assert "do-not-expose" not in str(raised.value)
+
+
+def test_hosted_settings_do_not_read_dotenv(monkeypatch):
+    from financial_interpreter import config
+
+    monkeypatch.setenv("APP_RUNTIME_MODE", "hosted")
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("hosted runtime loaded a developer dotenv")
+
+    monkeypatch.setattr(config, "load_dotenv", forbidden)
+    assert config.Settings.from_env().runtime_mode == "hosted"
