@@ -8,6 +8,8 @@ from .target_errors import RuleNotFound, RuleRevisionConflict
 
 
 class DocumentTargetRepository(Protocol):
+    def is_ready(self) -> bool: ...
+
     def list_targets(self, kind: str) -> list[dict[str, Any]]: ...
 
     def create_target(
@@ -44,6 +46,9 @@ class DocumentTargetService:
         if kind not in {"account", "subject"}:
             raise ValueError("Tipo de cadastro inválido")
         return self.repository.list_targets(kind)
+
+    def is_ready(self) -> bool:
+        return self.repository.is_ready()
 
     def create_target(
         self,

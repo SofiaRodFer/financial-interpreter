@@ -94,6 +94,21 @@ class WebApplicationTests(unittest.TestCase):
                     asyncio.run(result)
             self.assertEqual(raised.exception.status_code, 503)
 
+    def test_scoped_document_factory_requires_scoped_financial_factory(self):
+        with patch(
+            "financial_interpreter.web.Settings.from_env", return_value=Settings()
+        ), patch(
+            "financial_interpreter.web.TransactionStore",
+            side_effect=AssertionError("the local financial database must not open"),
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError, "also require request-scoped financial services"
+            ):
+                create_app(
+                    auth_verifier=object(),
+                    document_target_service_factory=object(),
+                )
+
     def test_request_scoped_factory_disables_local_document_routers(self):
         class Verifier:
             def verify(self, _token):

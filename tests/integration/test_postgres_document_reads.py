@@ -2,27 +2,38 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 from dotenv import dotenv_values
+from fastapi.testclient import TestClient
 
+from financial_interpreter.config import Settings
 from financial_interpreter.connectors.extraction.local_documents import ExtractionResult
 from financial_interpreter.infrastructure.file_store import StoredBlob
 from financial_interpreter.infrastructure.postgres.document_reads import (
     PostgresDocumentReadRepository,
     PostgresDocumentRepository,
 )
+from financial_interpreter.infrastructure.postgres.document_target_factory import (
+    PostgresDocumentTargetServiceFactory,
+)
 from financial_interpreter.infrastructure.postgres.document_targets import (
     PostgresDocumentTargetRepository,
 )
 from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
+from financial_interpreter.modules.authentication import AuthenticatedPrincipal
 from financial_interpreter.modules.documents.errors import DocumentRevisionConflict
 from financial_interpreter.modules.documents.target_errors import (
     RuleNotFound,
     RuleRevisionConflict,
 )
 from financial_interpreter.modules.documents.targets import DocumentTargetService
+from financial_interpreter.secrets import MemorySecretStore
+from financial_interpreter.storage import TransactionStore
+from financial_interpreter.web import create_app
 
 pytestmark = pytest.mark.integration
 
@@ -309,6 +320,116 @@ def test_document_target_service_uses_owner_scoped_versioned_postgres_repository
         assert service.list_targets("account")[0]["revision"] == 2
     finally:
         for owner, target_id in created_ids:
+            with database.owner_transaction(owner) as connection:
+                connection.execute(
+                    """DELETE FROM docstore.document_target_destinations
+                       WHERE owner_id=%s AND target_id=%s""",
+                    (owner, target_id),
+                )
+                connection.execute(
+                    "DELETE FROM docstore.document_targets WHERE owner_id=%s AND id=%s",
+                    (owner, target_id),
+                )
+
+
+def test_request_scoped_document_target_api_uses_authenticated_postgres_owner():
+    database = _documents_database()
+    owner_id, other_owner_id = uuid4(), uuid4()
+    owner_services = {
+        "synthetic-owner-token": AuthenticatedPrincipal(owner_id),
+        "synthetic-other-token": AuthenticatedPrincipal(other_owner_id),
+    }
+
+    class Verifier:
+        def verify(self, token):
+            if token not in owner_services:
+                raise ValueError("Invalid synthetic token")
+            return owner_services[token]
+
+    target_ids: list[tuple[object, str]] = []
+    try:
+        for owner in (owner_id, other_owner_id):
+            target = DocumentTargetService(
+                PostgresDocumentTargetRepository(database, owner)
+            ).create_target(
+                "account", "Conta sintética", f"Pasta {owner.hex[:8]}", "Contas"
+            )
+            target_ids.append((owner, target["id"]))
+
+        with TemporaryDirectory(prefix="financial-interpreter-doc-api-") as app_root:
+            settings = Settings(
+                database_path=Path(app_root) / "finance.sqlite3",
+                documents_database_path=Path(app_root) / "documents.sqlite3",
+                documents_root=Path(app_root) / "document-blobs",
+            )
+            with patch(
+                "financial_interpreter.web.Settings.from_env", return_value=settings
+            ):
+                app = create_app(
+                    store=TransactionStore(settings.database_path),
+                    secret_store=MemorySecretStore(),
+                    auth_verifier=Verifier(),
+                    finance_service_factory=object(),
+                    document_target_service_factory=(
+                        PostgresDocumentTargetServiceFactory(database)
+                    ),
+                )
+
+            with TestClient(app) as client:
+                assert (
+                    client.get("/api/documents/configuration/status").status_code == 401
+                )
+                owner_headers = {"Authorization": "Bearer synthetic-owner-token"}
+                other_headers = {"Authorization": "Bearer synthetic-other-token"}
+                assert (
+                    client.get(
+                        "/api/documents/configuration/status", headers=owner_headers
+                    ).json()["ready"]
+                    is True
+                )
+                owner_items = client.get(
+                    "/api/documents/configuration/accounts", headers=owner_headers
+                ).json()["items"]
+                other_items = client.get(
+                    "/api/documents/configuration/accounts", headers=other_headers
+                ).json()["items"]
+                assert [item["id"] for item in owner_items] == [target_ids[0][1]]
+                assert [item["id"] for item in other_items] == [target_ids[1][1]]
+
+                response = client.patch(
+                    f"/api/documents/configuration/accounts/{target_ids[0][1]}",
+                    headers=other_headers,
+                    json={
+                        "name": "Acesso cruzado",
+                        "category": "Contas",
+                        "folder_label": "Acesso cruzado",
+                        "active": True,
+                        "expected_revision": 1,
+                    },
+                )
+                assert response.status_code == 404
+                assert (
+                    client.get(
+                        "/api/documents/status", headers=owner_headers
+                    ).status_code
+                    == 503
+                )
+
+                response = client.post(
+                    "/api/documents/configuration/accounts",
+                    headers=owner_headers,
+                    json={
+                        "name": "Internet sintética",
+                        "category": "Contas",
+                        "folder_label": "Internet sintética",
+                    },
+                )
+                assert response.status_code == 201
+                created = response.json()
+                target_ids.append((owner_id, created["id"]))
+                assert created["destination_version"] == 1
+    finally:
+        for owner, target_id in target_ids:
             with database.owner_transaction(owner) as connection:
                 connection.execute(
                     """DELETE FROM docstore.document_target_destinations

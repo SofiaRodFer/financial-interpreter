@@ -44,6 +44,14 @@ class PostgresDocumentTargetRepository(DocumentTargetRepository):
             ).fetchall()
         return [_target_json(row) for row in rows]
 
+    def is_ready(self) -> bool:
+        with self._database.owner_transaction(self._owner_id) as connection:
+            row = connection.execute(
+                """SELECT to_regclass('docstore.document_targets') IS NOT NULL,
+                          to_regclass('docstore.document_target_destinations') IS NOT NULL"""
+            ).fetchone()
+        return bool(row[0] and row[1])
+
     def create_target(
         self,
         kind: str,

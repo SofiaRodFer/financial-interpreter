@@ -29,18 +29,7 @@ from .rules_service import (
     RuleTestConflict,
 )
 from .service import DocumentFileUnavailable, DocumentNotFound
-
-
-class TargetCreate(_StrictModel):
-    name: str = Field(min_length=1, max_length=120)
-    category: str = Field(max_length=40)
-    folder_label: str = Field(min_length=1, max_length=120)
-    allow_shared_destination: bool = False
-
-
-class TargetUpdate(TargetCreate):
-    active: bool
-    expected_revision: int = Field(ge=1)
+from .target_routes import TargetCreate, TargetUpdate
 
 
 class RuleDraftUpdate(_StrictModel):

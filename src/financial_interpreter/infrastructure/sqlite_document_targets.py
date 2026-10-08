@@ -21,6 +21,28 @@ class SQLiteDocumentTargetRepository(DocumentTargetRepository):
     def __init__(self, database: DocumentsDatabase) -> None:
         self.database = database
 
+    def is_ready(self) -> bool:
+        if not self.database.path.is_file():
+            return False
+        try:
+            with closing(
+                sqlite3.connect(
+                    f"{self.database.path.as_uri()}?mode=ro", uri=True
+                )
+            ) as connection:
+                tables = {
+                    row[0]
+                    for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    ).fetchall()
+                }
+            return {
+                "document_targets",
+                "document_target_destinations",
+            }.issubset(tables)
+        except sqlite3.Error:
+            return False
+
     def list_targets(self, kind: str) -> list[dict[str, Any]]:
         with closing(self.database.connect()) as connection:
             self._require_schema(connection)

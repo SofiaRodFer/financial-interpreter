@@ -32,6 +32,7 @@ from .modules.authentication import (
     APIAuthenticationMiddleware,
     AuthenticatedPrincipal,
 )
+from .modules.documents.service_factory import DocumentTargetServiceFactory
 from .modules.finance.account_alias import AccountAliasService
 from .modules.finance.bradesco_import import (
     BradescoImportDocumentError,
@@ -237,6 +238,7 @@ def create_app(
     secret_store: SecretStore | None = None,
     transaction_listing_service: TransactionListingService | None = None,
     finance_service_factory: FinanceServiceFactory | None = None,
+    document_target_service_factory: DocumentTargetServiceFactory | None = None,
     auth_verifier: AccessTokenVerifier | None = None,
 ):
     try:
@@ -346,6 +348,17 @@ def create_app(
         raise RuntimeError(
             "A request-scoped financial service requires authenticated middleware"
         )
+    if document_target_service_factory is not None and auth_verifier is None:
+        raise RuntimeError(
+            "A request-scoped document service requires authenticated middleware"
+        )
+    if (
+        document_target_service_factory is not None
+        and finance_service_factory is None
+    ):
+        raise RuntimeError(
+            "Request-scoped document services also require request-scoped financial services"
+        )
 
     category_catalog = load_category_catalog()
 
@@ -356,7 +369,11 @@ def create_app(
         return principal
 
     def require_local_runtime(feature: str) -> None:
-        if runtime_mode != "local" or finance_service_factory is not None:
+        if (
+            runtime_mode != "local"
+            or finance_service_factory is not None
+            or document_target_service_factory is not None
+        ):
             raise HTTPException(
                 status_code=503,
                 detail=f"{feature} ainda depende da configuração local do aplicativo",
@@ -1524,6 +1541,7 @@ def create_app(
     from .modules.documents.routes import create_documents_router
     from .modules.documents.rules_routes import create_rules_router
     from .modules.documents.rules_service import RuleService
+    from .modules.documents.target_routes import create_document_targets_router
     documents_database = document_infrastructure.database
     document_rules = RuleService(documents_database, document_service)
     if drive_test_service is None:
@@ -1540,6 +1558,13 @@ def create_app(
 
     # Montar por último preserva a ordem de introspecção das rotas antigas;
     # versões recentes do FastAPI mantêm APIRouter como um item composto.
+    if document_target_service_factory is not None:
+        app.include_router(
+            create_document_targets_router(
+                document_target_service_factory,
+                get_authenticated_principal,
+            )
+        )
     app.include_router(
         create_rules_router(
             document_rules,
