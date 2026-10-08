@@ -20,6 +20,7 @@ RUN /opt/venv/bin/pip install --no-cache-dir '.[dev]'
 COPY tests/ tests/
 COPY scripts/check.py scripts/check_supabase.py scripts/secrets.py scripts/
 COPY packaging/containers/ packaging/containers/
+COPY packaging/oci/ packaging/oci/
 RUN /opt/venv/bin/python scripts/check.py
 
 FROM python:3.12-slim-bookworm AS runtime

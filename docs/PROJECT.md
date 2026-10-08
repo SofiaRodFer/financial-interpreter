@@ -68,12 +68,12 @@ bloquear composição e testes sintéticos independentes.
 | OCR/worker | Tesseract português + Poppler e worker implementados; falta execução Linux OCI real com amostras sintéticas e reinício/retry. |
 | Credenciais | Leitor/escritor Vault, suporte SDK a identidade de instância e perfil local explícito, transferência segura para dotenv. PAT de banco restrito criado sem expiração por pedido da usuária e verificado; acesso à Vault provado pelo Cloud Shell. Falta identidade da instância. |
 | UI/Auth/Google | UI documental com AuthGate/fila. Login real e OAuth servidor Drive/Sheets pendentes; a interface financeira legada ainda precisa consumir a sessão autenticada. |
-| Infra/recuperação | Imagem Docker e Compose API/intake/Drive preparados, CI ARM64/AMD64 com publicação privada e deploy por digest/rollback. Contêiner validado localmente no Linux ARM64; instalação OCI, conexão CD, TLS e backup/restore pendentes. Somente recursos gratuitos autorizados. |
+| Infra/recuperação | Docker/Compose e CI ARM64/AMD64 com publicação privada comprovados. Deploy por digest/rollback testado isoladamente. Compartimento, rede sem ingresso, IAM restrito e buckets criados na OCI. VM bloqueada por OutOfHostCapacity (2 CPUs/12 GB e 1 CPU/6 GB); CD real, TLS e backup/restore pendentes. Somente recursos gratuitos autorizados. |
 
 Projetos remotos registrados anteriormente: `fi-finance-synthetic` e
 `fi-documents-synthetic`, Free/São Paulo; somente dados sintéticos. Vault tem registro
 de um segredo de runtime documental. Não inferir que os demais recursos existem.
-Conta/preço/quota precisam de nova consulta antes de provisionamento. Não tocar VM
+Conta/preço/quota precisam de nova consulta antes de novo provisionamento. Não tocar VM
 de outra aplicação. A arquitetura reutiliza código em teste/produção por configuração.
 
 ## Próxima entrega e fila (substituir estado; não acrescentar diário)
@@ -101,7 +101,8 @@ explícito. Falta de credencial não justifica outro commit contendo só o mesmo
 
 ## Evidência desta revisão
 
-Validação: **457 testes passaram; 34 integrações opt-in ignoradas**. TypeScript/Vite
+Validação local em contêiner Linux ARM64: **463 testes passaram; 35 foram ignorados**
+(integrações opt-in e OCR exclusivo de macOS). TypeScript/Vite
 compilou e as telas documental/financeira foram inspecionadas com dados sintéticos.
 Wheel instalado fora do checkout abriu as duas UIs, API de categorias e incluiu os
 11 SQLs PostgreSQL. Ruff passou nos módulos novos, CLI e adapters OCI alterados.
@@ -117,5 +118,12 @@ OCI: sessão do console restabelecida; Cloud Shell leu a Vault e conectou ao ban
 DOCUMENTAL com TLS verify-full e fi_app, sem consultar dados financeiros. O segredo
 referia certificado inexistente no Linux; runtime agora aceita caminho de CA por
 configuração, e o pacote pode incluir essa CA pública. Nenhuma senha foi alterada.
-Pacote Linux preparado; não equivale a worker/servidor implantados. Próximo passo:
-provisionamento validado por custo, IAM da instância, staging, OAuth e prova completa.
+CI real [37852810658](https://github.com/SofiaRodFer/financial-interpreter/actions/runs/37852810658)
+passou em ARM64 e AMD64 (459 testes por arquitetura antes dos quatro testes de quota).
+Imagem publicada no GHCR como privada, vinculada ao commit 80af213. Actions/Packages
+têm orçamento US$ 0 e Stop usage ativo; conta OCI continua Free Tier, sem upgrade.
+Provisionador em `packaging/oci/provision.py` reaproveita recursos do projeto, valida
+região de origem/armazenamento e não modifica recursos alheios. OCI retornou falta
+de capacidade nas duas configurações gratuitas; não repetir em loop nem migrar para
+recurso pago. Próximo passo externo: obter capacidade A1, instalar imagem, ligar CD
+com credencial restrita, completar Auth/OAuth e executar o fluxo documental real.

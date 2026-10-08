@@ -1,4 +1,4 @@
-.PHONY: test frontend check run desktop hosted
+.PHONY: test frontend check run desktop hosted container-check
 PYTHON := .venv/bin/python
 
 test:
@@ -17,3 +17,6 @@ desktop:
 
 hosted:
 	./packaging/build-hosted.sh
+
+container-check:
+	./packaging/containers/check.sh
