@@ -33,6 +33,9 @@ a { color: inherit; }
 .brand-lockup small { margin-top: 2px; color: var(--muted); font-size: 11px; }
 .chrome-actions { gap: 18px; }
 .local-mark { gap: 7px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.auth-session-mark { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 11px; }
+.auth-session-mark span { max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.auth-session-mark button { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--color-accent); background: var(--color-surface); font-size: 10px; font-weight: 650; }
 .local-mark i, .privacy-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--color-accent); box-shadow: 0 0 0 3px var(--color-accent-shadow); }
 .back-link { color: var(--muted); font-size: 12px; font-weight: 600; text-decoration: none; }
 .back-link:hover { color: var(--green); }

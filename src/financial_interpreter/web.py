@@ -249,6 +249,7 @@ def create_app(
             HTTPException,
             Query,
             Request,
+            Response,
             UploadFile,
         )
         from fastapi.responses import FileResponse
@@ -569,6 +570,26 @@ def create_app(
         app.add_middleware(APIAuthenticationMiddleware, verifier=auth_verifier)
     static_dir = Path(__file__).with_name("static")
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+    @app.get("/auth/client-config", include_in_schema=False)
+    def auth_client_config(response: Response):
+        """Expose only browser-safe Auth settings when the API requires a session."""
+        response.headers["Cache-Control"] = "no-store"
+        publishable_key = getattr(settings, "supabase_auth_publishable_key", None)
+        auth_url = getattr(settings, "supabase_auth_url", None)
+        configured = bool(
+            auth_verifier is not None
+            and isinstance(auth_url, str)
+            and auth_url.startswith("https://")
+            and isinstance(publishable_key, str)
+            and publishable_key.startswith("sb_publishable_")
+        )
+        return {
+            "required": auth_verifier is not None,
+            "configured": configured,
+            "url": auth_url if configured else None,
+            "publishable_key": publishable_key if configured else None,
+        }
 
     @app.get("/documents", include_in_schema=False)
     @app.get("/documents/", include_in_schema=False)

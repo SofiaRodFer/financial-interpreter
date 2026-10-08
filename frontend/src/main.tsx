@@ -1,7 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { ThemeProvider } from "styled-components";
-import App from "./App";
+import Bootstrap from "./Bootstrap";
 import { GlobalStyle, theme } from "./theme";
 import "./styles.css";
 
@@ -12,7 +12,7 @@ createRoot(root).render(
   <React.StrictMode>
     <ThemeProvider theme={theme}>
       <GlobalStyle />
-      <App />
+      <Bootstrap />
     </ThemeProvider>
   </React.StrictMode>,
 );

@@ -56,6 +56,68 @@ class WebApplicationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "request-scoped PostgreSQL composition"):
                 create_app(secret_store=MemorySecretStore())
 
+    def test_auth_client_config_is_public_only_when_scoped_api_is_authenticated(self):
+        class Verifier:
+            def verify(self, _token):
+                return AuthenticatedPrincipal(
+                    owner_id=UUID("a0a1a2a3-a4a5-46a7-88a9-000000000001")
+                )
+
+        for key, configured in (
+            ("sb_publishable_synthetic", True),
+            ("sb_secret_synthetic", False),
+        ):
+            with self.subTest(configured=configured), TemporaryDirectory() as directory:
+                settings = Settings(
+                    database_path=Path(directory) / "synthetic.sqlite3",
+                    supabase_auth_url="https://synthetic-project.supabase.co",
+                    supabase_auth_publishable_key=key,
+                )
+                with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                    app = create_app(
+                        store=TransactionStore(settings.database_path),
+                        secret_store=MemorySecretStore(),
+                        auth_verifier=Verifier(),
+                        finance_service_factory=object(),
+                    )
+                with TestClient(app) as client:
+                    response = client.get("/auth/client-config")
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                body = response.json()
+                self.assertTrue(body["required"])
+                self.assertEqual(body["configured"], configured)
+                self.assertEqual(
+                    body["publishable_key"], key if configured else None
+                )
+                self.assertEqual(
+                    body["url"],
+                    settings.supabase_auth_url if configured else None,
+                )
+
+    def test_auth_client_config_disables_login_for_local_mode(self):
+        with TemporaryDirectory() as directory:
+            settings = Settings(database_path=Path(directory) / "synthetic.sqlite3")
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = create_app(
+                    store=TransactionStore(settings.database_path),
+                    secret_store=MemorySecretStore(),
+                )
+            with TestClient(app) as client:
+                response = client.get("/auth/client-config")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "required": False,
+                "configured": False,
+                "url": None,
+                "publishable_key": None,
+            },
+        )
+
     def test_request_scoped_factory_disables_local_only_api_operations(self):
         class Verifier:
             def verify(self, _token):

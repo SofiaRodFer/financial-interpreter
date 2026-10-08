@@ -18,11 +18,15 @@ import type {
   SourceText,
   UploadItem,
 } from "./types";
+import { apiAccessToken } from "./api-access";
 
 type ApiErrorBody = { detail?: string };
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, init);
+  const headers = new Headers(init?.headers);
+  const accessToken = await apiAccessToken();
+  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+  const response = await fetch(path, { ...init, headers });
   if (!response.ok) {
     let message = `Falha ao conversar com o app (${response.status})`;
     try {

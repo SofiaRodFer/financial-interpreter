@@ -114,7 +114,7 @@ function fieldLabel(field: ExtractedField): string {
   return names[field.field_key] ?? field.field_key;
 }
 
-export default function App() {
+export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string; onSignOut?: () => void } = {}) {
   const [status, setStatus] = useState<DocumentStatus>(emptyStatus);
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [totalDocuments, setTotalDocuments] = useState(0);
@@ -324,7 +324,12 @@ export default function App() {
           <div><strong>Interpretador Financeiro</strong><small>Documentos pessoais</small></div>
         </div>
         <div className="chrome-actions">
-          <span className="local-mark"><i /> Somente local</span>
+          {onSignOut ? (
+            <div className="auth-session-mark">
+              <span>{sessionEmail ?? "Conta autenticada"}</span>
+              <button type="button" onClick={onSignOut}>Sair</button>
+            </div>
+          ) : <span className="local-mark"><i /> Somente local</span>}
           <a href="/" className="back-link">← Transações</a>
         </div>
       </header>
