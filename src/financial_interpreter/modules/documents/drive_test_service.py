@@ -13,12 +13,18 @@ from typing import Any
 from uuid import uuid4
 
 from ...connectors.google_drive import (
+    GOOGLE_DRIVE_FULL_SCOPE,
     GOOGLE_DRIVE_METADATA_READONLY_SCOPE,
     GOOGLE_DRIVE_TEST_TOKEN_KEY,
+    GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY,
     DriveAccessError,
     DriveAuthorizationError,
     GoogleDriveOAuthProvider,
     normalize_drive_folder_reference,
+)
+from ...connectors.google_drive_files import (
+    GoogleDriveFileOperationError,
+    GoogleDriveTestClient,
 )
 from ...infrastructure.database import DocumentsDatabase
 from ...secrets import SecretStore
@@ -84,6 +90,8 @@ class DriveTestService:
                 "revision": 0,
                 "scope": "read_only",
                 "scope_url": GOOGLE_DRIVE_METADATA_READONLY_SCOPE,
+                "write_test_authorized": bool(self.secrets.get(GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY)),
+                "write_scope_url": GOOGLE_DRIVE_FULL_SCOPE,
                 "message": "Execute financial-interpreter init-documents para preparar a conexão de teste.",
             }
         with closing(self.database.connect()) as connection:
@@ -103,6 +111,8 @@ class DriveTestService:
                 "revision": 0,
                 "scope": "read_only",
                 "scope_url": GOOGLE_DRIVE_METADATA_READONLY_SCOPE,
+                "write_test_authorized": bool(self.secrets.get(GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY)),
+                "write_scope_url": GOOGLE_DRIVE_FULL_SCOPE,
                 "message": "Configure a conta e a pasta dedicada para iniciar a prova de leitura.",
             }
         token_available = bool(self.secrets.get(GOOGLE_DRIVE_TEST_TOKEN_KEY))
@@ -122,8 +132,45 @@ class DriveTestService:
             "revision": int(row["revision"]),
             "scope": "read_only",
             "scope_url": GOOGLE_DRIVE_METADATA_READONLY_SCOPE,
+            "write_test_authorized": bool(self.secrets.get(GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY)),
+            "write_scope_url": GOOGLE_DRIVE_FULL_SCOPE,
             "message": "Conectado em modo somente leitura à raiz de teste." if connected else "Reconecte a conta de teste.",
         }
+
+    def start_synthetic_file_test(
+        self,
+        *,
+        expected_revision: int,
+        confirm_write_scope: bool,
+        confirm_synthetic_file: bool,
+    ) -> dict[str, str]:
+        if not confirm_write_scope or not confirm_synthetic_file:
+            raise ValueError("Confirme o escopo Drive da conta dedicada e o teste com arquivo sintético")
+        if not self.is_ready():
+            raise DriveTestNotReady("Execute financial-interpreter init-documents antes da prova")
+        current = self.status()
+        if not current["connected"]:
+            raise DriveTestNotReady("Conecte primeiro a conta e a pasta de teste em modo somente leitura")
+        if current["revision"] != expected_revision:
+            raise DriveTestConflict("A configuração do Drive mudou; recarregue a página antes de testar")
+        with self._lock:
+            if any(item["status"] in {"authorizing", "verifying", "testing"} for item in self._attempts.values()):
+                raise DriveTestConflict("Já existe uma tentativa de conexão em andamento")
+            operation_id = str(uuid4())
+            self._attempts[operation_id] = {
+                "id": operation_id,
+                "status": "authorizing",
+                "message": "Aguardando a autorização de escrita da conta dedicada…",
+                "result": None,
+            }
+        worker = threading.Thread(
+            target=self._run_synthetic_file_test,
+            args=(operation_id, expected_revision),
+            name="drive-synthetic-file-test",
+            daemon=True,
+        )
+        worker.start()
+        return {"operation_id": operation_id, "status": "authorizing"}
 
     def start_connection(
         self,
@@ -151,7 +198,7 @@ class DriveTestService:
                 "A configuração do Drive mudou; recarregue a página antes de conectar"
             )
         with self._lock:
-            if any(item["status"] in {"authorizing", "verifying"} for item in self._attempts.values()):
+            if any(item["status"] in {"authorizing", "verifying", "testing"} for item in self._attempts.values()):
                 raise DriveTestConflict("Já existe uma tentativa de conexão em andamento")
             operation_id = str(uuid4())
             self._attempts[operation_id] = {
@@ -238,6 +285,110 @@ class DriveTestService:
             )
         except Exception as error:  # noqa: BLE001 - background job must return a safe terminal status.
             safe_message = str(error) if isinstance(error, (DriveTestConflict, DriveTestNotReady, DriveAuthorizationError, DriveAccessError, ValueError)) else "Falha ao verificar a conta ou a pasta de teste. Confira a autorização e as permissões."
+            self._set_attempt(operation_id, status="failed", message=safe_message)
+
+    def _run_synthetic_file_test(self, operation_id: str, expected_revision: int) -> None:
+        created: dict[str, Any] | None = None
+        artifact_cleaned = False
+        client: GoogleDriveTestClient | None = None
+        folder_id = ""
+        run_id = str(uuid4())
+        try:
+            with closing(self.database.connect()) as connection:
+                row = connection.execute(
+                    """SELECT c.display_email,c.google_subject_id,c.revision,r.folder_id
+                       FROM google_connections c JOIN drive_roots r ON r.connection_id=c.id
+                       WHERE c.id=? AND c.status='connected'
+                         AND r.root_kind='test_archive' AND r.active=1""",
+                    (_CONNECTION_ID,),
+                ).fetchone()
+            if row is None:
+                raise DriveTestNotReady("Conecte primeiro a conta e a pasta de teste")
+            if int(row["revision"]) != expected_revision:
+                raise DriveTestConflict("A configuração mudou; recarregue a página antes de testar")
+            folder_id = row["folder_id"]
+            self._set_attempt(
+                operation_id,
+                status="authorizing",
+                message="Autorize no Google o escopo Drive da conta dedicada…",
+            )
+            token_json, client = self.oauth_provider.authorize(
+                self.credentials_file(),
+                scopes=[GOOGLE_DRIVE_FULL_SCOPE],
+                token_key=GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY,
+                client_factory=GoogleDriveTestClient,
+            )
+            self._set_attempt(
+                operation_id,
+                status="verifying",
+                message="Reconfirmando conta e permissão de adicionar itens à pasta…",
+            )
+            identity = client.account_identity()
+            if (
+                identity["email"].strip().casefold() != row["display_email"]
+                or identity["subject_id"] != row["google_subject_id"]
+            ):
+                raise DriveAuthorizationError(
+                    "A identidade OAuth mudou. Nenhum arquivo sintético foi criado."
+                )
+            root = client.get_folder(folder_id)
+            _validate_root(root, folder_id)
+            if root.get("capabilities", {}).get("canAddChildren") is not True:
+                raise DriveAccessError(
+                    "A conta dedicada pode listar a pasta, mas não pode adicionar arquivos nela"
+                )
+            self._set_attempt(
+                operation_id,
+                status="testing",
+                message="Criando, conferindo e enviando à lixeira um PDF sem dados pessoais…",
+            )
+            created = client.synthetic_files.create_test_artifact(folder_id, run_id)
+            client.synthetic_files.verify_test_artifact(folder_id, created["id"], run_id)
+            trashed = client.synthetic_files.trash_test_artifact(folder_id, created["id"], run_id)
+            artifact_cleaned = True
+            self._store_write_token(token_json)
+            self._set_attempt(
+                operation_id,
+                status="succeeded",
+                message="A criação, a conferência e a remoção reversível do PDF sintético foram confirmadas.",
+                result={
+                    "account_email": row["display_email"],
+                    "root_name": self.status().get("root_name") or "Pasta de teste",
+                    "root_folder_id": folder_id,
+                    "synthetic_file_id": trashed["id"],
+                    "synthetic_file_name": trashed["name"],
+                    "trashed": trashed["trashed"],
+                    "write_scope_authorized": True,
+                },
+            )
+        except Exception as error:  # noqa: BLE001 - keep background failure safe for UI.
+            cleanup_failed = False
+            if client is not None and not artifact_cleaned:
+                try:
+                    candidates = (
+                        [created]
+                        if created is not None and created.get("id")
+                        else client.synthetic_files.find_test_artifacts(folder_id, run_id)
+                    )
+                    for candidate in candidates:
+                        client.synthetic_files.trash_test_artifact(
+                            folder_id, candidate["id"], run_id
+                        )
+                except Exception:  # noqa: BLE001 - may require manual cleanup.
+                    cleanup_failed = True
+            safe_errors = (
+                DriveTestConflict,
+                DriveTestNotReady,
+                DriveAuthorizationError,
+                DriveAccessError,
+                GoogleDriveFileOperationError,
+                ValueError,
+            )
+            safe_message = str(error) if isinstance(error, safe_errors) else (
+                "Falha na prova sintética do Drive. Nenhum documento pessoal foi usado."
+            )
+            if cleanup_failed:
+                safe_message += " A limpeza automática falhou; confira na pasta o arquivo sintético com o prefixo financial-interpreter-drive-test-."
             self._set_attempt(operation_id, status="failed", message=safe_message)
 
     def _persist_connection(
@@ -347,6 +498,14 @@ class DriveTestService:
         except Exception as error:  # noqa: BLE001 - hide OS Keychain details from HTTP/UI.
             raise DriveAuthorizationError(
                 "Não foi possível guardar a autorização no Keychain deste Mac"
+            ) from error
+
+    def _store_write_token(self, token_json: str) -> None:
+        try:
+            self.secrets.set(GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY, token_json)
+        except Exception as error:  # noqa: BLE001 - hide OS Keychain details from HTTP/UI.
+            raise DriveAuthorizationError(
+                "A prova foi concluída, mas não foi possível guardar a autorização no Keychain deste Mac"
             ) from error
 
     def _set_attempt(

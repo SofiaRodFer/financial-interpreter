@@ -1,4 +1,4 @@
-"""Rotas da conexão de prova do Google Drive, estritamente de leitura."""
+"""Rotas da conexão e das provas sintéticas do Google Drive."""
 
 from __future__ import annotations
 
@@ -29,6 +29,12 @@ class DriveTestConnectionRequest(_StrictModel):
     folder_reference: str = Field(min_length=1, max_length=2048)
     expected_revision: int = Field(ge=0)
     confirm_account_scope: bool
+
+
+class DriveSyntheticTestRequest(_StrictModel):
+    expected_revision: int = Field(ge=0)
+    confirm_write_scope: bool
+    confirm_synthetic_file: bool
 
 
 def create_drive_test_router(
@@ -76,6 +82,24 @@ def create_drive_test_router(
             raise HTTPException(status_code=404, detail="Tentativa de conexão não encontrada")
         return attempt
 
+    @router.post("/synthetic-file-test", status_code=202)
+    def synthetic_file_test(request: DriveSyntheticTestRequest, http_request: Request, response: Response):
+        _require_same_origin(http_request)
+        try:
+            result = service.start_synthetic_file_test(
+                expected_revision=request.expected_revision,
+                confirm_write_scope=request.confirm_write_scope,
+                confirm_synthetic_file=request.confirm_synthetic_file,
+            )
+        except DriveTestNotReady as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except DriveTestConflict as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except (DriveAuthorizationError, DriveAccessError, ValueError) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        response.headers["Cache-Control"] = "no-store"
+        return result
+
     @router.get("/children")
     def list_test_folder_children(
         page_token: str | None = Query(default=None, max_length=2048),
@@ -94,4 +118,8 @@ def create_drive_test_router(
     return router
 
 
-__all__ = ["DriveTestConnectionRequest", "create_drive_test_router"]
+__all__ = [
+    "DriveTestConnectionRequest",
+    "DriveSyntheticTestRequest",
+    "create_drive_test_router",
+]

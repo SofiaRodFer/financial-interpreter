@@ -24,6 +24,8 @@ export default function DrivePage() {
   const [email, setEmail] = useState("");
   const [folder, setFolder] = useState("");
   const [confirmedScope, setConfirmedScope] = useState(false);
+  const [confirmedWriteScope, setConfirmedWriteScope] = useState(false);
+  const [confirmedSyntheticFile, setConfirmedSyntheticFile] = useState(false);
   const [attempt, setAttempt] = useState<DriveTestAttempt | null>(null);
   const [listing, setListing] = useState<DriveTestChildren | null>(null);
   const [loading, setLoading] = useState(false);
@@ -60,7 +62,7 @@ export default function DrivePage() {
   }, [loadChildren, refresh]);
 
   useEffect(() => {
-    if (!attempt || !["authorizing", "verifying"].includes(attempt.status)) return;
+    if (!attempt || !["authorizing", "verifying", "testing"].includes(attempt.status)) return;
     const timer = window.setTimeout(() => {
       documentsApi.driveTestAttempt(attempt.id).then((next) => {
         setAttempt(next);
@@ -93,7 +95,25 @@ export default function DrivePage() {
 
   const canConnect = status.ready && status.client_configured && confirmedScope
     && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) && folder.trim().length > 0;
-  const attemptInProgress = Boolean(attempt && ["authorizing", "verifying"].includes(attempt.status));
+  const attemptInProgress = Boolean(attempt && ["authorizing", "verifying", "testing"].includes(attempt.status));
+
+  async function runSyntheticFileTest() {
+    setError("");
+    setAttempt(null);
+    setLoading(true);
+    try {
+      const result = await documentsApi.driveSyntheticFileTest({
+        expected_revision: status.revision,
+        confirm_write_scope: confirmedWriteScope,
+        confirm_synthetic_file: confirmedSyntheticFile,
+      });
+      setAttempt({ id: result.operation_id, status: result.status, message: "Aguardando a autorização no navegador…", result: null });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Não foi possível iniciar a prova sintética.");
+    } finally {
+      setLoading(false);
+    }
+  }
 
   return (
     <div className="drive-page">
@@ -138,11 +158,33 @@ export default function DrivePage() {
       </section>
 
       {(attempt || error) && <div className={`alert ${error || attempt?.status === "failed" ? "error" : "success"}`} role={error || attempt?.status === "failed" ? "alert" : "status"}>{error || attempt?.message}</div>}
-      {attempt?.status === "succeeded" && attempt.result && <div className="drive-result"><strong>Verificação concluída</strong><span>{attempt.result.account_email} · {attempt.result.root_name}</span><small>{attempt.result.direct_children_checked} item(ns) direto(s) conferidos; nenhum arquivo foi alterado.</small></div>}
+      {attempt?.status === "succeeded" && attempt.result && <div className="drive-result"><strong>{attempt.result.synthetic_file_name ? "Prova sintética concluída" : "Verificação concluída"}</strong><span>{attempt.result.account_email} · {attempt.result.root_name}</span>{attempt.result.synthetic_file_name ? <small>O PDF sintético foi criado, conferido e enviado à lixeira. Nenhum documento pessoal foi usado.</small> : <small>{attempt.result.direct_children_checked} item(ns) direto(s) conferidos; nenhum arquivo foi alterado.</small>}</div>}
+
+      {status.connected && <section className="drive-card">
+        <div className="section-heading">
+          <div><p className="step-label">PRÓXIMA PROVA · ESCRITA REVERSÍVEL</p><h2>Validar criação e limpeza</h2></div>
+          <span className={`drive-state ${status.write_test_authorized ? "connected" : "pending"}`}>{status.write_test_authorized ? "Escopo autorizado" : "Ainda não autorizado"}</span>
+        </div>
+        <p className="heading-subtitle">A organização futura precisa localizar e mover arquivos existentes. Por isso, o Google OAuth solicita acesso de leitura e escrita a todos os arquivos visíveis à conta dedicada; o escopo não é limitado a uma pasta. A conta de teste deve permanecer dedicada ao acervo de teste.</p>
+        <form className="drive-connect-form" onSubmit={(event) => { event.preventDefault(); void runSyntheticFileTest(); }}>
+          <label className="drive-scope-confirm">
+            <input type="checkbox" checked={confirmedWriteScope} onChange={(event) => setConfirmedWriteScope(event.target.checked)} />
+            <span>Confirmo que a autorização Drive se aplica à conta Google dedicada inteira e permite ler, criar, editar e excluir arquivos acessíveis por ela.</span>
+          </label>
+          <label className="drive-scope-confirm">
+            <input type="checkbox" checked={confirmedSyntheticFile} onChange={(event) => setConfirmedSyntheticFile(event.target.checked)} />
+            <span>Autorizo criar nesta pasta um PDF sintético sem dados pessoais, conferir os metadados e enviá-lo à lixeira (recuperável).</span>
+          </label>
+          <div className="drive-form-actions">
+            <span>{status.write_test_authorized ? "A autorização adicional já está guardada no Keychain deste Mac." : "O Google abrirá o consentimento da conta dedicada."}</span>
+            <button className="button primary" type="submit" disabled={!confirmedWriteScope || !confirmedSyntheticFile || loading || attemptInProgress}>{loading ? "Iniciando…" : "Autorizar e testar"}</button>
+          </div>
+        </form>
+      </section>}
 
       {status.connected && <section className="drive-card drive-listing">
         <div className="section-heading"><div><p className="step-label">RAIZ DE TESTE · SOMENTE METADADOS</p><h2>{listing?.root_name ?? status.root_name ?? "Conteúdo da pasta"}</h2></div><button className="button ghost" type="button" onClick={() => void loadChildren()} disabled={loading}>{loading ? "Lendo…" : "Atualizar lista"}</button></div>
-        {loading && !listing ? <p className="muted">Lendo itens diretos da pasta…</p> : listing?.items.length ? <div className="drive-file-list">{listing.items.map((item) => <div className="drive-file" key={item.id}><span className="drive-file-icon">{item.mime_type === "application/vnd.google-apps.folder" ? "DIR" : item.mime_type === "application/pdf" ? "PDF" : "ARQ"}</span><strong title={item.name}>{item.name}</strong><small>{formatSize(item.size_bytes)}</small></div>)}</div> : <p className="empty-inline">A raiz está vazia. Quando estiver pronta, compartilhe alguns arquivos sintéticos para validar a listagem.</p>}
+        {loading && !listing ? <p className="muted">Lendo itens diretos da pasta…</p> : listing?.items.length ? <div className="drive-file-list">{listing.items.map((item) => <div className="drive-file" key={item.id}><span className="drive-file-icon">{item.mime_type === "application/vnd.google-apps.folder" ? "DIR" : item.mime_type === "application/pdf" ? "PDF" : "ARQ"}</span><strong title={item.name}>{item.name}</strong><small>{formatSize(item.size_bytes)}</small></div>)}</div> : <p className="empty-inline">A raiz está vazia. A próxima etapa pode validar a escrita com um PDF sintético e reversível.</p>}
         {listing?.next_page_token && <p className="muted">A pasta tem mais itens. Esta tela mostra a primeira página para limitar a leitura de teste.</p>}
       </section>}
     </div>

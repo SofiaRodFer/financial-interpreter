@@ -114,6 +114,12 @@ export const documentsApi = {
       body: JSON.stringify(payload),
     }),
   driveTestAttempt: (operationId: string) => request<DriveTestAttempt>(`/api/documents/drive-test/connect/${encodeURIComponent(operationId)}`),
+  driveSyntheticFileTest: (payload: { expected_revision: number; confirm_write_scope: boolean; confirm_synthetic_file: boolean }) =>
+    request<{ operation_id: string; status: "authorizing" }>("/api/documents/drive-test/synthetic-file-test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
   driveTestChildren: (pageToken?: string | null) => request<DriveTestChildren>(`/api/documents/drive-test/children${pageToken ? `?page_token=${encodeURIComponent(pageToken)}` : ""}`),
 };
 

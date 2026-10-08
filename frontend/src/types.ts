@@ -175,19 +175,25 @@ export type DriveTestStatus = {
   revision: number;
   scope: "read_only";
   scope_url: string;
+  write_test_authorized?: boolean;
+  write_scope_url?: string;
   message: string;
 };
 
 export type DriveTestAttempt = {
   id: string;
-  status: "authorizing" | "verifying" | "succeeded" | "failed";
+  status: "authorizing" | "verifying" | "testing" | "succeeded" | "failed";
   message: string;
   result: null | {
     account_email: string;
     root_name: string;
     root_folder_id: string;
-    direct_children_checked: number;
-    read_only: true;
+    direct_children_checked?: number;
+    read_only?: true;
+    synthetic_file_id?: string;
+    synthetic_file_name?: string;
+    trashed?: boolean;
+    write_scope_authorized?: true;
   };
 };
 

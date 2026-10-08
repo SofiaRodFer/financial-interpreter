@@ -17,11 +17,13 @@ from googleapiclient.discovery import build
 from ..secrets import SecretStore
 
 GOOGLE_DRIVE_METADATA_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.metadata.readonly"
+GOOGLE_DRIVE_FULL_SCOPE = "https://www.googleapis.com/auth/drive"
 GOOGLE_DRIVE_TEST_TOKEN_KEY = "google-drive-test-oauth-token"
+GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY = "google-drive-test-write-oauth-token"
 _FOLDER_ID = re.compile(r"^[A-Za-z0-9_-]{1,256}$")
 _DRIVE_FIELDS = (
     "id,name,mimeType,trashed,driveId,webViewLink,"
-    "capabilities(canListChildren)"
+    "capabilities(canListChildren,canAddChildren)"
 )
 _CHILD_FIELDS = (
     "nextPageToken,files(id,name,mimeType,size,modifiedTime,parents,webViewLink)"
@@ -133,7 +135,16 @@ class GoogleDriveOAuthProvider:
         *,
         allow_interactive: bool = True,
         force_interactive: bool = False,
+        scopes: list[str] | None = None,
+        token_key: str = GOOGLE_DRIVE_TEST_TOKEN_KEY,
+        client_factory: Callable[[Any], Any] | None = None,
     ) -> tuple[str, GoogleDriveReadOnlyClient]:
+        requested_scopes = scopes or [GOOGLE_DRIVE_METADATA_READONLY_SCOPE]
+        if not requested_scopes or any(
+            not scope.startswith("https://www.googleapis.com/auth/drive")
+            for scope in requested_scopes
+        ):
+            raise ValueError("O provedor OAuth aceita somente escopos da API Google Drive")
         path = Path(credentials_file).expanduser().resolve()
         if not path.is_file():
             raise DriveAuthorizationError(
@@ -143,19 +154,19 @@ class GoogleDriveOAuthProvider:
             cached_token = (
                 None
                 if force_interactive
-                else self.secrets.get(GOOGLE_DRIVE_TEST_TOKEN_KEY)
+                else self.secrets.get(token_key)
             )
             credentials: Credentials | None = None
             if cached_token:
                 try:
                     token_info = json.loads(cached_token)
                     credentials = self.credential_factory(
-                        token_info, scopes=[GOOGLE_DRIVE_METADATA_READONLY_SCOPE]
+                        token_info, scopes=requested_scopes
                     )
                 except (json.JSONDecodeError, TypeError, ValueError):
                     credentials = None
             if credentials is not None and not credentials.has_scopes(
-                [GOOGLE_DRIVE_METADATA_READONLY_SCOPE]
+                requested_scopes
             ):
                 credentials = None
             if credentials is not None and credentials.expired and credentials.refresh_token:
@@ -173,7 +184,7 @@ class GoogleDriveOAuthProvider:
                         "A conta de teste precisa ser reconectada antes de listar a pasta"
                     )
                 flow = self.flow_factory(
-                    str(path), scopes=[GOOGLE_DRIVE_METADATA_READONLY_SCOPE]
+                    str(path), scopes=requested_scopes
                 )
                 credentials = flow.run_local_server(
                     port=0,
@@ -187,7 +198,8 @@ class GoogleDriveOAuthProvider:
             drive = self.drive_builder(
                 "drive", "v3", credentials=credentials, cache_discovery=False
             )
-            return credentials.to_json(), GoogleDriveReadOnlyClient(drive)
+            factory = client_factory or GoogleDriveReadOnlyClient
+            return credentials.to_json(), factory(drive)
         except DriveAuthorizationError:
             raise
         except Exception as error:
@@ -232,8 +244,10 @@ def _safe_drive_error(error: Exception, fallback: str) -> DriveAccessError:
 
 
 __all__ = [
+    "GOOGLE_DRIVE_FULL_SCOPE",
     "GOOGLE_DRIVE_METADATA_READONLY_SCOPE",
     "GOOGLE_DRIVE_TEST_TOKEN_KEY",
+    "GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY",
     "DriveAccessError",
     "DriveAuthorizationError",
     "DriveReadOnlyPort",

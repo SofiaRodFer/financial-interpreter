@@ -6,14 +6,22 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
 from financial_interpreter.connectors.google_drive import (
+    GOOGLE_DRIVE_FULL_SCOPE,
     GOOGLE_DRIVE_METADATA_READONLY_SCOPE,
     GOOGLE_DRIVE_TEST_TOKEN_KEY,
+    GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY,
     GoogleDriveOAuthProvider,
     GoogleDriveReadOnlyClient,
     normalize_drive_folder_reference,
 )
 from financial_interpreter.infrastructure.database import DocumentsDatabase
+from financial_interpreter.modules.documents.drive_routes import (
+    create_drive_test_router,
+)
 from financial_interpreter.modules.documents.drive_test_service import DriveTestService
 from financial_interpreter.secrets import MemorySecretStore
 
@@ -75,11 +83,16 @@ class _FakeClient:
         email: str = "drive-test@example.com",
         *,
         can_list_children: bool = True,
+        can_add_children: bool = True,
     ) -> None:
         self.email = email
         self.can_list_children = can_list_children
+        self.can_add_children = can_add_children
         self.folder_ids: list[str] = []
         self.list_calls: list[tuple[str, str | None]] = []
+        self.created_synthetic: dict[str, Any] | None = None
+        self.trashed_synthetic = False
+        self.synthetic_files = self
 
     def account_identity(self) -> dict[str, str]:
         return {"email": self.email, "subject_id": "subject-1"}
@@ -91,7 +104,10 @@ class _FakeClient:
             "name": "Documentos de teste",
             "mimeType": "application/vnd.google-apps.folder",
             "trashed": False,
-            "capabilities": {"canListChildren": self.can_list_children},
+            "capabilities": {
+                "canListChildren": self.can_list_children,
+                "canAddChildren": self.can_add_children,
+            },
         }
 
     def list_children(self, folder_id: str, page_token: str | None = None) -> dict[str, Any]:
@@ -101,12 +117,38 @@ class _FakeClient:
             "nextPageToken": None,
         }
 
+    def create_test_artifact(self, folder_id: str, run_id: str) -> dict[str, Any]:
+        self.created_synthetic = {
+            "id": "synthetic-test-id",
+            "name": f"financial-interpreter-drive-test-{run_id}.pdf",
+            "parents": [folder_id],
+        }
+        return self.created_synthetic
+
+    def verify_test_artifact(self, folder_id: str, file_id: str, run_id: str) -> dict[str, Any]:
+        assert self.created_synthetic is not None
+        assert folder_id in self.created_synthetic["parents"]
+        assert file_id == self.created_synthetic["id"]
+        assert run_id in self.created_synthetic["name"]
+        return self.created_synthetic
+
+    def find_test_artifacts(self, folder_id: str, run_id: str) -> list[dict[str, Any]]:
+        if self.created_synthetic and folder_id in self.created_synthetic["parents"] and run_id in self.created_synthetic["name"]:
+            return [self.created_synthetic]
+        return []
+
+    def trash_test_artifact(self, folder_id: str, file_id: str, run_id: str) -> dict[str, Any]:
+        self.verify_test_artifact(folder_id, file_id, run_id)
+        self.trashed_synthetic = True
+        return {**self.created_synthetic, "trashed": True}
+
 
 class _FakeOAuth:
     def __init__(self, client: _FakeClient) -> None:
         self.client = client
         self.allow_interactive: list[bool] = []
         self.force_interactive: list[bool] = []
+        self.authorize_options: list[dict[str, Any]] = []
 
     def authorize(
         self,
@@ -114,9 +156,11 @@ class _FakeOAuth:
         *,
         allow_interactive: bool = True,
         force_interactive: bool = False,
+        **options: Any,
     ):
         self.allow_interactive.append(allow_interactive)
         self.force_interactive.append(force_interactive)
+        self.authorize_options.append(options)
         return '{"token":"synthetic"}', self.client
 
 
@@ -207,6 +251,43 @@ class GoogleDriveConnectorTests(unittest.TestCase):
             self.assertEqual(flow_instances[0].run_kwargs["access_type"], "offline")
             self.assertEqual(secrets.get(GOOGLE_DRIVE_TEST_TOKEN_KEY), "stale-token")
 
+    def test_oauth_uses_separate_full_drive_token_when_requested(self):
+        with TemporaryDirectory() as directory:
+            client_file = Path(directory) / "oauth-client.json"
+            client_file.write_text('{"installed":{"client_id":"synthetic"}}')
+            secrets = MemorySecretStore()
+            secrets.set(GOOGLE_DRIVE_TEST_TOKEN_KEY, "read-only-token")
+            scopes_seen: list[list[str]] = []
+
+            class Credentials:
+                valid = True
+                expired = False
+                refresh_token = None
+
+                def to_json(self) -> str:
+                    return '{"token":"write"}'
+
+            class Flow:
+                def run_local_server(self, **_kwargs: Any) -> Credentials:
+                    return Credentials()
+
+            provider = GoogleDriveOAuthProvider(
+                secrets,
+                flow_factory=lambda _path, *, scopes: (scopes_seen.append(scopes) or Flow()),
+                drive_builder=lambda *_args, **_kwargs: _Drive(),
+            )
+            token, _client = provider.authorize(
+                client_file,
+                scopes=[GOOGLE_DRIVE_FULL_SCOPE],
+                token_key=GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY,
+                force_interactive=True,
+            )
+
+            self.assertEqual(scopes_seen, [[GOOGLE_DRIVE_FULL_SCOPE]])
+            self.assertEqual(token, '{"token":"write"}')
+            self.assertEqual(secrets.get(GOOGLE_DRIVE_TEST_TOKEN_KEY), "read-only-token")
+            self.assertIsNone(secrets.get(GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY))
+
 
 class DriveTestServiceTests(unittest.TestCase):
     def _service(
@@ -273,6 +354,61 @@ class DriveTestServiceTests(unittest.TestCase):
             self.assertEqual(client.folder_ids[-1], "test-root")
             self.assertEqual(oauth.allow_interactive, [True, False])
             self.assertEqual(oauth.force_interactive, [True, False])
+
+    def test_synthetic_file_test_creates_verifies_and_trashes_in_fixed_root(self):
+        with TemporaryDirectory() as directory:
+            client = _FakeClient()
+            service, _database, secrets, oauth = self._service(directory, client)
+            connect = service.start_connection(
+                expected_email="drive-test@example.com",
+                folder_reference="test-root",
+                expected_revision=0,
+            )
+            self.assertEqual(self._wait(service, connect["operation_id"])["status"], "succeeded")
+
+            operation = service.start_synthetic_file_test(
+                expected_revision=service.status()["revision"],
+                confirm_write_scope=True,
+                confirm_synthetic_file=True,
+            )
+            attempt = self._wait(service, operation["operation_id"])
+
+            self.assertEqual(attempt["status"], "succeeded")
+            self.assertTrue(attempt["result"]["trashed"])
+            self.assertEqual(client.created_synthetic["parents"], ["test-root"])
+            self.assertTrue(client.trashed_synthetic)
+            self.assertEqual(oauth.authorize_options[-1]["scopes"], [GOOGLE_DRIVE_FULL_SCOPE])
+            self.assertEqual(oauth.authorize_options[-1]["token_key"], GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY)
+            self.assertEqual(secrets.get(GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY), '{"token":"synthetic"}')
+
+    def test_synthetic_file_test_requires_confirmations_and_folder_write_capability(self):
+        with TemporaryDirectory() as directory:
+            client = _FakeClient(can_add_children=False)
+            service, _database, secrets, _oauth = self._service(directory, client)
+            with self.assertRaisesRegex(ValueError, "Confirme"):
+                service.start_synthetic_file_test(
+                    expected_revision=0,
+                    confirm_write_scope=True,
+                    confirm_synthetic_file=False,
+                )
+            self.assertIsNone(client.created_synthetic)
+
+            connect = service.start_connection(
+                expected_email="drive-test@example.com",
+                folder_reference="test-root",
+                expected_revision=0,
+            )
+            self.assertEqual(self._wait(service, connect["operation_id"])["status"], "succeeded")
+            operation = service.start_synthetic_file_test(
+                expected_revision=service.status()["revision"],
+                confirm_write_scope=True,
+                confirm_synthetic_file=True,
+            )
+            attempt = self._wait(service, operation["operation_id"])
+            self.assertEqual(attempt["status"], "failed")
+            self.assertIn("não pode adicionar", attempt["message"])
+            self.assertIsNone(client.created_synthetic)
+            self.assertIsNone(secrets.get(GOOGLE_DRIVE_TEST_WRITE_TOKEN_KEY))
 
     def test_mismatched_google_account_never_stores_token_or_connection(self):
         with TemporaryDirectory() as directory:
@@ -346,6 +482,43 @@ class DriveTestServiceTests(unittest.TestCase):
                     folder_reference="test-root",
                     expected_revision=1,
                 )
+
+
+class DriveTestRouteTests(unittest.TestCase):
+    def test_synthetic_file_route_checks_same_origin_and_sets_no_store(self):
+        calls: list[dict[str, Any]] = []
+
+        class Service:
+            def start_synthetic_file_test(self, **kwargs: Any) -> dict[str, str]:
+                calls.append(kwargs)
+                return {"operation_id": "synthetic-operation", "status": "authorizing"}
+
+        app = FastAPI()
+        app.include_router(create_drive_test_router(Service()))
+        client = TestClient(app)
+        payload = {
+            "expected_revision": 2,
+            "confirm_write_scope": True,
+            "confirm_synthetic_file": True,
+        }
+
+        denied = client.post(
+            "/api/documents/drive-test/synthetic-file-test",
+            json=payload,
+            headers={"origin": "https://attacker.example"},
+        )
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(calls, [])
+
+        allowed = client.post(
+            "/api/documents/drive-test/synthetic-file-test",
+            json=payload,
+            headers={"origin": "http://testserver"},
+        )
+        self.assertEqual(allowed.status_code, 202)
+        self.assertEqual(allowed.headers["cache-control"], "no-store")
+        self.assertTrue(calls[0]["confirm_write_scope"])
+        self.assertTrue(calls[0]["confirm_synthetic_file"])
 
 
 if __name__ == "__main__":
