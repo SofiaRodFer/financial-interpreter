@@ -16,6 +16,7 @@ from ...connectors.extraction.labeled_text import (
     validate_label_profile,
 )
 from ...infrastructure.database import DocumentsDatabase
+from ...infrastructure.sqlite_document_targets import SQLiteDocumentTargetRepository
 from .rule_engine import (
     canonical_json,
     content_hash,
@@ -25,28 +26,28 @@ from .rule_engine import (
     validate_rule,
 )
 from .service import DocumentFileUnavailable, DocumentNotFound
-
-
-class RulesSchemaUnavailable(RuntimeError):
-    """As tabelas de contas e regras ainda não foram inicializadas."""
-
-
-class RuleNotFound(LookupError):
-    """Conta, assunto ou regra não encontrada."""
-
-
-class RuleRevisionConflict(RuntimeError):
-    """O rascunho mudou desde que a tela foi aberta."""
-
-
-class RuleTestConflict(RuntimeError):
-    """O teste não corresponde mais ao rascunho/extratores atuais."""
+from .target_errors import (
+    RuleNotFound,
+    RuleRevisionConflict,
+    RulesSchemaUnavailable,
+    RuleTestConflict,
+)
+from .targets import DocumentTargetRepository, DocumentTargetService
 
 
 class RuleService:
-    def __init__(self, database: DocumentsDatabase, document_service: Any | None = None) -> None:
+    def __init__(
+        self,
+        database: DocumentsDatabase,
+        document_service: Any | None = None,
+        *,
+        target_repository: DocumentTargetRepository | None = None,
+    ) -> None:
         self.database = database
         self.document_service = document_service
+        self.targets = DocumentTargetService(
+            target_repository or SQLiteDocumentTargetRepository(database)
+        )
 
     def is_ready(self) -> bool:
         if not self.database.path.is_file():
@@ -69,53 +70,15 @@ class RuleService:
             )
 
     def list_targets(self, kind: str) -> list[dict[str, Any]]:
-        with closing(self.database.connect()) as connection:
-            self._require_schema(connection)
-            rows = connection.execute(
-                """SELECT t.id,t.target_kind,t.name,t.category,t.active,t.revision,
-                          d.folder_label,d.version AS destination_version,d.period_layout
-                   FROM document_targets t
-                   LEFT JOIN document_target_destinations d
-                     ON d.target_id=t.id AND d.is_current=1
-                   WHERE t.target_kind=? ORDER BY t.active DESC,t.name COLLATE NOCASE,t.id""",
-                (kind,),
-            ).fetchall()
-        return [self._target_json(row) for row in rows]
+        return self.targets.list_targets(kind)
 
     def create_target(
         self, kind: str, name: str, folder_label: str, category: str,
         allow_shared_destination: bool = False,
     ) -> dict[str, Any]:
-        self._validate_target(kind, name, folder_label, category)
-        now = _now()
-        target_id = str(uuid4())
-        with closing(self.database.connect()) as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            try:
-                self._require_schema(connection)
-                self._check_destination_collision(
-                    connection, category, folder_label.strip(), allow_shared_destination
-                )
-                connection.execute(
-                    """INSERT INTO document_targets
-                       (id,target_kind,name,category,active,revision,created_at,updated_at)
-                       VALUES(?,?,?,?,1,1,?,?)""",
-                    (target_id, kind, name.strip(), category, now, now),
-                )
-                connection.execute(
-                    """INSERT INTO document_target_destinations
-                       (id,target_id,version,folder_label,period_layout,is_current,created_at)
-                       VALUES(?,?,1,?,'YYYY/MM',1,?)""",
-                    (str(uuid4()), target_id, folder_label.strip(), now),
-                )
-                connection.commit()
-            except sqlite3.IntegrityError as error:
-                connection.rollback()
-                raise ValueError("Já existe um cadastro com esse nome") from error
-            except Exception:
-                connection.rollback()
-                raise
-        return next(item for item in self.list_targets(kind) if item["id"] == target_id)
+        return self.targets.create_target(
+            kind, name, folder_label, category, allow_shared_destination
+        )
 
     def update_target(
         self,
@@ -129,58 +92,16 @@ class RuleService:
         active: bool,
         allow_shared_destination: bool = False,
     ) -> dict[str, Any]:
-        self._validate_target(kind, name, folder_label, category)
-        now = _now()
-        with closing(self.database.connect()) as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            try:
-                self._require_schema(connection)
-                row = connection.execute(
-                    """SELECT t.revision,t.category,d.version,d.folder_label FROM document_targets t
-                       LEFT JOIN document_target_destinations d
-                         ON d.target_id=t.id AND d.is_current=1
-                       WHERE t.id=? AND t.target_kind=?""",
-                    (target_id, kind),
-                ).fetchone()
-                if row is None:
-                    raise RuleNotFound(target_id)
-                current_revision = int(row["revision"])
-                if current_revision != expected_revision:
-                    raise RuleRevisionConflict(
-                        f"A revisão atual é {current_revision}; recarregue o cadastro antes de salvar."
-                    )
-                old_folder = str(row["folder_label"] or "")
-                if old_folder != folder_label.strip() or str(row["category"]) != category:
-                    self._check_destination_collision(
-                        connection, category, folder_label.strip(), allow_shared_destination,
-                        except_target_id=target_id,
-                    )
-                    connection.execute(
-                        "UPDATE document_target_destinations SET is_current=0 WHERE target_id=? AND is_current=1",
-                        (target_id,),
-                    )
-                    connection.execute(
-                        """INSERT INTO document_target_destinations
-                           (id,target_id,version,folder_label,period_layout,is_current,created_at)
-                           VALUES(?,?,?,?,'YYYY/MM',1,?)""",
-                        (
-                            str(uuid4()), target_id, int(row["version"] or 0) + 1,
-                            folder_label.strip(), now,
-                        ),
-                    )
-                connection.execute(
-                    """UPDATE document_targets SET name=?,category=?,active=?,revision=revision+1,
-                       updated_at=? WHERE id=?""",
-                    (name.strip(), category, 1 if active else 0, now, target_id),
-                )
-                connection.commit()
-            except sqlite3.IntegrityError as error:
-                connection.rollback()
-                raise ValueError("Já existe um cadastro com esse nome") from error
-            except Exception:
-                connection.rollback()
-                raise
-        return next(item for item in self.list_targets(kind) if item["id"] == target_id)
+        return self.targets.update_target(
+            target_id,
+            kind=kind,
+            expected_revision=expected_revision,
+            name=name,
+            folder_label=folder_label,
+            category=category,
+            active=active,
+            allow_shared_destination=allow_shared_destination,
+        )
 
     def get_label_profile(self, target_id: str) -> dict[str, Any]:
         with closing(self.database.connect()) as connection:
@@ -953,18 +874,6 @@ class RuleService:
         return warnings
 
     @staticmethod
-    def _target_json(row: sqlite3.Row) -> dict[str, Any]:
-        return {
-            "id": row["id"], "kind": row["target_kind"], "name": row["name"],
-            "category": row["category"], "active": bool(row["active"]),
-            "revision": int(row["revision"]), "folder_label": row["folder_label"],
-            "destination_version": row["destination_version"],
-            "period_layout": row["period_layout"],
-            "destination_sample": ["Documentos", row["category"], row["folder_label"], "AAAA", "MM"],
-            "drive_configured": False,
-        }
-
-    @staticmethod
     def _rule_summary(row: sqlite3.Row) -> dict[str, Any]:
         draft = json.loads(row["draft_json"]) if row["draft_json"] else None
         published = json.loads(row["published_json"]) if row["published_json"] else None
@@ -976,43 +885,6 @@ class RuleService:
             "last_test_at": row["last_test_at"] if "last_test_at" in row.keys() else None,
             "automatic_archive": False,
         }
-
-    @staticmethod
-    def _validate_target(kind: str, name: str, folder_label: str, category: str) -> None:
-        if kind not in {"account", "subject"}:
-            raise ValueError("Tipo de cadastro inválido")
-        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 120:
-            raise ValueError("O nome deve ter de 1 a 120 caracteres")
-        if not isinstance(folder_label, str) or not 1 <= len(folder_label.strip()) <= 120:
-            raise ValueError("Informe um nome lógico de pasta de 1 a 120 caracteres")
-        if any(char in folder_label for char in ("/", "\\", "\x00")) or folder_label.strip() in {".", ".."}:
-            raise ValueError("O nome lógico de pasta deve ser um único componente")
-        if kind == "account" and category != "Contas":
-            raise ValueError("Conta recorrente usa a categoria Contas")
-        if kind == "subject" and category not in {"Notas fiscais", "Outros"}:
-            raise ValueError("Assunto avulso usa Notas fiscais ou Outros")
-
-    @staticmethod
-    def _check_destination_collision(
-        connection: sqlite3.Connection,
-        category: str,
-        folder_label: str,
-        allow_shared: bool,
-        *,
-        except_target_id: str | None = None,
-    ) -> None:
-        query = """SELECT 1 FROM document_targets t
-                   JOIN document_target_destinations d ON d.target_id=t.id AND d.is_current=1
-                   WHERE t.category=? AND d.folder_label=? COLLATE NOCASE"""
-        parameters: tuple[object, ...] = (category, folder_label)
-        if except_target_id is not None:
-            query += " AND t.id<>?"
-            parameters += (except_target_id,)
-        if connection.execute(query, parameters).fetchone() and not allow_shared:
-            raise ValueError(
-                "Outra conta ou assunto usa essa pasta. Confirme explicitamente o compartilhamento para continuar."
-            )
-
 
 def _source_fingerprint(documents: dict[str, dict[str, Any]]) -> str:
     sources = [

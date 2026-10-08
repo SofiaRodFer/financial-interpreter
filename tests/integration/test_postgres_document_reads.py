@@ -13,8 +13,16 @@ from financial_interpreter.infrastructure.postgres.document_reads import (
     PostgresDocumentReadRepository,
     PostgresDocumentRepository,
 )
+from financial_interpreter.infrastructure.postgres.document_targets import (
+    PostgresDocumentTargetRepository,
+)
 from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
 from financial_interpreter.modules.documents.errors import DocumentRevisionConflict
+from financial_interpreter.modules.documents.target_errors import (
+    RuleNotFound,
+    RuleRevisionConflict,
+)
+from financial_interpreter.modules.documents.targets import DocumentTargetService
 
 pytestmark = pytest.mark.integration
 
@@ -203,6 +211,114 @@ def test_document_classification_uses_revision_conflict_and_human_approval():
             ).fetchone()[0]
             == 0
         )
+
+
+def test_document_target_service_uses_owner_scoped_versioned_postgres_repository():
+    database = _documents_database()
+    owner_id, other_owner_id = uuid4(), uuid4()
+    service = DocumentTargetService(
+        PostgresDocumentTargetRepository(database, owner_id)
+    )
+    other_owner_service = DocumentTargetService(
+        PostgresDocumentTargetRepository(database, other_owner_id)
+    )
+    created_ids: list[tuple[object, str]] = []
+    try:
+        target = service.create_target(
+            "account", "Energia sintética", "Energia sintética", "Contas"
+        )
+        created_ids.append((owner_id, target["id"]))
+        other_owner_target = other_owner_service.create_target(
+            "account", "Energia sintética", "Energia sintética", "Contas"
+        )
+        created_ids.append((other_owner_id, other_owner_target["id"]))
+
+        assert target["revision"] == 1
+        assert target["destination_version"] == 1
+        assert target["destination_sample"] == [
+            "Documentos",
+            "Contas",
+            "Energia sintética",
+            "AAAA",
+            "MM",
+        ]
+        assert [item["id"] for item in service.list_targets("account")] == [
+            target["id"]
+        ]
+        assert [item["id"] for item in other_owner_service.list_targets("account")] == [
+            other_owner_target["id"]
+        ]
+
+        with pytest.raises(ValueError, match="compartilhamento"):
+            service.create_target(
+                "account", "Energia alternativa", "ENERGIA SINTÉTICA", "Contas"
+            )
+        shared = service.create_target(
+            "account",
+            "Energia alternativa",
+            "ENERGIA SINTÉTICA",
+            "Contas",
+            allow_shared_destination=True,
+        )
+        created_ids.append((owner_id, shared["id"]))
+
+        updated = service.update_target(
+            target["id"],
+            kind="account",
+            expected_revision=1,
+            name="Energia · Apartamento",
+            folder_label="Energia apartamento",
+            category="Contas",
+            active=True,
+        )
+        assert updated["revision"] == 2
+        assert updated["destination_version"] == 2
+        assert updated["folder_label"] == "Energia apartamento"
+        with database.owner_transaction(owner_id) as connection:
+            versions = connection.execute(
+                """SELECT version,folder_label,is_current
+                   FROM docstore.document_target_destinations
+                   WHERE owner_id=%s AND target_id=%s ORDER BY version""",
+                (owner_id, target["id"]),
+            ).fetchall()
+        assert versions == [
+            (1, "Energia sintética", False),
+            (2, "Energia apartamento", True),
+        ]
+
+        with pytest.raises(RuleRevisionConflict):
+            service.update_target(
+                target["id"],
+                kind="account",
+                expected_revision=1,
+                name="Energia antiga",
+                folder_label="Energia antiga",
+                category="Contas",
+                active=True,
+            )
+        with pytest.raises(RuleNotFound):
+            other_owner_service.update_target(
+                target["id"],
+                kind="account",
+                expected_revision=2,
+                name="Acesso cruzado",
+                folder_label="Acesso cruzado",
+                category="Contas",
+                active=True,
+            )
+        assert service.list_targets("account")[0]["revision"] == 2
+    finally:
+        for owner, target_id in created_ids:
+            with database.owner_transaction(owner) as connection:
+                connection.execute(
+                    """DELETE FROM docstore.document_target_destinations
+                       WHERE owner_id=%s AND target_id=%s""",
+                    (owner, target_id),
+                )
+                connection.execute(
+                    "DELETE FROM docstore.document_targets WHERE owner_id=%s AND id=%s",
+                    (owner, target_id),
+                )
 
 
 def _synthetic_upload() -> tuple[StoredBlob, ExtractionResult]:
