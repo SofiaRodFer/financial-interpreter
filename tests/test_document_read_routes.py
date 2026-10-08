@@ -56,3 +56,20 @@ def test_document_status_only_enables_mounted_write_capabilities(
     assert response.status_code == 200
     assert response.json()["classification_enabled"] is classification_enabled
     assert response.json()["grouping_ready"] is grouping_enabled
+
+
+def test_document_status_reports_mounted_drive_move_capability():
+    app = FastAPI()
+    app.include_router(
+        create_document_read_router(
+            _Factory(),
+            lambda _: AuthenticatedPrincipal(owner_id=UUID(int=1)),
+            drive_move_enabled=True,
+        )
+    )
+
+    with TestClient(app) as client:
+        response = client.get("/api/documents/status")
+
+    assert response.status_code == 200
+    assert response.json()["drive_move_enabled"] is True

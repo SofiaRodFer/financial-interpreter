@@ -11,6 +11,8 @@ import type {
   RuleTestResult,
   DocumentItem,
   DocumentStatus,
+  DriveMoveApprovalResult,
+  DriveMovePlanPreview,
   LabelProfile,
   LabelProfileFields,
   LabelProfileSummary,
@@ -121,6 +123,18 @@ export const documentsApi = {
       body: JSON.stringify(payload),
     }),
   driveTestChildren: (pageToken?: string | null) => request<DriveTestChildren>(`/api/documents/drive-test/children${pageToken ? `?page_token=${encodeURIComponent(pageToken)}` : ""}`),
+  createDriveMovePreview: (documentId: string, expectedRevision: number) =>
+    request<DriveMovePlanPreview>(`/api/documents/${encodeURIComponent(documentId)}/drive-move-plan/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expected_revision: expectedRevision }),
+    }),
+  approveDriveMovePlan: (preview: DriveMovePlanPreview) =>
+    request<DriveMoveApprovalResult>(`/api/documents/drive-move-plans/${encodeURIComponent(preview.plan_id)}/${encodeURIComponent(preview.plan_item_id)}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ plan_hash: preview.plan_hash }),
+    }),
 };
 
 export const rulesApi = {

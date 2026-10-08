@@ -160,7 +160,32 @@ export type DocumentStatus = {
   rule_execution_enabled?: boolean;
   label_profiles_enabled?: boolean;
   drive_test_enabled?: boolean;
+  drive_move_enabled?: boolean;
   message: string;
+};
+
+export type DriveMovePlanPreview = {
+  plan_id: string;
+  plan_item_id: string;
+  plan_hash: string;
+  document_id: string;
+  document_revision: number;
+  document_name: string;
+  source_folder_id: string;
+  source_folder_name: string;
+  category: DocumentCategory;
+  target_name: string;
+  period: string;
+  target_path: string[];
+  expires_at: string;
+};
+
+export type DriveMoveApprovalResult = {
+  job_id: string;
+  status: string;
+  created: boolean;
+  plan_id: string;
+  plan_item_id: string;
 };
 
 export type DriveTestStatus = {

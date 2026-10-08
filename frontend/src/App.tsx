@@ -4,6 +4,7 @@ import styled from "styled-components";
 import { documentsApi } from "./api";
 import BillPaymentLinks from "./BillPaymentLinks";
 import DrivePage from "./DrivePage";
+import DriveMovePlanPanel from "./DriveMovePlanPanel";
 import RulesPage from "./RulesPage";
 import TargetsPage from "./TargetsPage";
 import type {
@@ -509,6 +510,12 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
                     <strong>{destination(draft, targets).join(" / ")}</strong>
                     <small>Competência de contas usa o mês indicado na fatura; o nome da pasta ainda não foi conectado ao Drive.</small>
                   </div>
+
+                  <DriveMovePlanPanel
+                    document={selected}
+                    enabled={status.drive_move_enabled === true}
+                    classificationDirty={Boolean(draftDirty)}
+                  />
 
                   <div className="form-actions full-field">
                     <span className="local-only">● {classificationEnabled ? (isHosted ? "Classificação hospedada" : "Salvo somente neste Mac") : "Somente leitura"}</span>

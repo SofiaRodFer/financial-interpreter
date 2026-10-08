@@ -370,6 +370,7 @@ def create_app(
     if (
         document_group_service_factory is not None
         or document_classification_service_factory is not None
+        or drive_move_plan_service_factory is not None
     ) and document_read_service_factory is None:
         raise RuntimeError(
             "Document write services require the request-scoped document read service"
@@ -1643,6 +1644,7 @@ def create_app(
                     document_classification_service_factory is not None
                 ),
                 grouping_enabled=document_group_service_factory is not None,
+                drive_move_enabled=drive_move_plan_service_factory is not None,
             )
         )
     if document_classification_service_factory is not None:

@@ -18,6 +18,7 @@ def create_document_read_router(
     *,
     classification_enabled: bool = False,
     grouping_enabled: bool = False,
+    drive_move_enabled: bool = False,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/documents", tags=["document-reads"])
 
@@ -64,6 +65,7 @@ def create_document_read_router(
             "rule_execution_enabled": False,
             "label_profiles_enabled": False,
             "drive_test_enabled": False,
+            "drive_move_enabled": drive_move_enabled,
             "message": "Acervo hospedado disponível para consulta e revisão de classificação"
             if ready
             else "O schema documental hospedado não está disponível",

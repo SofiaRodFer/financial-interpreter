@@ -178,12 +178,16 @@ class WebApplicationTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 RuntimeError, "requires authenticated middleware"
             ):
-                create_app(drive_move_plan_service_factory=object())
+                create_app(
+                    document_read_service_factory=object(),
+                    drive_move_plan_service_factory=object(),
+                )
             with self.assertRaisesRegex(
                 RuntimeError, "also require request-scoped financial services"
             ):
                 create_app(
                     auth_verifier=object(),
+                    document_read_service_factory=object(),
                     drive_move_plan_service_factory=object(),
                 )
 
