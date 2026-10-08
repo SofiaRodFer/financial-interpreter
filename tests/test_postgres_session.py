@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import psycopg
 import pytest
 
-from financial_interpreter.infrastructure.postgres.session import PostgresDatabase
+from financial_interpreter.infrastructure.postgres.session import (
+    PostgresConnectionError,
+    PostgresDatabase,
+)
 
-VALID_DSN = "postgresql://runtime:synthetic-secret@db.example.test:5432/app?sslmode=verify-full"
+VALID_DSN = (
+    "postgresql://runtime:synthetic-secret@db.example.test:5432/app?sslmode=verify-full"
+)
 
 
 def test_connection_string_is_redacted_from_repr():
@@ -42,7 +48,25 @@ def test_connection_string_requires_username_and_password(connection_string: str
 def test_invalid_owner_is_rejected_before_connecting():
     database = PostgresDatabase(VALID_DSN)
 
-    with pytest.raises(ValueError, match="valid UUID"), database.owner_transaction(
-        "not-a-uuid"
+    with (
+        pytest.raises(ValueError, match="valid UUID"),
+        database.owner_transaction("not-a-uuid"),
     ):
         pytest.fail("An invalid owner must be rejected before opening a connection")
+
+
+def test_connection_errors_do_not_expose_connection_details(monkeypatch):
+    database = PostgresDatabase(VALID_DSN)
+    monkeypatch.setattr(
+        psycopg,
+        "connect",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            psycopg.OperationalError("synthetic-secret provider error")
+        ),
+    )
+
+    with pytest.raises(PostgresConnectionError) as error:
+        with database.owner_transaction("a0a1a2a3-a4a5-46a7-88a9-000000000001"):
+            pytest.fail("A mocked connection failure must be raised before the scope")
+
+    assert "synthetic-secret" not in str(error.value)

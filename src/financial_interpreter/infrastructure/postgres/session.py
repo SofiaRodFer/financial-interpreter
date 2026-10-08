@@ -12,6 +12,10 @@ if TYPE_CHECKING:
     from psycopg import Connection
 
 
+class PostgresConnectionError(RuntimeError):
+    """Connection failure without a DSN, password, or provider detail."""
+
+
 class PostgresDatabase:
     """Open tenant-scoped transactions for a separately authenticated runtime.
 
@@ -69,16 +73,23 @@ class PostgresDatabase:
             raise ValueError("owner_id must be a valid UUID") from None
 
         try:
-            from psycopg import connect
+            import psycopg
         except ImportError as exc:  # pragma: no cover - depends on installation extra
             raise RuntimeError(
                 "PostgreSQL support is optional; install financial-interpreter[postgres]"
             ) from exc
 
-        with connect(
-            self.__connection_string,
-            connect_timeout=self.__connect_timeout,
-        ) as connection:
+        try:
+            connection = psycopg.connect(
+                self.__connection_string,
+                connect_timeout=self.__connect_timeout,
+            )
+        except psycopg.Error:
+            raise PostgresConnectionError(
+                "PostgreSQL connection failed; connection details were redacted"
+            ) from None
+
+        with connection:
             connection.execute("SET LOCAL ROLE fi_app")
             connection.execute(
                 "SELECT set_config('app.owner_id', %s, true)",
