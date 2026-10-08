@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from urllib.parse import quote, urlsplit
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -64,9 +65,16 @@ class BillPaymentGroupUnlink(_StrictModel):
 
 
 def create_documents_router(
-    service: DocumentService, rules_service: RuleService | None = None
+    service: DocumentService,
+    rules_service: RuleService | None = None,
+    *,
+    local_runtime_guard: Callable[[], None] | None = None,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/documents", tags=["documents"])
+    router = APIRouter(
+        prefix="/api/documents",
+        tags=["documents"],
+        dependencies=_local_runtime_dependencies(local_runtime_guard),
+    )
 
     def require_ready() -> None:
         if not service.is_ready():
@@ -324,6 +332,12 @@ def _require_same_origin(request: Request) -> None:
         raise HTTPException(
             status_code=403, detail="Origem da solicitação não autorizada"
         )
+
+
+def _local_runtime_dependencies(
+    local_runtime_guard: Callable[[], None] | None,
+) -> list[object]:
+    return [Depends(local_runtime_guard)] if local_runtime_guard is not None else []
 
 
 def _safe_upload_error(error: BlobStoreError) -> str:

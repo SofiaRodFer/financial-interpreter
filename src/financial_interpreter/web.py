@@ -356,11 +356,15 @@ def create_app(
         return principal
 
     def require_local_runtime(feature: str) -> None:
-        if finance_service_factory is not None:
+        if runtime_mode != "local" or finance_service_factory is not None:
             raise HTTPException(
                 status_code=503,
                 detail=f"{feature} ainda depende da configuração local do aplicativo",
             )
+
+    local_documents_runtime_guard = partial(
+        require_local_runtime, "O acervo documental local"
+    )
 
     store = store or TransactionStore(base_settings.database_path)
     if finance_service_factory is None and transaction_listing_service is None:
@@ -1536,9 +1540,25 @@ def create_app(
 
     # Montar por último preserva a ordem de introspecção das rotas antigas;
     # versões recentes do FastAPI mantêm APIRouter como um item composto.
-    app.include_router(create_rules_router(document_rules))
-    app.include_router(create_documents_router(document_service, document_rules))
-    app.include_router(create_drive_test_router(drive_test_service))
+    app.include_router(
+        create_rules_router(
+            document_rules,
+            local_runtime_guard=local_documents_runtime_guard,
+        )
+    )
+    app.include_router(
+        create_documents_router(
+            document_service,
+            document_rules,
+            local_runtime_guard=local_documents_runtime_guard,
+        )
+    )
+    app.include_router(
+        create_drive_test_router(
+            drive_test_service,
+            local_runtime_guard=local_documents_runtime_guard,
+        )
+    )
 
     return app
 

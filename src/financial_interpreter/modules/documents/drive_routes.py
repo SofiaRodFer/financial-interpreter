@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
@@ -19,7 +21,7 @@ else:
 
 from ...connectors.google_drive import DriveAccessError, DriveAuthorizationError
 from .drive_test_service import DriveTestConflict, DriveTestNotReady, DriveTestService
-from .routes import _require_same_origin
+from .routes import _local_runtime_dependencies, _require_same_origin
 
 
 class DriveTestConnectionRequest(_StrictModel):
@@ -29,8 +31,16 @@ class DriveTestConnectionRequest(_StrictModel):
     confirm_account_scope: bool
 
 
-def create_drive_test_router(service: DriveTestService) -> APIRouter:
-    router = APIRouter(prefix="/api/documents/drive-test", tags=["google-drive-test"])
+def create_drive_test_router(
+    service: DriveTestService,
+    *,
+    local_runtime_guard: Callable[[], None] | None = None,
+) -> APIRouter:
+    router = APIRouter(
+        prefix="/api/documents/drive-test",
+        tags=["google-drive-test"],
+        dependencies=_local_runtime_dependencies(local_runtime_guard),
+    )
 
     @router.get("/status")
     def drive_test_status():

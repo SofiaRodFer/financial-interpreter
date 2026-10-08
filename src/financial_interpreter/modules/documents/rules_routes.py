@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
@@ -18,7 +20,7 @@ else:
         model_config = ConfigDict(extra="forbid")
 
 
-from .routes import _require_same_origin
+from .routes import _local_runtime_dependencies, _require_same_origin
 from .rules_service import (
     RuleNotFound,
     RuleRevisionConflict,
@@ -84,8 +86,16 @@ class LabelProfileActivationRequest(_StrictModel):
     enabled: bool
 
 
-def create_rules_router(service: RuleService) -> APIRouter:
-    router = APIRouter(prefix="/api/documents", tags=["document-rules"])
+def create_rules_router(
+    service: RuleService,
+    *,
+    local_runtime_guard: Callable[[], None] | None = None,
+) -> APIRouter:
+    router = APIRouter(
+        prefix="/api/documents",
+        tags=["document-rules"],
+        dependencies=_local_runtime_dependencies(local_runtime_guard),
+    )
 
     def require_ready() -> None:
         if not service.is_ready():

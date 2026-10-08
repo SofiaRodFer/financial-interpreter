@@ -13,6 +13,7 @@ from unittest.mock import patch
 from uuid import UUID
 
 from fastapi import HTTPException, UploadFile
+from fastapi.testclient import TestClient
 
 from financial_interpreter.bradesco import BradescoPDFParser
 from financial_interpreter.config import Settings
@@ -92,6 +93,48 @@ class WebApplicationTests(unittest.TestCase):
                 if asyncio.iscoroutine(result):
                     asyncio.run(result)
             self.assertEqual(raised.exception.status_code, 503)
+
+    def test_request_scoped_factory_disables_local_document_routers(self):
+        class Verifier:
+            def verify(self, _token):
+                return AuthenticatedPrincipal(
+                    owner_id=UUID("a0a1a2a3-a4a5-46a7-88a9-000000000001")
+                )
+
+        class DocumentsMustNotBeRead:
+            def is_ready(self):
+                raise AssertionError("scoped mode must not inspect local documents")
+
+        class DriveMustNotBeRead:
+            def status(self):
+                raise AssertionError("scoped mode must not inspect local Drive state")
+
+        with TemporaryDirectory() as directory:
+            settings = Settings(
+                database_path=Path(directory) / "finance.sqlite3",
+                documents_database_path=Path(directory) / "documents.sqlite3",
+            )
+            with patch("financial_interpreter.web.Settings.from_env", return_value=settings):
+                app = create_app(
+                    secret_store=MemorySecretStore(),
+                    auth_verifier=Verifier(),
+                    finance_service_factory=object(),
+                    document_service=DocumentsMustNotBeRead(),
+                    drive_test_service=DriveMustNotBeRead(),
+                )
+
+        with TestClient(app) as client:
+            for path in (
+                "/api/documents/status",
+                "/api/documents/configuration/status",
+                "/api/documents/drive-test/status",
+            ):
+                with self.subTest(path=path):
+                    response = client.get(
+                        path,
+                        headers={"Authorization": "Bearer synthetic-test-token"},
+                    )
+                    self.assertEqual(response.status_code, 503)
 
     def test_transaction_listing_composes_service_from_authenticated_owner(self):
         class EmptyListingService:
