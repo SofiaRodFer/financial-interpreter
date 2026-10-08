@@ -60,6 +60,7 @@ def ensure(kind, compartment, name, *create_args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--micro", action="store_true", help="Use a separate Always Free AMD 1 GB VM")
     parser.add_argument("--ocpus", type=int, choices=(1, 2), default=2)
     args = parser.parse_args()
     tenancy = os.environ["OCI_TENANCY"]
@@ -72,27 +73,33 @@ def main():
     ads = cli("iam", "availability-domain", "list", "--compartment-id", tenancy)
     ad = ads[0]["name"]
     volume_gb = 0
-    arm = []
+    instances = []
+    shape = "VM.Standard.E2.1.Micro" if args.micro else "VM.Standard.A1.Flex"
     for compartment in compartments:
         volumes = cli("bv", "volume", "list", "--compartment-id", compartment, "--all")
         for zone in ads:
             volumes += cli("bv", "boot-volume", "list", "--compartment-id", compartment,
                            "--availability-domain", zone["name"], "--all")
         volume_gb += sum(x["size-in-gbs"] for x in volumes if x["lifecycle-state"] != "TERMINATED")
-        arm += [x for x in cli("compute", "instance", "list", "--compartment-id", compartment, "--all")
-                if x["shape"] == "VM.Standard.A1.Flex" and x["lifecycle-state"] != "TERMINATED"]
-    existing = [x for x in arm if x.get("freeform-tags", {}).get("managed-by") == NAME]
+        instances += [x for x in cli("compute", "instance", "list", "--compartment-id", compartment, "--all")
+                if x["lifecycle-state"] != "TERMINATED"]
+    existing = [x for x in instances if x.get("freeform-tags", {}).get("managed-by") == NAME]
     if len(existing) > 1:
         raise RuntimeError("Multiple project instances; review quota before provisioning")
-    if existing and (existing[0]["shape-config"]["ocpus"] != args.ocpus
+    if existing and existing[0]["shape"] != shape:
+        raise RuntimeError("Existing instance shape differs; no implicit replacement")
+    if existing and not args.micro and (existing[0]["shape-config"]["ocpus"] != args.ocpus
                      or existing[0]["shape-config"]["memory-in-gbs"] != args.ocpus * 6):
         raise RuntimeError("Existing instance shape differs; no implicit resize")
-    if arm and len(existing) != len(arm):
+    same_shape = [x for x in instances if x["shape"] == shape]
+    if args.micro and len(same_shape) + (0 if existing else 1) > 2:
+        raise RuntimeError("Would exceed two Always Free AMD instances")
+    if not args.micro and same_shape and len(existing) != len(same_shape):
         raise RuntimeError("A1 quota already used by another application; stop without provisioning")
     if volume_gb + (0 if existing else 50) > 200:
         raise RuntimeError("Would exceed Always Free storage")
-    print(json.dumps({"region": REGION, "shape": "VM.Standard.A1.Flex", "ocpus": args.ocpus,
-                      "memory_gb": args.ocpus * 6, "boot_gb": 50, "existing_volume_gb": volume_gb,
+    print(json.dumps({"region": REGION, "shape": shape, "ocpus": 0.125 if args.micro else args.ocpus,
+                      "memory_gb": 1 if args.micro else args.ocpus * 6, "boot_gb": 50, "existing_volume_gb": volume_gb,
                       "public_ingress": False, "apply": args.apply}))
     if not args.apply:
         return
@@ -155,7 +162,11 @@ def main():
                 "--freeform-tags", json.dumps(TAG))
     images = cli("compute", "image", "list", "--compartment-id", tenancy,
                  "--operating-system", "Canonical Ubuntu", "--operating-system-version", "24.04",
-                 "--shape", "VM.Standard.A1.Flex", "--sort-by", "TIMECREATED", "--sort-order", "DESC", "--limit", "1")
+                 "--shape", shape, "--sort-by", "TIMECREATED", "--sort-order", "DESC", "--limit", "1")
+    if not images:
+        raise RuntimeError("No compatible Ubuntu image available")
+    shape_options = [] if args.micro else [
+        "--shape-config", json.dumps({"ocpus": args.ocpus, "memoryInGBs": args.ocpus * 6})]
     cloud_init = """#cloud-config
 package_update: true
 packages: [docker.io, docker-compose-v2, python3-venv]
@@ -166,8 +177,8 @@ runcmd:
     if not existing:
         print("Requesting Always Free VM; no automatic retry or paid fallback", flush=True)
         instance = cli("compute", "instance", "launch", "--compartment-id", compartment,
-            "--availability-domain", ad, "--display-name", "fi-runtime", "--shape", "VM.Standard.A1.Flex",
-            "--shape-config", json.dumps({"ocpus": args.ocpus, "memoryInGBs": args.ocpus * 6}),
+            "--availability-domain", ad, "--display-name", "fi-runtime", "--shape", shape,
+            *shape_options,
             "--source-details", json.dumps({"sourceType": "image", "imageId": images[0]["id"], "bootVolumeSizeInGBs": 50}),
             "--subnet-id", subnet["id"], "--assign-public-ip", "true",
             "--metadata", json.dumps({"user_data": base64.b64encode(cloud_init.encode()).decode()}),

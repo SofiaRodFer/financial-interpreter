@@ -40,3 +40,30 @@ def test_free_tier_guards_prevent_resource_mutations(monkeypatch, case, capsys):
     else:
         with pytest.raises(RuntimeError):
             provision.main()
+
+
+@pytest.mark.parametrize('micro_count,project_shape', [(1, None), (2, None), (1, 'VM.Standard.A1.Flex')])
+def test_micro_counts_other_apps_and_never_replaces_project_instance(monkeypatch, capsys, micro_count, project_shape):
+    monkeypatch.setenv('OCI_TENANCY', 'synthetic')
+    monkeypatch.setattr(sys, 'argv', ['provision', '--micro'])
+
+    def metadata(*args):
+        assert not any(verb in args for verb in ('create', 'launch', 'update', 'delete'))
+        if args[:2] == ('iam', 'region-subscription'):
+            return [{'region-name': provision.REGION, 'is-home-region': True}]
+        if args[:2] == ('iam', 'availability-domain'):
+            return [{'name': 'synthetic-ad'}]
+        if args[:2] == ('compute', 'instance'):
+            result = [{'shape': 'VM.Standard.E2.1.Micro', 'lifecycle-state': 'RUNNING'} for _ in range(micro_count)]
+            if project_shape:
+                result.append({'shape': project_shape, 'lifecycle-state': 'RUNNING', 'freeform-tags': provision.TAG})
+            return result
+        return []
+
+    monkeypatch.setattr(provision, 'cli', metadata)
+    if micro_count == 1 and project_shape is None:
+        provision.main()
+        assert 'VM.Standard.E2.1.Micro' in capsys.readouterr().out
+    else:
+        with pytest.raises(RuntimeError, match='exceed|differs'):
+            provision.main()

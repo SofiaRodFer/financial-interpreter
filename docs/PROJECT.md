@@ -66,9 +66,9 @@ bloquear composição e testes sintéticos independentes.
 | API hospedada | Composição implementada com dois bancos, Auth, intake, consulta/revisão, destinos, grupos e planos Drive. Testada com dependências sintéticas; ainda sem deploy real OCI. |
 | PostgreSQL | Adaptadores e migrations documentos v1–v8 / financeiro v1–v3. Históricos dos dois projetos conferidos via API oficial com PAT restrito; versões e checksums atuais, sem DDL. |
 | OCR/worker | Tesseract português + Poppler e worker implementados; falta execução Linux OCI real com amostras sintéticas e reinício/retry. |
-| Credenciais | Leitor/escritor Vault, suporte SDK a identidade de instância e perfil local explícito, transferência segura para dotenv. PAT de banco restrito criado sem expiração por pedido da usuária e verificado; acesso à Vault provado pelo Cloud Shell. Falta identidade da instância. |
+| Credenciais | Leitor/escritor Vault, suporte SDK a identidade de instância e perfil local explícito, transferência segura para dotenv. PAT de banco restrito criado sem expiração por pedido da usuária e verificado; acesso à Vault provado pelo Cloud Shell. Instância criada; acesso por identidade ainda precisa de prova real. |
 | UI/Auth/Google | UI documental com AuthGate/fila. Login real e OAuth servidor Drive/Sheets pendentes; a interface financeira legada ainda precisa consumir a sessão autenticada. |
-| Infra/recuperação | Docker/Compose e CI ARM64/AMD64 com publicação privada comprovados. Deploy por digest/rollback testado isoladamente. Compartimento, rede sem ingresso, IAM restrito e buckets criados na OCI. VM bloqueada por OutOfHostCapacity (2 CPUs/12 GB e 1 CPU/6 GB); CD real, TLS e backup/restore pendentes. Somente recursos gratuitos autorizados. |
+| Infra/recuperação | Docker/Compose e CI ARM64/AMD64 com publicação privada comprovados. Deploy por digest/rollback testado isoladamente. Compartimento, rede sem ingresso, IAM restrito e buckets criados na OCI. VM AMD E2.1.Micro de 1 GB criada após falta de capacidade A1; inicialização em verificação. CD real, TLS e backup/restore pendentes. Somente recursos gratuitos autorizados. |
 
 Projetos remotos registrados anteriormente: `fi-finance-synthetic` e
 `fi-documents-synthetic`, Free/São Paulo; somente dados sintéticos. Vault tem registro
@@ -132,6 +132,9 @@ Imagem publicada no GHCR como privada, vinculada ao commit 80af213. Actions/Pack
 têm orçamento US$ 0 e Stop usage ativo; conta OCI continua Free Tier, sem upgrade.
 Provisionador em `packaging/oci/provision.py` reaproveita recursos do projeto, valida
 região de origem/armazenamento e não modifica recursos alheios. OCI retornou falta
-de capacidade nas duas configurações gratuitas; não repetir em loop nem migrar para
-recurso pago. Próximo passo externo: obter capacidade A1, instalar imagem, ligar CD
+de capacidade nas duas configurações A1. A alternativa AMD foi criada sem upgrade: nova
+VM isolada de 1 GB/50 GB, dentro da cota de duas AMD/200 GB. menTi permanece intacto: métricas
+OCI de sete dias (2.016 amostras de máximos de cinco minutos) indicam memória mediana
+60,68%, pico 77,46%; compartilhar deixaria pouca margem. Próximo passo: verificar
+bootstrap da nova VM, ajustar limites dos containers para 1 GB, instalar imagem, ligar CD
 com credencial restrita, completar Auth/OAuth e executar o fluxo documental real.
