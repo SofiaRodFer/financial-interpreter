@@ -14,14 +14,17 @@ COPY src/ src/
 COPY --from=frontend /build/src/financial_interpreter/static/documents/ src/financial_interpreter/static/documents/
 RUN python -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir '.[postgres,oci]'
 
+FROM caddy:2.11.7-alpine@sha256:d8542f48d34a9cf4e4c11a478865229840e87e4c96ea3f439101f31a5d35f75f AS edge-test
+
 FROM builder AS test
-RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+COPY --from=edge-test /usr/bin/caddy /usr/local/bin/caddy
+RUN apt-get update && apt-get install -y --no-install-recommends git openssl && rm -rf /var/lib/apt/lists/*
 RUN /opt/venv/bin/pip install --no-cache-dir '.[dev]'
 COPY tests/ tests/
 COPY scripts/check.py scripts/check_supabase.py scripts/secrets.py scripts/
 COPY packaging/containers/ packaging/containers/
 COPY packaging/oci/ packaging/oci/
-RUN /opt/venv/bin/python scripts/check.py
+RUN CADDY_BINARY=/usr/local/bin/caddy /opt/venv/bin/python scripts/check.py
 
 FROM python:3.12-slim-bookworm AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \

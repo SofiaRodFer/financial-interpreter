@@ -178,5 +178,10 @@ hospedagem cancelado; painel de hospedagem indisponível, nenhum DNS alterado.
 Restrição de conta pessoal implementada no verificador hosted, com fallback ao
 owner dos workers. Testes aceitam a conta escolhida e recusam outra conta validada
 pelo provedor. Ainda depende de implantar a nova imagem na OCI.
+Proxy HTTPS preparado em Compose independente, imagem por digest e bind privado
+por padrão. Teste real com certificado sintético validado: 401 sem token, bearer
+preservado, raiz 404, upload excedente 413; HTTP/HTTPS adaptados para loopback.
+Regressão local com Caddy: 499 testes passaram, 39 ignorados. O proxy ainda não foi
+iniciado na OCI, e não houve emissão de certificado público nem abertura de portas.
 Próximo passo: publicar API com TLS e
 validar login/upload/worker; depois CD, OAuth Drive/Sheets e paridade financeira.

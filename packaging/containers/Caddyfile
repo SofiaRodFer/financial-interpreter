@@ -1,0 +1,39 @@
+{
+	admin off
+	persist_config off
+	acme_ca https://acme-v02.api.letsencrypt.org/directory
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			read_body 120s
+			idle 60s
+		}
+	}
+}
+
+{$FI_API_DOMAIN} {
+	bind {$FI_PROXY_BIND:127.0.0.1}
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		Strict-Transport-Security "max-age=3600"
+	}
+	request_body {
+		max_size 22MiB
+	}
+	@api path /api/* /auth/* /healthz
+	handle @api {
+		reverse_proxy 127.0.0.1:8080
+	}
+	handle {
+		respond "Not found" 404
+	}
+}
+
+# Declare HTTP explicitly so redirects also stay loopback-only before publication.
+http://{$FI_API_DOMAIN} {
+	bind {$FI_PROXY_BIND:127.0.0.1}
+	redir https://{host}{uri} 308
+}
