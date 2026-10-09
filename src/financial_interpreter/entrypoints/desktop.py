@@ -111,7 +111,7 @@ def _start_server(port: int, remote_api_url: str | None = None):
     else:
         from financial_interpreter.api.app import create_app
 
-        application = create_app()
+        application = create_app(initialize_local_documents=True)
 
     server = uvicorn.Server(
         uvicorn.Config(

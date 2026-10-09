@@ -23,6 +23,7 @@ def mount_local_documents(
     document_service=None,
     drive_test_service=None,
     local_runtime_guard=None,
+    initialize_schema=False,
 ):
     configured_documents_database = (
         getattr(settings, "documents_database_path", None) or store.path
@@ -41,6 +42,9 @@ def mount_local_documents(
             documents_root=getattr(settings, "documents_root", None),
         )
     document_infrastructure = build_document_infrastructure(document_settings)
+    if initialize_schema:
+        # Desktop startup uses the same transactional, backed-up migrations as CLI.
+        document_infrastructure.initialize_schema()
     if document_service is None:
         document_service = DocumentService(
             DocumentRepository(document_infrastructure.database),

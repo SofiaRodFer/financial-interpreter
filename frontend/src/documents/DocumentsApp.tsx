@@ -562,9 +562,8 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
         <section className="setup-card">
           <div className="setup-icon" aria-hidden="true">▤</div>
           <p className="eyebrow">ACERVO DOCUMENTAL</p>
-          <h1>{isHosted ? "Acervo hospedado indisponível" : "Prepare o espaço local"}</h1>
-          <p>{isHosted ? status.message : "O banco financeiro existente continua intacto. Para ativar as tabelas novas, feche o app e execute este comando no terminal:"}</p>
-          {!isHosted && <code>financial-interpreter init-documents</code>}
+          <h1>{isHosted ? "Acervo hospedado indisponível" : "Acervo local indisponível"}</h1>
+          <p>{isHosted ? status.message : "O aplicativo prepara o acervo automaticamente ao abrir. Feche e abra novamente o Interpretador Financeiro para tentar a inicialização."}</p>
           {!isHosted && <p className="muted">A inicialização cria um backup do banco existente antes da migração. Nenhuma conexão com o Google Drive é feita nesta etapa.</p>}
           <button className="button secondary" onClick={() => refresh().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Falha ao verificar o acervo."))}>Verificar novamente</button>
           {error && <p className="alert error" role="alert">{error}</p>}

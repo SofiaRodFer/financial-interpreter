@@ -178,6 +178,7 @@ class _LazyASGIApp:
 
 def create_app(
     *,
+    initialize_local_documents: bool = False,
     store: TransactionStore | None = None,
     pluggy_connector: Any | None = None,
     sheets_client: GoogleSheetsClient | None = None,
@@ -1472,6 +1473,7 @@ def create_app(
             keychain=keychain, document_service=document_service,
             drive_test_service=drive_test_service,
             local_runtime_guard=local_documents_runtime_guard,
+            initialize_schema=initialize_local_documents,
         )
 
     return app

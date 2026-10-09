@@ -48,6 +48,30 @@ class FakeResult:
 
 
 class WebApplicationTests(unittest.TestCase):
+    def test_desktop_document_initialization_preserves_finance_and_is_idempotent(self):
+        for separate in (False, True):
+            with self.subTest(separate=separate), TemporaryDirectory() as directory:
+                root = Path(directory)
+                settings = Settings(database_path=root / "finance.sqlite3",
+                    documents_database_path=root / "documents.sqlite3" if separate else None)
+                store = TransactionStore(settings.database_path)
+                store.set_setting("synthetic-marker", "preserved")
+                document_path = settings.documents_database_path or settings.database_path
+                with patch("financial_interpreter.api.app.Settings.from_env", return_value=settings):
+                    for attempt in range(2):
+                        app = isolated_app(store=store, initialize_local_documents=True)
+                        with TestClient(app) as client:
+                            self.assertTrue(client.get("/api/documents/status").json()["ready"])
+                            self.assertEqual(client.get("/api/health").status_code, 200)
+                        self.assertEqual(store.get_setting("synthetic-marker"), "preserved")
+                        backups = list((root / "backups").glob("documents-migration-*.sqlite3"))
+                        self.assertEqual(len(backups), 0 if separate else 1)
+                with sqlite3.connect(document_path) as connection:
+                    self.assertEqual(connection.execute("SELECT count(*) FROM schema_migrations").fetchone()[0], len(DocumentsDatabase(document_path).migration_files()))
+                if separate:
+                    with sqlite3.connect(settings.database_path) as connection:
+                        self.assertIsNone(connection.execute("SELECT name FROM sqlite_master WHERE name='schema_migrations'").fetchone())
+
     def test_hosted_mode_fails_closed_before_opening_local_databases(self):
         with patch("financial_interpreter.api.app.Settings.from_env", return_value=Settings(runtime_mode="hosted")), patch(
             "financial_interpreter.api.app.TransactionStore",
