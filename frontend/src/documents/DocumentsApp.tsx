@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import styled from "styled-components";
+import AppSidebar from "../app/AppSidebar";
 import { documentsApi } from "./api";
 import BillPaymentLinks from "./BillPaymentLinks";
 import IntakeQueue from "./IntakeQueue";
@@ -542,11 +543,20 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
     setError("");
   }
 
+  const navigation = <AppSidebar domain="documents" active={section === "documents" ? scope : section}
+    financeAvailable={!isHosted} driveEnabled={driveTestEnabled}
+    onNavigate={(view) => {
+      if (view === "inbox" || view === "library") { setSection("documents"); setScope(view); void refresh(selectedIdRef.current); }
+      else if (view === "accounts" || view === "subjects") { setSection(view); void reloadTargets(); }
+      else if (view === "rules" || view === "drive") setSection(view);
+    }} />;
+
   if (!status.ready) {
     return (
       <AppShell as="main" className="setup-page">
+        {navigation}
         <header className="setup-header">
-          <a href="/" className="back-link">← Interpretador Financeiro</a>
+          <strong>Documentos</strong>
           <span className="local-mark">● {isHosted ? "Backend hospedado" : "Dados locais"}</span>
         </header>
         <section className="setup-card">
@@ -565,10 +575,10 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
 
   return (
     <AppShell className="document-app">
+      {navigation}
       <header className="app-chrome">
         <div className="brand-lockup">
-          <span className="brand-mark" aria-hidden="true">F</span>
-          <div><strong>Interpretador Financeiro</strong><small>Documentos pessoais</small></div>
+          <div><strong>Documentos</strong><small>Organize seu acervo pessoal</small></div>
         </div>
         <div className="chrome-actions">
           {onSignOut ? (
@@ -577,27 +587,11 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
               <button type="button" onClick={onSignOut}>Sair</button>
             </div>
           ) : <span className="local-mark"><i /> Somente local</span>}
-          <a href="/" className="back-link">← Transações</a>
+
         </div>
       </header>
 
       <div className="app-layout">
-        <aside className="sidebar" aria-label="Navegação principal">
-          <p className="sidebar-label">ACERVO</p>
-          <button className={`side-link ${section === "documents" && scope === "inbox" ? "active" : ""}`} onClick={() => { setSection("documents"); setScope("inbox"); void refresh(selectedIdRef.current); }}>
-            <span aria-hidden="true">⇣</span> Caixa de entrada <b>{pendingDocuments}</b>
-          </button>
-          <button className={`side-link ${section === "documents" && scope === "library" ? "active" : ""}`} onClick={() => { setSection("documents"); setScope("library"); void refresh(selectedIdRef.current); }}>
-            <span aria-hidden="true">▤</span> Biblioteca
-          </button>
-          <div className="sidebar-divider" />
-          <p className="sidebar-label">CONFIGURAÇÃO</p>
-          <button className={`side-link ${section === "accounts" ? "active" : ""}`} onClick={() => { setSection("accounts"); void reloadTargets(); }}><span aria-hidden="true">◷</span> Contas recorrentes</button>
-          <button className={`side-link ${section === "subjects" ? "active" : ""}`} onClick={() => { setSection("subjects"); void reloadTargets(); }}><span aria-hidden="true">▤</span> Assuntos</button>
-          <button className={`side-link ${section === "rules" ? "active" : ""}`} onClick={() => setSection("rules")}><span aria-hidden="true">⌁</span> Regras por exemplo</button>
-          <button className={`side-link ${section === "drive" ? "active" : ""}`} disabled={!driveTestEnabled} title={!driveTestEnabled ? "A conexão com Drive ainda não está habilitada no backend hospedado." : undefined} onClick={() => setSection("drive")}><span aria-hidden="true">↗</span> Google Drive (teste)</button>
-          <div className="sidebar-bottom"><span className="privacy-dot" />{isHosted ? "Metadados no PostgreSQL" : "Arquivos guardados neste Mac"}</div>
-        </aside>
 
         <main className="main-content">
           {section === "accounts" || section === "subjects" ? <TargetsPage kind={section === "accounts" ? "account" : "subject"} labelProfilesEnabled={status.label_profiles_enabled !== false} /> : section === "rules" ? <RulesPage onOpenTargets={(kind) => setSection(kind)} ruleExecutionEnabled={status.rule_execution_enabled !== false} labelProfilesEnabled={status.label_profiles_enabled !== false} /> : section === "drive" ? <DrivePage /> : <>

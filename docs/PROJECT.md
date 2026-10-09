@@ -1,6 +1,6 @@
 # Projeto: requisitos, arquitetura e fila atual
 
-Atualizado em 2026-10-08. Fonte normativa curta após revisão da implementação.
+Atualizado em 2026-10-09. Fonte normativa curta após revisão da implementação.
 Histórico detalhado: `archive/2026-10-08/`; seus estados antigos não prevalecem aqui.
 
 ## Resultado esperado
@@ -69,7 +69,7 @@ bloquear composição e testes sintéticos independentes.
 | PostgreSQL | Adaptadores e migrations documentos v1–v8 / financeiro v1–v3. Históricos dos dois projetos conferidos via API oficial com PAT restrito; versões e checksums atuais, sem DDL. |
 | OCR/worker | OCR português de uma página sintética executado no Linux OCI em container de 256 MiB; fila/worker completo e reinício/retry ainda pendentes. |
 | Credenciais | Leitor/escritor Vault, suporte SDK a identidade de instância e perfil local explícito, transferência segura para dotenv. PAT de banco restrito criado sem expiração por pedido da usuária e verificado; acesso à Vault provado pelo Cloud Shell. Instância criada; Run Command e administração Docker autorizada provados na VM substituta. Acesso à Vault e autenticação GHCR pela identidade da VM comprovados; referências financeira/documental separadas e permissões restritas aplicadas. |
-| UI/Auth/Google | UI documental com AuthGate/fila. Login real e OAuth servidor Drive/Sheets pendentes; a interface financeira legada ainda precisa consumir a sessão autenticada. |
+| UI/Auth/Google | Sidebar React compartilhada entre Financeiro local e Documentos, colapsável, com navegação contextual. Filtros financeiros recolhidos e ações de seleção contextuais. Login real no desktop remoto confirmado pela usuária; HTTPS e bloqueio sem sessão/token inválido verificados. Financeiro remoto e OAuth servidor Drive/Sheets ainda pendentes. |
 | Infra/recuperação | Docker/Compose e CI ARM64/AMD64 com publicação privada comprovados. Deploy por digest/rollback testado isoladamente. Compartimento, rede sem ingresso, IAM restrito e buckets criados na OCI. VM AMD E2.1.Micro de 1 GB criada após falta de capacidade A1; substituta Running, Docker/Compose e administração pelo agente verificados. CD real, TLS e backup/restore pendentes. Somente recursos gratuitos autorizados. |
 
 Projetos remotos registrados anteriormente: `fi-finance-synthetic` e
@@ -86,7 +86,7 @@ de outra aplicação. A arquitetura reutiliza código em teste/produção por co
    conferir custo. Ligar OAuth Drive de servidor com state/PKCE e armazenamento Vault.
    Aceite: login → upload sintético → recibo/job → OCR worker → revisão → Drive →
    repetição idempotente, sem depender de Mac. Registrar limites de cada prova real.
-2. **Fechar paridade financeira/API/UI desktop.** Preservar a janela instalada
+2. **Fechar paridade financeira/API/UI desktop.** Sidebar local comum entregue; não ativar novamente o modo remoto como padrão antes dessa paridade. Preservar a janela instalada
    (entrypoints/desktop.py, pywebview), ligar a interface local à API HTTPS autenticada
    e manter SQLite local durante a transição. Sessão autenticada na UI financeira,
    configurações por usuário, Pluggy oficial/webhook/worker e OAuth Sheets próprios.

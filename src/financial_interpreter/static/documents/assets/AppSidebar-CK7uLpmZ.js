@@ -1,0 +1,29 @@
+import{c as e,i as t,r as n,s as r}from"./theme-BDs3Yqo4.js";var i=e(r(),1),a=n(),o=[[`review`,`Transações`,`list`],[`analysis`,`Análise`,`chart`],[`classification`,`Categorias`,`tag`],[`rules`,`Regras`,`rules`],[`sheets`,`Planilha`,`sheet`],[`import`,`Importar arquivos`,`upload`],[`manual`,`Lançamento manual`,`plus`],[`settings`,`Configurações`,`settings`]],s=[[`inbox`,`Caixa de entrada`,`inbox`],[`library`,`Biblioteca`,`folder`],[`accounts`,`Contas recorrentes`,`clock`],[`subjects`,`Assuntos`,`tag`],[`rules`,`Regras por exemplo`,`rules`],[`drive`,`Google Drive`,`cloud`]];function c({name:e}){let t={list:`M8 6h12M8 12h12M8 18h12M3 6h1M3 12h1M3 18h1`,chart:`M4 3v17h17M8 16v-5M13 16V7M18 16V4`,tag:`M3 3h8l10 10-8 8L3 11V3ZM7 7h.01`,rules:`M4 6h16M4 12h16M4 18h16M8 3v6M16 9v6M10 15v6`,sheet:`M4 3h16v18H4V3ZM4 9h16M4 15h16M10 3v18`,upload:`M12 16V3M7 8l5-5 5 5M4 16v5h16v-5`,plus:`M12 4v16M4 12h16`,settings:`M4 6h16M4 18h16M8 3v6M16 15v6M4 12h16`,inbox:`M3 13l3-9h12l3 9v7H3v-7ZM3 13h5l2 3h4l2-3h5`,folder:`M3 7V4h6l3 3h9v13H3V7Z`,clock:`M12 8v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z`,cloud:`M7 18a5 5 0 1 1 1-10 6 6 0 0 1 11 3 4 4 0 0 1-1 7H7Z`,wallet:`M3 5h16v4M3 5v15h18V9H3M16 13h5v4h-5v-4Z`,collapse:`M14 7l-5 5 5 5M3 3h18v18H3V3Z`};return(0,a.jsx)(`svg`,{width:`19`,height:`19`,viewBox:`0 0 24 24`,fill:`none`,stroke:`currentColor`,strokeWidth:`1.65`,strokeLinecap:`round`,strokeLinejoin:`round`,"aria-hidden":`true`,children:(0,a.jsx)(`path`,{d:t[e]??t.list})})}var l=t.aside`
+  position: fixed; inset: 0 auto 0 0; z-index: 20;
+  width: ${({$collapsed:e})=>e?`76px`:`236px`};
+  display: flex; flex-direction: column; padding: 20px 12px 14px;
+  color: ${({theme:e})=>e.colors.text};
+  background: ${({theme:e})=>e.colors.surface};
+  border-right: 1px solid ${({theme:e})=>e.colors.border};
+  transition: width .18s ease; overflow-y: auto; overflow-x: hidden;
+  .nav-label { display: ${({$collapsed:e})=>e?`none`:`block`}; white-space: nowrap; }
+  @media (prefers-reduced-motion: reduce) { transition: none; }
+`,u=t.div`
+  display: flex; gap: 11px; align-items: center; min-height: 44px; padding: 0 8px; margin-bottom: 26px;
+  strong { font-size: 13px; line-height: 1.4; letter-spacing: -.02em; }
+  small { display: block; font-size: 11px; color: ${({theme:e})=>e.colors.textMuted}; font-weight: 400; }
+`,d=t.span`
+  display: grid; place-items: center; width: 32px; height: 32px; flex: 0 0 32px;
+  border-radius: 10px; font-size: 16px; font-weight: 750;
+  color: ${({theme:e})=>e.colors.textOnAccent}; background: ${({theme:e})=>e.colors.accent};
+`,f=t.nav`
+  display: grid; gap: 5px;
+  a, button { display: flex; width: 100%; align-items: center; gap: 12px; min-height: 42px;
+    padding: 10px 14px; border: 0; border-radius: 9px; text-align: left; text-decoration: none;
+    font-size: 12px; font-weight: 550; color: ${({theme:e})=>e.colors.textMuted}; background: transparent; }
+  svg { flex: 0 0 19px; }
+  a:hover, button:hover:not(:disabled) { background: ${({theme:e})=>e.colors.surfaceMuted}; color: ${({theme:e})=>e.colors.text}; }
+  a:focus-visible, button:focus-visible { outline: 3px solid ${({theme:e})=>e.colors.focusRing}; outline-offset: 1px; }
+  [aria-current='page'], [aria-current='true'] { background: ${({theme:e})=>e.colors.accentSubtle}; color: ${({theme:e})=>e.colors.accent}; font-weight: 750; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+`,p=t.div`height: 1px; margin: 18px 10px; background: ${({theme:e})=>e.colors.border};`,m=t.p`margin: 0 14px 10px; font-size: 9px; letter-spacing: .12em; font-weight: 750; text-transform: uppercase; color: ${({theme:e})=>e.colors.textSubtle};`,h=t.div`margin-top: auto; padding-top: 24px;`;function g({domain:e,active:t,onNavigate:n,driveEnabled:r=!0,financeAvailable:g=!0}){let[_,v]=(0,i.useState)(()=>{try{let e=localStorage.getItem(`fi.sidebar.collapsed`);return e===null?window.innerWidth<900:e===`true`}catch{return window.innerWidth<900}});return(0,i.useEffect)(()=>{document.documentElement.style.setProperty(`--app-sidebar-width`,_?`76px`:`236px`);try{localStorage.setItem(`fi.sidebar.collapsed`,String(_))}catch{}},[_]),(0,a.jsxs)(l,{$collapsed:_,"aria-label":`Navegação do aplicativo`,children:[(0,a.jsxs)(u,{children:[(0,a.jsx)(d,{"aria-hidden":`true`,children:`F`}),(0,a.jsxs)(`strong`,{className:`nav-label`,children:[`Interpretador`,(0,a.jsx)(`small`,{children:`Seu espaço pessoal`})]})]}),(0,a.jsxs)(f,{"aria-label":`Áreas do aplicativo`,children:[g?(0,a.jsxs)(`a`,{href:`/`,"aria-current":e===`finance`?`true`:void 0,title:`Financeiro`,children:[(0,a.jsx)(c,{name:`wallet`}),(0,a.jsx)(`span`,{className:`nav-label`,children:`Financeiro`})]}):(0,a.jsxs)(`button`,{type:`button`,disabled:!0,title:`A interface financeira hospedada ainda está em integração`,children:[(0,a.jsx)(c,{name:`wallet`}),(0,a.jsx)(`span`,{className:`nav-label`,children:`Financeiro`})]}),(0,a.jsxs)(`a`,{href:`/documents/`,"aria-current":e===`documents`?`true`:void 0,title:`Documentos`,children:[(0,a.jsx)(c,{name:`folder`}),(0,a.jsx)(`span`,{className:`nav-label`,children:`Documentos`})]})]}),(0,a.jsx)(p,{}),(0,a.jsx)(m,{className:`nav-label`,children:e===`finance`?`Gestão financeira`:`Organização documental`}),(0,a.jsx)(f,{"aria-label":e===`finance`?`Seções financeiras`:`Seções documentais`,children:(e===`finance`?o:s).map(([e,i,o])=>(0,a.jsxs)(`button`,{type:`button`,title:i,"aria-label":i,"aria-current":t===e?`page`:void 0,disabled:e===`drive`&&!r,onClick:()=>n?.(e),children:[(0,a.jsx)(c,{name:o}),(0,a.jsx)(`span`,{className:`nav-label`,children:i})]},e))}),(0,a.jsxs)(h,{children:[(0,a.jsx)(p,{}),(0,a.jsx)(f,{children:(0,a.jsxs)(`button`,{type:`button`,"aria-expanded":!_,"aria-label":_?`Expandir navegação`:`Recolher navegação`,title:_?`Expandir navegação`:`Recolher navegação`,onClick:()=>v(!_),children:[(0,a.jsx)(c,{name:`collapse`}),(0,a.jsx)(`span`,{className:`nav-label`,children:`Recolher menu`})]})})]})]})}export{g as t};

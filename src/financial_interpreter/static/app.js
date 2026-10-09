@@ -198,6 +198,7 @@ function renderSummary() {
   )).length;
   $("#countExportable").textContent = state.transactions.filter((item) => item.exportable).length;
   $("#selectionCount").textContent = state.selected.size;
+  $(".review-toolbar").hidden = state.selected.size === 0;
   $("#joinBtn").classList.toggle("needs-selection", state.selected.size < 2);
   $("#splitBtn").classList.toggle("needs-selection", state.selected.size !== 1);
 }
@@ -1942,9 +1943,15 @@ $("#clearBtn").addEventListener("click", () => { state.selected.clear(); renderS
 $("#selectAll").addEventListener("change", (event) => { visibleTransactions().forEach((item) => event.target.checked ? state.selected.add(item.id) : state.selected.delete(item.id)); renderSummary(); renderTable(); });
 
 function setView(view) {
+  const titles = { review: "Transações", detail: "Detalhes da transação", analysis: "Análise financeira", import: "Importar arquivos", sheets: "Planilha", classification: "Categorias", rules: "Regras de classificação", manual: "Novo lançamento", settings: "Configurações" };
+  if (!Object.hasOwn(titles, view)) return;
+  $("#currentViewTitle").textContent = titles[view];
+  $(".summary-grid").hidden = view !== "review";
+  document.dispatchEvent(new CustomEvent("finance:view", { detail: view }));
+  const url = new URL(location.href); url.searchParams.set("view", view); history.replaceState(null, "", url);
+
   const views = { review: "#reviewView", detail: "#transactionDetailView", analysis: "#analysisView", import: "#importView", sheets: "#sheetsView", classification: "#classificationView", rules: "#rulesView", manual: "#manualView", settings: "#settingsView" };
   Object.entries(views).forEach(([name, selector]) => { $(selector).hidden = name !== view; });
-  document.querySelectorAll("[data-view-tab]").forEach((tab) => tab.classList.toggle("active", tab.dataset.viewTab === view));
   if (view === "classification") renderClassification();
   if (view === "analysis") { syncAnalysisPeriodInputs(); loadAnalysis(); }
 }
@@ -1965,7 +1972,8 @@ function resetManualForm() {
   $("#deleteManualTemplateBtn").disabled = true;
 }
 
-document.querySelectorAll("[data-view-tab]").forEach((tab) => tab.addEventListener("click", () => setView(tab.dataset.viewTab)));
+document.addEventListener("finance:navigate", (event) => setView(event.detail));
+setView(new URLSearchParams(location.search).get("view") || "review");
 document.querySelectorAll("[data-classification-step]").forEach((tab) => tab.addEventListener("click", () => {
   state.classificationStep = tab.dataset.classificationStep;
   state.classificationSelectedId = null;
