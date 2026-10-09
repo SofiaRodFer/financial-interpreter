@@ -557,3 +557,6 @@ code { padding: 2px 5px; border-radius: 5px; background: var(--color-accent-subt
   .search-field { min-width: 0; flex: 1; }
 }
 @media (prefers-reduced-motion: reduce) { .shell { transition: none; } }
+.remote-session-bar { margin-left: var(--app-sidebar-width); padding: 12px clamp(20px, 3vw, 46px) 0; display: flex; justify-content: flex-end; align-items: center; gap: 12px; color: var(--muted); font-size: 12px; }
+.remote-session-bar button { border: 1px solid var(--line); background: var(--surface); color: var(--color-accent); border-radius: 8px; padding: 6px 12px; }
+.remote-finance-error { margin-left: var(--app-sidebar-width); padding: 24px; color: var(--color-danger-text); }

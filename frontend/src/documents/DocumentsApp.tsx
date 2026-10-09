@@ -544,7 +544,7 @@ export default function App({ sessionEmail, onSignOut }: { sessionEmail?: string
   }
 
   const navigation = <AppSidebar domain="documents" active={section === "documents" ? scope : section}
-    financeAvailable={!isHosted} driveEnabled={driveTestEnabled}
+    financeAvailable={!isHosted || Boolean(document.querySelector('meta[name="financial-api-base"]'))} driveEnabled={driveTestEnabled}
     onNavigate={(view) => {
       if (view === "inbox" || view === "library") { setSection("documents"); setScope(view); void refresh(selectedIdRef.current); }
       else if (view === "accounts" || view === "subjects") { setSection(view); void reloadTargets(); }

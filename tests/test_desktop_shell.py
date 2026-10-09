@@ -29,6 +29,13 @@ def test_shell_serves_local_assets_but_no_local_financial_endpoints(monkeypatch)
         page = client.get('/')
         assert page.status_code == 200
         assert '<meta name="financial-api-base" content="https://api.example.test">' in page.text
+        assert '<main class="shell" hidden>' in page.text
+        assert '<script src="/static/app.js' not in page.text
+        assert 'currentViewTitle' in page.text
+        documents = client.get('/documents/').text
+        assert 'id="root"' in documents and 'financial-api-base' in documents
+        assert client.get('/static/app.js').status_code == 200
+        assert client.get('/static/documents/navigation.js').status_code == 200
         assert client.get('/api/health').json()['mode'] == 'desktop-remote'
         assert client.get('/api/transactions').status_code == 404
         assert client.get('/', headers={'Host': 'attacker.test'}).status_code == 400

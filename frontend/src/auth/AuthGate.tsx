@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import styled from "styled-components";
 import { createBrowserAuthClient, sessionEmail } from "./client";
@@ -141,7 +141,9 @@ const TextButton = styled.button`
   font-weight: 650;
 `;
 
-export default function AuthGate({ config }: { config: AuthClientConfig }) {
+export type AuthenticatedView = { sessionEmail?: string; onSignOut: () => void };
+
+export default function AuthGate({ config, renderAuthenticated }: { config: AuthClientConfig; renderAuthenticated?: (view: AuthenticatedView) => ReactNode }) {
   const [mode, setMode] = useState<AppMode>("loading");
   const [client, setClient] = useState<BrowserAuthClient | null>(null);
   const [session, setSession] = useState<Session | null>(null);
@@ -152,10 +154,12 @@ export default function AuthGate({ config }: { config: AuthClientConfig }) {
 
   useEffect(() => {
     let active = true;
+    const timeout = window.setTimeout(() => { if (active) setMode("configuration-error"); }, 25000);
     if (!config.required || !config.configured || !config.url || !config.publishable_key) {
       setMode("configuration-error");
       return () => {
         active = false;
+        window.clearTimeout(timeout);
         setApiAccessTokenProvider(null);
       };
     }
@@ -168,18 +172,23 @@ export default function AuthGate({ config }: { config: AuthClientConfig }) {
         if (sessionError) return null;
         return data.session?.access_token ?? null;
       });
-      void authClient.auth.getSession().then(({ error }) => {
-        if (active && error) setMode("configuration-error");
+      void authClient.auth.getSession().then(({ data, error }) => {
+        if (!active) return;
+        window.clearTimeout(timeout);
+        if (error) setMode("configuration-error");
+        else { setSession(data.session); setMode("login"); }
       }).catch(() => {
         if (active) setMode("configuration-error");
       });
       const { data } = authClient.auth.onAuthStateChange((_event, nextSession) => {
         if (!active) return;
+        window.clearTimeout(timeout);
         setSession(nextSession);
         setMode("login");
       });
       return () => {
         active = false;
+        window.clearTimeout(timeout);
         data.subscription.unsubscribe();
         setApiAccessTokenProvider(null);
       };
@@ -188,6 +197,7 @@ export default function AuthGate({ config }: { config: AuthClientConfig }) {
     }
     return () => {
       active = false;
+      window.clearTimeout(timeout);
       setApiAccessTokenProvider(null);
     };
   }, [config]);
@@ -222,7 +232,7 @@ export default function AuthGate({ config }: { config: AuthClientConfig }) {
   }
 
   if (mode === "loading") {
-    return <Screen aria-live="polite"><Description>Verificando a configuração de acesso…</Description></Screen>;
+    return <Screen aria-live="polite"><Description>Restaurando sua sessão segura…</Description></Screen>;
   }
   if (mode === "configuration-error") {
     return (
@@ -239,7 +249,8 @@ export default function AuthGate({ config }: { config: AuthClientConfig }) {
     );
   }
   if (session) {
-    return <App sessionEmail={sessionEmail(session)} onSignOut={() => void signOut()} />;
+    const view = { sessionEmail: sessionEmail(session), onSignOut: () => void signOut() };
+    return renderAuthenticated ? renderAuthenticated(view) : <App {...view} />;
   }
 
   return (

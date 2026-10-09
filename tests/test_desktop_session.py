@@ -20,7 +20,8 @@ def test_reopen_rotation_logout_and_api_isolation():
 
 
 @pytest.mark.parametrize('url', ['https://evil.test', 'http://127.0.0.1:9001/',
-                                'http://127.0.0.1:9000/other', None])
+                                'http://127.0.0.1:9000/other', 'http://attacker@127.0.0.1:9000/',
+                                'http://127.0.0.1:9000/#untrusted', None])
 def test_external_navigation_cannot_access_native_session(url):
     bridge = DesktopSessionBridge('https://api.test', 'http://127.0.0.1:9000/',
                                   lambda: url, MemorySecretStore())
@@ -46,3 +47,13 @@ def test_keychain_failure_does_not_fall_back_to_plain_storage():
     bridge = DesktopSessionBridge('https://api.test', 'local', lambda: 'local', LockedStore())
     with pytest.raises(RuntimeError, match='Keychain unavailable'):
         bridge.session_get('sb-test')
+
+
+@pytest.mark.parametrize('url', ['http://127.0.0.1:9000/?view=analysis', 'http://127.0.0.1:9000/documents/'])
+def test_finance_and_documents_share_native_session_on_same_local_origin(url):
+    store = MemorySecretStore()
+    bridge = DesktopSessionBridge('https://api.test', 'http://127.0.0.1:9000/', lambda: url, store)
+    bridge.session_set('sb-test', 'synthetic')
+    assert bridge.session_get('sb-test') == 'synthetic'
+    bridge.session_remove('sb-test')
+    assert bridge.session_get('sb-test') is None

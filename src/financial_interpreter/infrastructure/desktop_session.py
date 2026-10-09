@@ -3,6 +3,7 @@
 import hashlib
 import re
 import threading
+from urllib.parse import urlsplit
 
 
 class NativeSessionStore:
@@ -55,8 +56,14 @@ class DesktopSessionBridge:
         self._lock = threading.Lock()
 
     def _key(self, key):
-        if self._current_url() != self._page_url:
-            raise RuntimeError("Acesso à sessão permitido somente na janela do app")
+        current = self._current_url()
+        if current != self._page_url:
+            expected = urlsplit(self._page_url)
+            actual = urlsplit(current) if isinstance(current, str) else None
+            if (actual is None or expected.scheme != "http" or expected.hostname != "127.0.0.1"
+                    or actual.scheme != expected.scheme or actual.netloc != expected.netloc
+                    or actual.path not in {"/", "/documents/"} or actual.fragment):
+                raise RuntimeError("Acesso à sessão permitido somente na janela do app")
         if not isinstance(key, str) or not re.fullmatch(r"sb-[a-zA-Z0-9_-]{1,180}", key):
             raise ValueError("Chave de sessão inválida")
         if self._store is None:

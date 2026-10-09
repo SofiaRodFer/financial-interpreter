@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import styled from "styled-components";
+import type { ReactNode } from "react";
+import type { AuthenticatedView } from "../auth/AuthGate";
 import { apiUrl } from "../shared/api-base";
 
 const LocalApp = lazy(() => import("../documents/DocumentsApp"));
@@ -57,26 +59,30 @@ function LoadingScreen() {
   return <Screen aria-live="polite"><Text>Verificando a configuração de acesso…</Text></Screen>;
 }
 
-export default function Bootstrap() {
+export default function Bootstrap({ renderAuthenticated }: { renderAuthenticated?: (view: AuthenticatedView) => ReactNode } = {}) {
   const [config, setConfig] = useState<AuthClientConfig | null>(null);
   const [connectionError, setConnectionError] = useState(false);
 
   useEffect(() => {
     let active = true;
+    const abort = new AbortController();
+    const timeout = window.setTimeout(() => abort.abort(), 15000);
     Promise.resolve()
-      .then(() => fetch(apiUrl("/auth/client-config"), { cache: "no-store" }))
+      .then(() => fetch(apiUrl("/auth/client-config"), { cache: "no-store", signal: abort.signal }))
       .then((response) => {
         if (!response.ok) throw new Error("Auth configuration request failed");
         return response.json() as Promise<AuthClientConfig>;
       })
       .then((value) => {
+        if (renderAuthenticated && !value.required) throw new Error("Remote financial access requires authentication");
         if (active) setConfig(value);
       })
       .catch(() => {
         if (active) setConnectionError(true);
-      });
-    return () => { active = false; };
-  }, []);
+      })
+      .finally(() => window.clearTimeout(timeout));
+    return () => { active = false; abort.abort(); window.clearTimeout(timeout); };
+  }, [renderAuthenticated]);
 
   if (connectionError) {
     return (
@@ -93,7 +99,7 @@ export default function Bootstrap() {
 
   return (
     <Suspense fallback={<LoadingScreen />}>
-      {config.required ? <AuthGate config={config} /> : <LocalApp />}
+      {config.required ? <AuthGate config={config} renderAuthenticated={renderAuthenticated} /> : <LocalApp />}
     </Suspense>
   );
 }

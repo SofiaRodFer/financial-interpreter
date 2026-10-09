@@ -31,20 +31,31 @@ def create_desktop_shell(api_url: str) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
     assets = Path(__file__).resolve().parents[1] / "static" / "documents"
-    app.mount("/static/documents", StaticFiles(directory=assets, check_dir=False))
+    app.mount("/static", StaticFiles(directory=assets.parent, check_dir=False))
 
     @app.get("/api/health")
     def health():
         return {"status": "ok", "mode": "desktop-remote"}
 
-    @app.get("/", response_class=HTMLResponse)
-    @app.get("/documents/", response_class=HTMLResponse)
-    def interface():
-        page = assets / "index.html"
+    def interface(page: Path, *, financial: bool = False):
         if not page.is_file():
             raise HTTPException(503, "Compile a interface documental antes de abrir o app")
         meta = f'<meta name="financial-api-base" content="{escape(api_url, quote=True)}">'
-        return HTMLResponse(page.read_text().replace("</head>", meta + "</head>"),
+        content = page.read_text().replace("</head>", meta + "</head>")
+        if financial:
+            # No financial scripts or requests run until AuthGate restores a session.
+            content = content.replace('<main class="shell">', '<main class="shell" hidden>')
+            import re
+            content = re.sub(r'<script src="/static/app\.js[^" ]*"></script>', "", content)
+        return HTMLResponse(content,
                             headers={"Cache-Control": "no-store"})
+
+    @app.get("/", response_class=HTMLResponse)
+    def finance_interface():
+        return interface(assets.parent / "index.html", financial=True)
+
+    @app.get("/documents/", response_class=HTMLResponse)
+    def document_interface():
+        return interface(assets / "index.html")
 
     return app

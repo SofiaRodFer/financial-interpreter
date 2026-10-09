@@ -76,9 +76,12 @@ function showMessage(message, error = false) {
 }
 
 async function request(path, options = {}) {
+  if (document.querySelector('meta[name="financial-api-base"]') && !window.financialApiFetch) {
+    throw new Error("A sessão remota ainda não está pronta. Entre novamente para continuar.");
+  }
   const headers = { ...(options.headers || {}) };
   if (!(options.body instanceof FormData)) headers["Content-Type"] = "application/json";
-  const response = await fetch(path, { ...options, headers });
+  const response = await (window.financialApiFetch || fetch)(path, { ...options, headers });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     const detail = body.detail;
@@ -772,6 +775,11 @@ function renderAccounts() {
 }
 
 async function loadSettings() {
+  if (document.querySelector('meta[name="financial-api-base"]')) {
+    $("#settingsStatus").textContent = "As configurações de Pluggy e Sheets no servidor ainda estão em integração. As credenciais locais não são enviadas para a nuvem.";
+    document.querySelectorAll("#settingsView input, #settingsView select, #settingsView button").forEach((element) => { element.disabled = true; });
+    return;
+  }
   const data = await request("/api/settings");
   state.settings = data.items || [];
   state.settings.forEach((setting) => {
@@ -2103,7 +2111,11 @@ loadAnalysisPreferences();
 
 async function initialize() {
   await Promise.all([loadHealth(), loadTransactions(), loadCategories(), loadRules(), loadExclusionRules(), loadManualTemplates(), loadAccounts(), loadSettings()]);
-  if (state.pluggyConfigured) await sync();
+  if (document.querySelector('meta[name="financial-api-base"]')) {
+    $("#importLocalBtn").hidden = true;
+    $(".footer span").textContent = "Backend hospedado · dados no PostgreSQL";
+    $("#syncBtn").disabled = !state.pluggyConfigured;
+  } else if (state.pluggyConfigured) await sync();
 }
 
 initialize().catch((error) => showMessage(error.message, true));
