@@ -84,7 +84,19 @@ def test_real_tls_proxy_preserves_auth_and_limits_uploads(tmp_path):
             assert headers['X-Content-Type-Options'] == 'nosniff'
             assert headers['Strict-Transport-Security'] == 'max-age=3600'
             assert request('/')[0] == 404
-            assert request('/api/upload', token=True, data=b'x' * (23 * 1024 * 1024))[0] == 413
+            # urllib sends the entire body before reading the response and can lose
+            # an early 413 to BrokenPipe on faster Linux runners. curl reads while
+            # uploading, as a real browser does; still require the actual TLS 413.
+            oversized = tmp_path / 'oversized.bin'
+            oversized.write_bytes(b'x' * (23 * 1024 * 1024))
+            upload = subprocess.run(
+                ['curl', '--silent', '--show-error', '--max-time', '20', '--http1.1',
+                 '--cacert', str(cert), '--output', '/dev/null', '--write-out', '%{http_code}',
+                 '--header', 'Authorization: Bearer synthetic', '--data-binary', '@' + str(oversized),
+                 f'https://127.0.0.1:{port}/api/upload'],
+                capture_output=True, text=True, check=True,
+            )
+            assert upload.stdout == '413'
         finally:
             process.terminate()
             process.wait(timeout=10)

@@ -18,7 +18,7 @@ FROM caddy:2.11.7-alpine@sha256:d8542f48d34a9cf4e4c11a478865229840e87e4c96ea3f43
 
 FROM builder AS test
 COPY --from=edge-test /usr/bin/caddy /usr/local/bin/caddy
-RUN apt-get update && apt-get install -y --no-install-recommends git openssl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git openssl curl && rm -rf /var/lib/apt/lists/*
 RUN /opt/venv/bin/pip install --no-cache-dir '.[dev]'
 COPY tests/ tests/
 COPY scripts/check.py scripts/check_supabase.py scripts/secrets.py scripts/
