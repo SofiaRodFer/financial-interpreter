@@ -1,5 +1,7 @@
 import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
 
+import { sessionStorage } from "./session-storage";
+
 export type BrowserAuthClient = SupabaseClient;
 
 let client: BrowserAuthClient | null = null;
@@ -15,7 +17,7 @@ export function createBrowserAuthClient(url: string, publishableKey: string): Br
     auth: {
       autoRefreshToken: true,
       persistSession: true,
-      storage: window.sessionStorage,
+      storage: sessionStorage(),
       detectSessionInUrl: false,
     },
   });

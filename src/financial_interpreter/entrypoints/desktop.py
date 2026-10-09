@@ -159,9 +159,18 @@ def main() -> None:
         server, thread = _start_server(port, remote_api_url)
         owns_server = True
 
-    webview.create_window(
+    page_url = f"http://{HOST}:{port}/"
+    bridge = None
+    if remote_api_url:
+        from financial_interpreter.infrastructure.desktop_session import (
+            DesktopSessionBridge,
+        )
+
+        bridge = DesktopSessionBridge(remote_api_url, page_url, lambda: window.get_current_url())
+    window = webview.create_window(
         "Interpretador Financeiro",
-        f"http://{HOST}:{port}/",
+        page_url,
+        js_api=bridge,
         width=1440,
         height=920,
         min_size=(1024, 680),

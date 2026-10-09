@@ -168,6 +168,11 @@ export default function AuthGate({ config }: { config: AuthClientConfig }) {
         if (sessionError) return null;
         return data.session?.access_token ?? null;
       });
+      void authClient.auth.getSession().then(({ error }) => {
+        if (active && error) setMode("configuration-error");
+      }).catch(() => {
+        if (active) setMode("configuration-error");
+      });
       const { data } = authClient.auth.onAuthStateChange((_event, nextSession) => {
         if (!active) return;
         setSession(nextSession);
@@ -225,9 +230,9 @@ export default function AuthGate({ config }: { config: AuthClientConfig }) {
         <Card>
           <Mark aria-hidden="true">F</Mark>
           <Eyebrow>ACESSO HOSPEDADO</Eyebrow>
-          <Title>Autenticação não configurada</Title>
-          <Description>A API exige uma sessão Supabase, mas não encontrou uma URL e uma chave publicável válidas para a interface.</Description>
-          <Note>Configure somente `SUPABASE_AUTH_URL` e `SUPABASE_AUTH_PUBLISHABLE_KEY` no ambiente do servidor. Chaves secretas nunca devem ir para a interface.</Note>
+          <Title>Não foi possível preparar o acesso</Title>
+          <Description>Não foi possível carregar a configuração de acesso ou abrir o armazenamento seguro da sessão.</Description>
+          <Note>Tente novamente. No Mac, permita o acesso ao Chaves quando solicitado pelo sistema.</Note>
           <TextButton type="button" onClick={() => window.location.reload()}>Verificar novamente</TextButton>
         </Card>
       </Screen>
@@ -243,7 +248,7 @@ export default function AuthGate({ config }: { config: AuthClientConfig }) {
         <Mark aria-hidden="true">F</Mark>
         <Eyebrow>ACESSO HOSPEDADO</Eyebrow>
         <Title>Entre na sua conta</Title>
-        <Description>Use sua conta pessoal do Interpretador Financeiro para acessar os dados vinculados a esta sessão.</Description>
+        <Description>Autorize o acesso com sua conta pessoal. No app para Mac, sua sessão fica protegida no Chaves para os próximos acessos.</Description>
         <Form onSubmit={(event) => void signIn(event)}>
           <Field>E-mail
             <input autoComplete="username" type="email" required value={email} onChange={(event) => setEmail(event.target.value)} />

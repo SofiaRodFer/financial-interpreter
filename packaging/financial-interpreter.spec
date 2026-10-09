@@ -4,7 +4,7 @@ from PyInstaller.utils.hooks import collect_submodules
 
 
 ROOT = Path(SPECPATH).resolve().parent
-HIDDEN_IMPORTS = collect_submodules("webview") + ["CoreML", "Quartz", "Vision"]
+HIDDEN_IMPORTS = collect_submodules("webview") + ["CoreML", "Quartz", "Vision", "Security"]
 DATAS = [
     (
         str(ROOT / "src" / "financial_interpreter" / "static"),

@@ -32,6 +32,7 @@ oci = [
   "oci>=2.187,<3",
 ]
 desktop = [
+  "pyobjc-framework-Security>=12.2,<13; sys_platform == 'darwin'",
   "pywebview>=5.4,<6",
   "pyinstaller>=6,<7",
   "pyobjc-framework-Vision>=12.2,<13; sys_platform == 'darwin'",
