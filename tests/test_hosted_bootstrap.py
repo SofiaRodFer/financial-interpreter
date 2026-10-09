@@ -22,7 +22,9 @@ def configuration(monkeypatch):
     )
 
 
-def test_hosted_boots_with_two_vault_references_and_protected_document_api(monkeypatch):
+@pytest.mark.parametrize("desktop_clients", [True, False])
+def test_hosted_boots_with_two_vault_references_and_protected_document_api(monkeypatch, desktop_clients):
+    monkeypatch.setenv("FINANCIAL_DESKTOP_CLIENTS", "1" if desktop_clients else "0")
     settings = configuration(monkeypatch)
     requested = []
 
@@ -47,6 +49,16 @@ def test_hosted_boots_with_two_vault_references_and_protected_document_api(monke
             "/api/document-intakes/missing",
         ):
             assert client.get(path).status_code == 401
+        origin = "http://127.0.0.1:9000"
+        denied = client.get("/api/documents/status", headers={"Origin": origin})
+        assert denied.status_code == 401
+        assert denied.headers.get("access-control-allow-origin") == (origin if desktop_clients else None)
+        malicious = client.get("/api/documents/status", headers={"Origin": "http://127.0.0.1.evil.test:9000"})
+        assert "access-control-allow-origin" not in malicious.headers
+        preflight = client.options("/api/documents/status", headers={
+            "Origin": origin, "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Authorization,Content-Type"})
+        assert preflight.status_code == (200 if desktop_clients else 401)
         health = client.get("/healthz")
         assert health.status_code == 200
         assert health.json() == {"status": "ok"}

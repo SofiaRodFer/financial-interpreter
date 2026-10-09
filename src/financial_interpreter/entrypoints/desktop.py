@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 import sys
@@ -88,14 +89,33 @@ def _requested_port() -> int | None:
     return int(value) if value else None
 
 
-def _start_server(port: int):
+def _remote_api_url() -> str | None:
+    value = os.getenv("FINANCIAL_REMOTE_API_URL")
+    config = APP_SUPPORT / "desktop.json"
+    if value is None and config.is_file():
+        value = json.loads(config.read_text()).get("api_url")
+    if not value:
+        return None
+    from financial_interpreter.api.desktop_shell import validate_api_url
+
+    return validate_api_url(value)
+
+
+def _start_server(port: int, remote_api_url: str | None = None):
     import uvicorn
 
-    from financial_interpreter.api.app import create_app
+    if remote_api_url:
+        from financial_interpreter.api.desktop_shell import create_desktop_shell
+
+        application = create_desktop_shell(remote_api_url)
+    else:
+        from financial_interpreter.api.app import create_app
+
+        application = create_app()
 
     server = uvicorn.Server(
         uvicorn.Config(
-            create_app(),
+            application,
             host=HOST,
             port=port,
             log_level="warning",
@@ -115,6 +135,7 @@ def _start_server(port: int):
 
 def main() -> None:
     _prepare_environment()
+    remote_api_url = _remote_api_url()
 
     try:
         import webview
@@ -130,12 +151,12 @@ def main() -> None:
     server = None
     thread = None
 
-    if requested_port is not None and _server_is_ready(port):
+    if remote_api_url is None and requested_port is not None and _server_is_ready(port):
         pass
     else:
         if not _port_is_available(port):
             port = _free_port()
-        server, thread = _start_server(port)
+        server, thread = _start_server(port, remote_api_url)
         owns_server = True
 
     webview.create_window(

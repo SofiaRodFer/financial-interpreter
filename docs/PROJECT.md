@@ -65,7 +65,7 @@ bloquear composição e testes sintéticos independentes.
 | Área | Estado / limite |
 | --- | --- |
 | Local financeiro/documental | Implementado; regressão isolada deve permanecer verde. Nenhuma base pessoal foi aberta nesta revisão. |
-| API hospedada | Composição implementada com dois bancos, Auth, intake, consulta/revisão, destinos, grupos e planos Drive. API privada executada na OCI por digest: healthz 200 e requisição financeira sem login 401. Fluxo autenticado e workers ainda não comprovados. |
+| API hospedada | Composição implementada com dois bancos, Auth, intake, consulta/revisão, destinos, grupos e planos Drive. API privada executada na OCI por digest: healthz 200 e requisição financeira sem login 401. Compose implantado: API healthy e dois workers iniciados; fluxo autenticado e estabilidade prolongada ainda não comprovados. |
 | PostgreSQL | Adaptadores e migrations documentos v1–v8 / financeiro v1–v3. Históricos dos dois projetos conferidos via API oficial com PAT restrito; versões e checksums atuais, sem DDL. |
 | OCR/worker | OCR português de uma página sintética executado no Linux OCI em container de 256 MiB; fila/worker completo e reinício/retry ainda pendentes. |
 | Credenciais | Leitor/escritor Vault, suporte SDK a identidade de instância e perfil local explícito, transferência segura para dotenv. PAT de banco restrito criado sem expiração por pedido da usuária e verificado; acesso à Vault provado pelo Cloud Shell. Instância criada; Run Command e administração Docker autorizada provados na VM substituta. Acesso à Vault e autenticação GHCR pela identidade da VM comprovados; referências financeira/documental separadas e permissões restritas aplicadas. |
@@ -159,5 +159,14 @@ o outro trecho da conexão. Cinco testes locais verificam isolamento do smoke e
 redação de erros. Dotenv local alinhado aos DSNs runtime validados, sem alterar senhas.
 Domínio sofiarodfer.com temporariamente indisponível (usuária resolve Homehost);
 isso só adia DNS/HTTPS público, não desenvolvimento. Endpoint previsto: api-financeiro.
-Próximo passo: configurar owner/Auth real, workers e integração desktop/API;
-depois CD, OAuth Drive/Sheets e fluxo documental autenticado completo.
+Conta Auth criada pela usuária; owner configurado. Deploy Compose real terminou com
+exit 0 em 46,439 s: API healthy e workers intake/Drive em execução após 38 s.
+Isso não comprova processamento de jobs, OAuth Drive ou estabilidade prolongada.
+Modo desktop remoto opt-in implementado: assets locais, API HTTPS, bearer existente,
+sem montar backend/SQLite/Keychain local. CORS localhost é opt-in somente em hosted;
+401 permanece obrigatório. Por enquanto cobre a UI documental, não a financeira legada.
+Regressão local: 490 testes passaram, 39 ignorados; dois testes frontend e build
+passaram. Inspeção visual confirmou mensagem/repetição quando a API está indisponível;
+isso não comprova login remoto nem execução nativa empacotada.
+Próximo passo: conferir estabilidade do Compose, publicar API com TLS e
+validar login/upload/worker; depois CD, OAuth Drive/Sheets e paridade financeira.

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import styled from "styled-components";
+import { apiUrl } from "../shared/api-base";
 
 const LocalApp = lazy(() => import("../documents/DocumentsApp"));
 const AuthGate = lazy(() => import("../auth/AuthGate"));
@@ -62,7 +63,8 @@ export default function Bootstrap() {
 
   useEffect(() => {
     let active = true;
-    fetch("/auth/client-config", { cache: "no-store" })
+    Promise.resolve()
+      .then(() => fetch(apiUrl("/auth/client-config"), { cache: "no-store" }))
       .then((response) => {
         if (!response.ok) throw new Error("Auth configuration request failed");
         return response.json() as Promise<AuthClientConfig>;
@@ -81,7 +83,7 @@ export default function Bootstrap() {
       <Screen>
         <Card>
           <Heading>Não foi possível conectar</Heading>
-          <Text>O app não conseguiu consultar o serviço local. Verifique se o Interpretador Financeiro está aberto e tente novamente.</Text>
+          <Text>O app não conseguiu conectar ao serviço do Interpretador Financeiro. Verifique sua conexão e tente novamente.</Text>
           <Button type="button" onClick={() => window.location.reload()}>Tentar novamente</Button>
         </Card>
       </Screen>

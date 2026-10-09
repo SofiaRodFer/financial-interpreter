@@ -22,6 +22,7 @@ import type {
   UploadItem,
 } from "./types";
 import { apiAccessToken } from "../shared/api-access";
+import { apiUrl } from "../shared/api-base";
 
 type ApiErrorBody = { detail?: string };
 
@@ -29,7 +30,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   const accessToken = await apiAccessToken();
   if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
-  const response = await fetch(path, { ...init, headers });
+  const response = await fetch(apiUrl(path), { ...init, headers });
   if (!response.ok) {
     let message = `Falha ao conversar com o app (${response.status})`;
     try {

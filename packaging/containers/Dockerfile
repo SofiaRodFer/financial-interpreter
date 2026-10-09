@@ -5,7 +5,7 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 COPY src/financial_interpreter/static/theme.css /build/src/financial_interpreter/static/theme.css
-RUN npm run build
+RUN npm test && npm run build
 
 FROM python:3.12-slim-bookworm AS builder
 WORKDIR /build

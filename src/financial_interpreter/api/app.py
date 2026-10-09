@@ -1,4 +1,5 @@
 import hashlib
+import os
 import threading
 from datetime import date
 from functools import partial
@@ -406,6 +407,17 @@ def create_app(
     app = FastAPI(title="Interpretador Financeiro", version="0.1.0")
     if auth_verifier is not None:
         app.add_middleware(APIAuthenticationMiddleware, verifier=auth_verifier)
+    if runtime_mode == "hosted" and os.getenv("FINANCIAL_DESKTOP_CLIENTS") == "1":
+        from fastapi.middleware.cors import CORSMiddleware
+
+        # Bearer authentication still applies; no cookies or arbitrary web origins.
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origin_regex=r"http://127\.0\.0\.1:[0-9]{1,5}",
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "If-Match"],
+        )
     static_dir = Path(__file__).resolve().parents[1] / "static"
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
