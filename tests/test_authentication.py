@@ -91,6 +91,20 @@ class SupabaseAccessTokenVerifierTests(unittest.TestCase):
         self.assertEqual(request.get_header("Apikey"), "synthetic-publishable-key")
         self.assertEqual(opener.timeout, 5.0)
 
+    def test_personal_mode_rejects_a_different_verified_account(self):
+        for allowed, accepted in [(str(OWNER_ID), True),
+                                  ("f81e9c8a-0774-48a3-9887-3cb4b4882cc4", False)]:
+            opener = _AuthOpener({"id": str(OWNER_ID)})
+            verifier = SupabaseAccessTokenVerifier(
+                "https://synthetic-project.supabase.co", "synthetic-key",
+                allowed_owner_id=allowed, opener=opener)
+            if accepted:
+                self.assertEqual(verifier.verify(token_with_claims()).owner_id, OWNER_ID)
+            else:
+                with self.assertRaises(AuthenticationError):
+                    verifier.verify(token_with_claims())
+            self.assertEqual(len(opener.requests), 1)
+
     def test_rejects_claims_before_network_verification(self):
         cases = (
             {"iss": "https://attacker.invalid/auth/v1"},

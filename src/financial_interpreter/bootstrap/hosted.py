@@ -77,6 +77,8 @@ def build_hosted_services(settings: Settings) -> HostedServices:
             settings.supabase_auth_url,
             settings.supabase_auth_publishable_key,
             issuer=settings.supabase_auth_issuer,
+            allowed_owner_id=(os.getenv("FINANCIAL_ALLOWED_OWNER_ID")
+                              or os.getenv("DOCUMENT_WORKER_OWNER_ID")),
         )
         staging = OciObjectStorageStagingStore(
             required["DOCUMENT_STAGING_NAMESPACE"],

@@ -32,7 +32,7 @@ class SupabaseAccessTokenVerifier:
     legacy shared-key signing configuration without exposing that signing key.
     """
 
-    __slots__ = ("__auth_url", "__issuer", "__publishable_key", "__timeout", "__opener")
+    __slots__ = ("__allowed_owner", "__auth_url", "__issuer", "__opener", "__publishable_key", "__timeout")
 
     def __init__(
         self,
@@ -40,6 +40,7 @@ class SupabaseAccessTokenVerifier:
         publishable_key: str,
         *,
         issuer: str | None = None,
+        allowed_owner_id: str | None = None,
         timeout: float = 5.0,
         opener: Any | None = None,
     ) -> None:
@@ -76,6 +77,7 @@ class SupabaseAccessTokenVerifier:
         ):
             raise ValueError("Supabase Auth issuer must be an HTTPS URL")
 
+        self.__allowed_owner = UUID(allowed_owner_id) if allowed_owner_id else None
         self.__auth_url = normalized_url
         self.__issuer = expected_issuer.rstrip("/")
         self.__publishable_key = publishable_key
@@ -91,6 +93,8 @@ class SupabaseAccessTokenVerifier:
         authenticated_user_id = self._user_id(user)
         if authenticated_user_id != subject:
             raise AuthenticationError("Token subject does not match authenticated user")
+        if self.__allowed_owner is not None and subject != self.__allowed_owner:
+            raise AuthenticationError("Account is not authorized for this application")
         return AuthenticatedPrincipal(owner_id=subject)
 
     @staticmethod

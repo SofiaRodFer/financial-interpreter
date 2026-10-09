@@ -175,5 +175,8 @@ passaram. Inspeção visual confirmou mensagem/repetição quando a API está in
 isso não comprova login remoto nem execução nativa empacotada.
 Homehost: registro válido até 08/2027, nameservers dns-parking.com e plano de
 hospedagem cancelado; painel de hospedagem indisponível, nenhum DNS alterado.
+Restrição de conta pessoal implementada no verificador hosted, com fallback ao
+owner dos workers. Testes aceitam a conta escolhida e recusam outra conta validada
+pelo provedor. Ainda depende de implantar a nova imagem na OCI.
 Próximo passo: publicar API com TLS e
 validar login/upload/worker; depois CD, OAuth Drive/Sheets e paridade financeira.
