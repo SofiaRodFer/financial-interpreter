@@ -234,6 +234,7 @@ def create_app(
             document_group_service_factory = hosted.groups
             document_intake_service_factory = hosted.intakes
             drive_move_plan_service_factory = hosted.moves
+            pluggy_connector = hosted.pluggy
     if runtime_mode not in {"local", "hosted"}:
         raise RuntimeError("APP_RUNTIME_MODE must be either 'local' or 'hosted'")
     if finance_service_factory is not None and auth_verifier is None:
@@ -341,7 +342,7 @@ def create_app(
 
     pluggy_was_injected = pluggy_connector is not None
     sheets_was_injected = sheets_client is not None
-    pluggy_mode = "injected" if pluggy_was_injected else None
+    pluggy_mode = ("api" if runtime_mode == "hosted" else "injected") if pluggy_was_injected else None
     browser_fallback = None
     api_configured = False
 
@@ -1065,6 +1066,8 @@ def create_app(
         except InteractiveAuthenticationRequired as exc:
             raise HTTPException(status_code=428, detail=str(exc)) from exc
         except Exception as exc:
+            if runtime_mode == "hosted":
+                raise HTTPException(status_code=502, detail="Falha na sincronização Pluggy; tente novamente.") from None
             raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     @app.post("/api/import/bradesco")

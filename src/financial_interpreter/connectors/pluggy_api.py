@@ -62,7 +62,7 @@ class PluggyApiError(RuntimeError):
 class PluggyApiConfig:
     api_url: str
     client_id: str
-    client_secret: str
+    client_secret: str = field(repr=False)
     item_ids: tuple[str, ...]
     page_size: int = 500
 

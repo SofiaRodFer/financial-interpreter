@@ -107,3 +107,28 @@ def test_hosted_settings_do_not_read_dotenv(monkeypatch):
 
     monkeypatch.setattr(config, "load_dotenv", forbidden)
     assert config.Settings.from_env().runtime_mode == "hosted"
+
+
+def test_hosted_composes_optional_owner_bound_pluggy_from_vault(monkeypatch):
+    import json
+
+    settings = configuration(monkeypatch)
+    owner = 'a0a1a2a3-a4a5-46a7-88a9-000000000001'
+    item = 'a0a1a2a3-a4a5-46a7-88a9-000000000002'
+    monkeypatch.setenv('FINANCIAL_ALLOWED_OWNER_ID', owner)
+    monkeypatch.setenv('PLUGGY_CREDENTIALS_SECRET_OCID', 'synthetic-pluggy-reference')
+    requested = []
+
+    class Secrets:
+        def get(self, ref):
+            requested.append(ref)
+            if ref == 'synthetic-pluggy-reference':
+                return json.dumps({'owner_id': owner, 'client_id': 'synthetic-client',
+                                   'client_secret': 'synthetic-secret', 'item_ids': [item]})
+            return 'postgresql://runtime:synthetic@database.example.test:5432/postgres?sslmode=verify-full'
+
+    monkeypatch.setattr(hosted, 'OciVaultSecretReader', Secrets)
+    services = hosted.build_hosted_services(settings)
+    assert services.pluggy.config.item_ids == (item,)
+    assert requested[-1] == 'synthetic-pluggy-reference'
+    assert len(requested) == 3

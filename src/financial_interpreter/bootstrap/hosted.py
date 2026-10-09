@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from financial_interpreter.bootstrap.settings import Settings
 from financial_interpreter.modules.finance.category_catalog import load_category_catalog
 
+from ..connectors.pluggy_api import PluggyApiConnector
 from ..infrastructure.oci_object_storage import OciObjectStorageStagingStore
 from ..infrastructure.oci_vault import OciVaultSecretReader
 from ..infrastructure.postgres.document_classification_factory import (
@@ -36,6 +37,7 @@ from ..infrastructure.postgres.finance_service_factory import (
 )
 from ..infrastructure.postgres.session import PostgresDatabase
 from ..infrastructure.supabase_auth import SupabaseAccessTokenVerifier
+from .hosted_finance_integrations import build_hosted_pluggy
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,7 @@ class HostedServices:
     groups: PostgresDocumentGroupServiceFactory
     intakes: PostgresDocumentIntakeServiceFactory
     moves: PostgresDriveMovePlanServiceFactory
+    pluggy: PluggyApiConnector | None = None
 
 
 def build_hosted_services(settings: Settings) -> HostedServices:
@@ -73,12 +76,13 @@ def build_hosted_services(settings: Settings) -> HostedServices:
     if not settings.supabase_auth_publishable_key.startswith("sb_publishable_"):
         raise RuntimeError("Hosted Auth requires a public sb_publishable_ key")
     try:
+        allowed_owner_id = (os.getenv("FINANCIAL_ALLOWED_OWNER_ID")
+                            or os.getenv("DOCUMENT_WORKER_OWNER_ID"))
         auth = SupabaseAccessTokenVerifier(
             settings.supabase_auth_url,
             settings.supabase_auth_publishable_key,
             issuer=settings.supabase_auth_issuer,
-            allowed_owner_id=(os.getenv("FINANCIAL_ALLOWED_OWNER_ID")
-                              or os.getenv("DOCUMENT_WORKER_OWNER_ID")),
+            allowed_owner_id=allowed_owner_id,
         )
         staging = OciObjectStorageStagingStore(
             required["DOCUMENT_STAGING_NAMESPACE"],
@@ -105,6 +109,9 @@ def build_hosted_services(settings: Settings) -> HostedServices:
             intakes=PostgresDocumentIntakeServiceFactory(documents, staging),
             moves=PostgresDriveMovePlanServiceFactory(
                 documents, PostgresDriveMoveConnectionProvider(documents, secrets)
+            ),
+            pluggy=build_hosted_pluggy(
+                secrets, os.getenv("PLUGGY_CREDENTIALS_SECRET_OCID"), allowed_owner_id
             ),
         )
     except Exception:  # noqa: BLE001 - credentials/provider details must not enter startup logs.
