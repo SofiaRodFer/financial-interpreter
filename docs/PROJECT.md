@@ -6,7 +6,9 @@ Histórico detalhado: `archive/2026-10-08/`; seus estados antigos não prevalece
 ## Resultado esperado
 
 Migrar o Interpretador Financeiro completo para API autenticada compartilhada por
-web/futuro mobile, incorporando organização documental. Uso pessoal inicialmente.
+desktop/futuro mobile, incorporando organização documental. A usuária confirmou
+que o app instalado no computador é a interface principal; web é opcional. O domínio
+será o endpoint HTTPS da API, não uma obrigação de usar o navegador. Uso pessoal inicialmente.
 Preservar SQLite local durante a transição; nenhum dual-write silencioso.
 
 | Domínio | Requisito de aceite |
@@ -63,10 +65,10 @@ bloquear composição e testes sintéticos independentes.
 | Área | Estado / limite |
 | --- | --- |
 | Local financeiro/documental | Implementado; regressão isolada deve permanecer verde. Nenhuma base pessoal foi aberta nesta revisão. |
-| API hospedada | Composição implementada com dois bancos, Auth, intake, consulta/revisão, destinos, grupos e planos Drive. Testada com dependências sintéticas; ainda sem deploy real OCI. |
+| API hospedada | Composição implementada com dois bancos, Auth, intake, consulta/revisão, destinos, grupos e planos Drive. API privada executada na OCI por digest: healthz 200 e requisição financeira sem login 401. Fluxo autenticado e workers ainda não comprovados. |
 | PostgreSQL | Adaptadores e migrations documentos v1–v8 / financeiro v1–v3. Históricos dos dois projetos conferidos via API oficial com PAT restrito; versões e checksums atuais, sem DDL. |
-| OCR/worker | Tesseract português + Poppler e worker implementados; falta execução Linux OCI real com amostras sintéticas e reinício/retry. |
-| Credenciais | Leitor/escritor Vault, suporte SDK a identidade de instância e perfil local explícito, transferência segura para dotenv. PAT de banco restrito criado sem expiração por pedido da usuária e verificado; acesso à Vault provado pelo Cloud Shell. Instância criada; Run Command e administração Docker autorizada provados na VM substituta. Acesso à Vault pela identidade ainda precisa de prova real. |
+| OCR/worker | OCR português de uma página sintética executado no Linux OCI em container de 256 MiB; fila/worker completo e reinício/retry ainda pendentes. |
+| Credenciais | Leitor/escritor Vault, suporte SDK a identidade de instância e perfil local explícito, transferência segura para dotenv. PAT de banco restrito criado sem expiração por pedido da usuária e verificado; acesso à Vault provado pelo Cloud Shell. Instância criada; Run Command e administração Docker autorizada provados na VM substituta. Acesso à Vault e autenticação GHCR pela identidade da VM comprovados; referências financeira/documental separadas e permissões restritas aplicadas. |
 | UI/Auth/Google | UI documental com AuthGate/fila. Login real e OAuth servidor Drive/Sheets pendentes; a interface financeira legada ainda precisa consumir a sessão autenticada. |
 | Infra/recuperação | Docker/Compose e CI ARM64/AMD64 com publicação privada comprovados. Deploy por digest/rollback testado isoladamente. Compartimento, rede sem ingresso, IAM restrito e buckets criados na OCI. VM AMD E2.1.Micro de 1 GB criada após falta de capacidade A1; substituta Running, Docker/Compose e administração pelo agente verificados. CD real, TLS e backup/restore pendentes. Somente recursos gratuitos autorizados. |
 
@@ -84,7 +86,9 @@ de outra aplicação. A arquitetura reutiliza código em teste/produção por co
    conferir custo. Ligar OAuth Drive de servidor com state/PKCE e armazenamento Vault.
    Aceite: login → upload sintético → recibo/job → OCR worker → revisão → Drive →
    repetição idempotente, sem depender de Mac. Registrar limites de cada prova real.
-2. **Fechar paridade financeira/API/UI.** Sessão autenticada na UI financeira,
+2. **Fechar paridade financeira/API/UI desktop.** Preservar a janela instalada
+   (entrypoints/desktop.py, pywebview), ligar a interface local à API HTTPS autenticada
+   e manter SQLite local durante a transição. Sessão autenticada na UI financeira,
    configurações por usuário, Pluggy oficial/webhook/worker e OAuth Sheets próprios.
    Definir substituição/ponte explícita do Meu Pluggy. Sem exportar perfil ou cookies.
 3. **Recuperação e corte.** Dump cifrado fora do banco/host, restore em destino isolado,
@@ -139,7 +143,21 @@ OCI de sete dias (2.016 amostras de máximos de cinco minutos) indicam memória 
 cloud-init done, Docker 29.1.3/Compose 2.40.3 via Run Command, 530 MiB disponíveis e
 45 GB livres. Disco anterior de 50 GB preservado na troca aprovada (total 147 GB).
 Limites iniciais e deploy com token Vault temporário implementados; oito testes Linux
-verificam login/limpeza e rollback (com e sem sudo). Fluxo remoto ainda não executado.
-Próximo passo: concluir MFA GitHub e credencial GHCR de leitura, configurar os segredos
-e owner de runtime, instalar imagem e validar consumo real; depois ligar CD
-com credencial restrita, completar Auth/OAuth e executar o fluxo documental real.
+verificam login/limpeza e rollback (com e sem sudo). CI do commit 5ee7bff passou.
+GHCR de leitura armazenado na Vault; banco financeiro tem segredo próprio, com IAM
+aprovado e restrito a cada segredo. VM leu Vault e autenticou GHCR. Imagem AMD64
+`sha256:1414b86aac854fd3be5686fc0f68047821710d5cd401225c01cd5191fb314a21`
+instalada (246.905.997 bytes). Container `fi-api-smoke` em loopback: healthz 200,
+API financeira sem login 401, running/OOMKilled=false, limite 192 MiB. Não é o deploy
+completo dos três serviços nem prova de capacidade sob carga. O agente OCI demorou
+a entregar comandos; um reinício da fi-runtime foi efetuado, sem tocar menTi.
+`packaging/containers/smoke_hosted.py` comprovou API protegida, TLS verify-full nos dois
+bancos (papel fi_app, somente SELECT 1) e OCR português de uma página sintética
+na OCI: exit 0 em 8,334 s, container 256 MiB/0,5 CPU; não é teste de carga. O teste
+não usa pg_stat_ssl para inferir TLS cliente/pooler, pois essa view pode descrever
+o outro trecho da conexão. Cinco testes locais verificam isolamento do smoke e
+redação de erros. Dotenv local alinhado aos DSNs runtime validados, sem alterar senhas.
+Domínio sofiarodfer.com temporariamente indisponível (usuária resolve Homehost);
+isso só adia DNS/HTTPS público, não desenvolvimento. Endpoint previsto: api-financeiro.
+Próximo passo: configurar owner/Auth real, workers e integração desktop/API;
+depois CD, OAuth Drive/Sheets e fluxo documental autenticado completo.
