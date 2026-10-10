@@ -79,15 +79,39 @@ def submit(cli, metadata: dict, image: str, config: dict) -> str:
     return command['id']
 
 
+def execution_status(cli, metadata: dict, command_id: str) -> dict:
+    """Read the instance execution, not the command submission; never expose logs."""
+    execution = cli('instance-agent', 'command-execution', 'get',
+                    '--instance-id', metadata['instance_id'], '--command-id', command_id)
+    state = execution.get('lifecycle-state')
+    code = (execution.get('content') or {}).get('exit-code')
+    return {'state': state, 'exit_code': code,
+            'succeeded': state == 'SUCCEEDED' and type(code) is int and code == 0}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--metadata', type=Path, required=True)
-    parser.add_argument('--host-config', type=Path, required=True, help='Public paths and registry secret OCID only')
-    parser.add_argument('--image', required=True)
+    parser.add_argument('--host-config', type=Path, help='Public paths and registry secret OCID only')
+    parser.add_argument('--image')
+    parser.add_argument('--command-id', help='Check execution status without printing command output')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
     try:
         metadata = json.loads(args.metadata.read_text())
+        if args.command_id:
+            if args.apply or args.image or args.host_config:
+                raise ValueError('Status cannot submit a deployment')
+            cli = runpy.run_path(str(Path(__file__).with_name('provision.py')))['cli']
+            result = execution_status(cli, metadata, args.command_id)
+            print(json.dumps(result))
+            if result['state'] in ('FAILED', 'TIMED_OUT', 'CANCELED') or (
+                result['state'] == 'SUCCEEDED' and not result['succeeded']
+            ):
+                raise SystemExit(1)
+            return
+        if not args.image or not args.host_config:
+            raise ValueError('Image and host configuration required for deployment')
         config = json.loads(args.host_config.read_text())
         deployment_script(args.image, config)
         if not args.apply:

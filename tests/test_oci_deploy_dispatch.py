@@ -91,3 +91,45 @@ def test_refuses_upload_to_public_or_unowned_bucket(change):
     with pytest.raises(ValueError):
         module.submit(cli, META, IMAGE, CONFIG)
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize('state,code,success', [
+    ('ACCEPTED', None, False), ('IN_PROGRESS', None, False),
+    ('SUCCEEDED', 0, True), ('SUCCEEDED', None, False),
+    ('SUCCEEDED', 1, False), ('FAILED', 0, False), ('SUCCEEDED', False, False),
+])
+def test_status_reads_execution_and_never_exposes_provider_output(state, code, success):
+    calls = []
+    def cli(*args):
+        calls.append(args)
+        return {'lifecycle-state': state, 'content': {
+            'exit-code': code, 'text': 'synthetic-secret', 'message': 'synthetic-secret'}}
+    result = module.execution_status(cli, META, 'command')
+    assert result == {'state': state, 'exit_code': code, 'succeeded': success}
+    assert calls == [('instance-agent', 'command-execution', 'get',
+                      '--instance-id', 'instance', '--command-id', 'command')]
+    assert 'synthetic-secret' not in str(result)
+
+
+@pytest.mark.parametrize('state,code,expected_exit', [
+    ('IN_PROGRESS', None, None), ('SUCCEEDED', 0, None), ('FAILED', 1, 1),
+])
+def test_status_cli_reports_only_execution_evidence(tmp_path, monkeypatch, capsys, state, code, expected_exit):
+    import json
+    import sys
+    metadata = tmp_path / 'metadata.json'
+    metadata.write_text(json.dumps(META))
+    def cli(*args):
+        assert args[:3] == ('instance-agent', 'command-execution', 'get')
+        return {'lifecycle-state': state, 'content': {'exit-code': code, 'text': 'synthetic-secret'}}
+    monkeypatch.setattr(module.runpy, 'run_path', lambda path: {'cli': cli})
+    monkeypatch.setattr(sys, 'argv', ['deploy.py', '--metadata', str(metadata), '--command-id', 'command'])
+    if expected_exit is None:
+        module.main()
+    else:
+        with pytest.raises(SystemExit) as error:
+            module.main()
+        assert error.value.code == expected_exit
+    output = capsys.readouterr()
+    assert json.loads(output.out) == {'state': state, 'exit_code': code, 'succeeded': state == 'SUCCEEDED'}
+    assert 'synthetic-secret' not in output.out + output.err
