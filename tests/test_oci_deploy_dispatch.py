@@ -48,8 +48,11 @@ def test_dispatch_is_public_only_and_uses_existing_vault_rollback_deployer():
     content = json.loads(command[command.index('--content') + 1])
     assert content['output'] == {'outputType': 'TEXT'}
     script = uploaded[0]
-    assert content['source']['sourceType'] == 'OBJECT_STORAGE_URI'
-    assert content['source']['sourceUri'].startswith('https://objectstorage.sa-saopaulo-1.oraclecloud.com/n/synthetic-namespace/b/fi-runtime-artifacts/o/deploy%2F')
+    assert content['source']['sourceType'] == 'OBJECT_STORAGE_TUPLE'
+    assert content['source']['namespaceName'] == 'synthetic-namespace'
+    assert content['source']['bucketName'] == 'fi-runtime-artifacts'
+    import hashlib
+    assert content['source']['objectName'] == 'deploy/' + hashlib.sha256(uploaded[0].encode()).hexdigest() + '.sh'
     assert 'deploy_vault.py' in script
     assert 'capture_output=True' in script
     assert json.loads(command[command.index('--target') + 1]) == {'instanceId': 'instance'}

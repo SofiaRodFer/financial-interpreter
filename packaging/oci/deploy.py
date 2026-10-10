@@ -10,7 +10,6 @@ import re
 import runpy
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.parse import quote
 
 IMAGE = re.compile(r'ghcr\.io/sofiarodfer/financial-interpreter@sha256:[a-f0-9]{64}')
 FILES = ('deploy_vault.py', 'deploy.sh', 'compose.yaml')
@@ -69,13 +68,14 @@ def submit(cli, metadata: dict, image: str, config: dict) -> str:
         cli('os', 'object', 'put', '--namespace-name', namespace,
             '--bucket-name', 'fi-runtime-artifacts', '--name', object_name,
             '--file', str(source), '--force')
-    uri = ('https://objectstorage.sa-saopaulo-1.oraclecloud.com/n/' + quote(namespace, safe='')
-           + '/b/fi-runtime-artifacts/o/' + quote(object_name, safe=''))
     command = cli('instance-agent', 'command', 'create',
                   '--compartment-id', metadata['compartment_id'],
                   '--display-name', 'fi-container-deploy', '--timeout-in-seconds', '900',
                   '--target', json.dumps({'instanceId': metadata['instance_id']}),
-                  '--content', json.dumps({'source': {'sourceType': 'OBJECT_STORAGE_URI', 'sourceUri': uri}, 'output': {'outputType': 'TEXT'}}))
+                  '--content', json.dumps({'source': {
+                      'sourceType': 'OBJECT_STORAGE_TUPLE', 'namespaceName': namespace,
+                      'bucketName': 'fi-runtime-artifacts', 'objectName': object_name,
+                  }, 'output': {'outputType': 'TEXT'}}))
     return command['id']
 
 
