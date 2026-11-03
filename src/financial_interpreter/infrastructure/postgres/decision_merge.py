@@ -16,13 +16,16 @@ def preserve_local_transaction_decisions(
         existing.category is not None and existing.classification_origin is None
     )
     existing_has_local_lifecycle = (
-        existing.excluded
+        existing.classification_origin == "manual"
+        or existing.excluded
         or existing.status in {"consolidated", "split", "replaced"}
         or existing.parent_id is not None
         or existing.superseded_by is not None
     )
     return replace(
         incoming,
+        exported_at=incoming.exported_at or existing.exported_at,
+        export_hash=incoming.export_hash or existing.export_hash,
         id=existing.id,
         source_category=(
             incoming.source_category or existing.source_category

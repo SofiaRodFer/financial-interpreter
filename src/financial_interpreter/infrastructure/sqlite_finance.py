@@ -606,6 +606,8 @@ class TransactionStore:
             for row in rows:
                 if row["id"] not in matched_ids:
                     continue
+                if row["classification_origin"] == "manual":
+                    continue
                 already_classified = (
                     row["category"] == AUTO_TRANSFER_CATEGORY
                     and row["expense_category"] == AUTO_TRANSFER_PATH[0]
@@ -696,7 +698,7 @@ class TransactionStore:
                 """
                 SELECT id, source_category, category, expense_category, transaction_category,
                        transaction_subcategory, classification_origin, status, excluded,
-                       parent_id, superseded_by
+                       parent_id, superseded_by, exported_at, export_hash
                 FROM transactions WHERE source_key = ?
                 """,
                 (transaction.source_key,),
@@ -706,7 +708,8 @@ class TransactionStore:
                 or (existing["category"] is not None and existing["classification_origin"] is None)
             )
             existing_has_local_lifecycle = existing and (
-                bool(existing["excluded"])
+                existing["classification_origin"] == "manual"
+                or bool(existing["excluded"])
                 or existing["status"] in {"consolidated", "split", "replaced"}
                 or existing["parent_id"] is not None
                 or existing["superseded_by"] is not None
@@ -714,6 +717,8 @@ class TransactionStore:
             if preserve_local and existing:
                 transaction = replace(
                     transaction,
+                    exported_at=transaction.exported_at or existing["exported_at"],
+                    export_hash=transaction.export_hash or existing["export_hash"],
                     id=existing["id"],
                     source_category=(
                         transaction.source_category or existing["source_category"]

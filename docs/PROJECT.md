@@ -1,6 +1,6 @@
 # Projeto: requisitos, arquitetura e fila atual
 
-Atualizado em 2026-10-09. Fonte normativa curta após revisão da implementação.
+Atualizado em 2026-11-03. Fonte normativa curta após revisão da implementação.
 Histórico detalhado: `archive/2026-10-08/`; seus estados antigos não prevalecem aqui.
 
 ## Resultado esperado
@@ -104,6 +104,14 @@ do SQL pendente, inclusive criação de papéis nas migrations iniciais. `--appl
 explícito. Falta de credencial não justifica outro commit contendo só o mesmo bloqueio.
 
 ## Evidência desta revisão
+
+Decisões financeiras manuais de inclusão/exclusão prevalecem sobre atualizações
+da fonte e detecção de faturas em SQLite e no merge PostgreSQL. Regressões cobrem
+autotransferência reconsiderada, reabertura e prévia incremental do Sheets.
+Transação FGTS indicada pela usuária reconsiderada no SQLite após backup íntegro;
+elegibilidade de exportação conferida após executar as rotinas de abertura.
+Próxima verificação operacional: exportação pelo app atualizado para restaurar a
+linha no Sheets; nenhuma escrita externa na planilha foi executada neste lote.
 
 Sondagem inicial de capacidade (`packaging/containers/benchmark.py`): imagem Linux
 ARM64 em VM local de 1 GB; grupo de processos limitado a 700 MiB, sem swap e a

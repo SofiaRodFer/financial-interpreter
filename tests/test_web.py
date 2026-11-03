@@ -694,7 +694,14 @@ class WebTests(unittest.TestCase):
                 )["unchanged"],
                 1,
             )
-            store.upsert(replace(store.get(item.id), excluded=True, status="excluded"))
+            # A provider refresh must not remove an explicitly included row.
+            store.upsert(replace(item, excluded=True, status="excluded", classification_origin="system"))
+            self.assertFalse(store.get(item.id).excluded)
+            self.assertEqual(
+                endpoints["/api/export/preview"](request, http_request=local_request())["unchanged"],
+                1,
+            )
+            store.upsert(replace(store.get(item.id), excluded=True, status="excluded"), preserve_local=False)
             review = endpoints["/api/transactions"](
                 request=local_request(), start=None, end=None, include_suggestions=False
             )

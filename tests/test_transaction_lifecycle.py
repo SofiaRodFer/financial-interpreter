@@ -1,4 +1,5 @@
 from datetime import date
+from dataclasses import replace
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -15,6 +16,50 @@ from financial_interpreter.modules.finance.transaction_lifecycle import (
     TransactionLifecycleNotFound,
     TransactionLifecycleService,
 )
+from financial_interpreter.modules.finance.normalization import normalize_transaction
+from financial_interpreter.infrastructure.postgres.decision_merge import preserve_local_transaction_decisions
+
+
+@pytest.mark.parametrize("manual_excluded", [False, True])
+def test_manual_lifecycle_survives_provider_refresh_and_reopen(tmp_path, manual_excluded):
+    path = tmp_path / "finance.sqlite3"
+    store = TransactionStore(path)
+    incoming = normalize_transaction(
+        {"external_id": "fgts", "date": "2026-10-30", "amount": "500",
+         "description": "PIX recebido", "category": "Same person transfer"},
+        source="pluggy_api", account_id="account-1",
+    )
+    store.upsert(incoming)
+    classified = replace(incoming, category="FGTS", expense_category="Receitas",
+                         transaction_category="Receitas", transaction_subcategory="FGTS",
+                         classification_origin="manual")
+    store.upsert(classified, preserve_local=False)
+    service = TransactionLifecycleService(store)
+    chosen = (service.exclude if manual_excluded else service.restore)(incoming.id)
+    assert preserve_local_transaction_decisions(chosen, incoming).excluded is manual_excluded
+    store.upsert(incoming)
+    reopened = TransactionStore(path)
+    reopened.exclude_system_autotransfers()
+    reopened.exclude_system_card_bill_payments()
+    saved = reopened.get(incoming.id)
+    assert saved.excluded is manual_excluded
+    assert saved.status == ("excluded" if manual_excluded else "pending")
+    assert saved.category == "FGTS"
+    assert saved.exportable is (not manual_excluded)
+
+
+def test_manual_restore_wins_over_card_payment_detection(tmp_path):
+    store = TransactionStore(tmp_path / "finance.sqlite3")
+    payment = replace(transaction(), amount=Decimal("15"), source_category="Credit card payment")
+    counterpart = replace(transaction(), id="other", account_id="other-account")
+    store.upsert(payment)
+    store.upsert(counterpart)
+    service = TransactionLifecycleService(store)
+    service.restore(payment.id)
+    service.restore(counterpart.id)
+    assert store.exclude_system_card_bill_payments() == 0
+    assert store.get(payment.id).exportable
+    assert store.get(counterpart.id).exportable
 
 
 def transaction():

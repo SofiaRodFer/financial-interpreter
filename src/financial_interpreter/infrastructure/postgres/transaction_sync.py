@@ -275,6 +275,8 @@ class PostgresTransactionSyncRepository(
             for item in transactions:
                 if item["id"] not in matched_ids:
                     continue
+                if item["classification_origin"] == "manual":
+                    continue
                 already_classified = (
                     item["category"] == AUTO_TRANSFER_CATEGORY
                     and item["expense_category"] == AUTO_TRANSFER_PATH[0]
