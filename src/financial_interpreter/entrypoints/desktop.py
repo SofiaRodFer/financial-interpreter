@@ -8,9 +8,8 @@ import socket
 import sys
 import threading
 import time
+from http.client import HTTPConnection, HTTPException
 from pathlib import Path
-from urllib.error import URLError
-from urllib.request import urlopen
 
 HOST = "127.0.0.1"
 APP_SUPPORT = Path.home() / "Library" / "Application Support" / "Financial Interpreter"
@@ -54,16 +53,15 @@ def _prepare_environment() -> None:
     os.chdir(APP_SUPPORT)
 
 
-def _health_url(port: int) -> str:
-    return f"http://{HOST}:{port}/api/health"
-
-
 def _server_is_ready(port: int) -> bool:
+    connection = HTTPConnection(HOST, port, timeout=0.4)
     try:
-        with urlopen(_health_url(port), timeout=0.4) as response:
-            return response.status == 200
-    except (OSError, URLError, TimeoutError):
+        connection.request("GET", "/api/health")
+        return connection.getresponse().status == 200
+    except (OSError, HTTPException):
         return False
+    finally:
+        connection.close()
 
 
 def _port_is_available(port: int) -> bool:

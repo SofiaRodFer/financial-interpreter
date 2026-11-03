@@ -1,4 +1,5 @@
 from pathlib import Path
+import ssl
 
 from PyInstaller.utils.hooks import collect_submodules
 
@@ -16,6 +17,12 @@ DATAS = [
         str(Path("financial_interpreter") / "infrastructure" / "migrations"),
     ),
 ]
+
+# This Python runtime loads its additional certificate policy from beside ssl.py.
+# Preserve that policy when freezing; SSLContext creation otherwise fails before TLS.
+ssl_policy = Path(ssl.__file__).with_name("codex-rejected-cas.pem")
+if ssl_policy.is_file():
+    DATAS.append((str(ssl_policy), "."))
 
 
 a = Analysis(

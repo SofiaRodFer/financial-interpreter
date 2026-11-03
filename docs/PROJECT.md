@@ -110,8 +110,13 @@ da fonte e detecção de faturas em SQLite e no merge PostgreSQL. Regressões co
 autotransferência reconsiderada, reabertura e prévia incremental do Sheets.
 Transação FGTS indicada pela usuária reconsiderada no SQLite após backup íntegro;
 elegibilidade de exportação conferida após executar as rotinas de abertura.
-Próxima verificação operacional: exportação pelo app atualizado para restaurar a
-linha no Sheets; nenhuma escrita externa na planilha foi executada neste lote.
+Exportação pontual do FGTS executada: uma linha atualizada; releitura pela API do
+Sheets confirmou desconsiderada=não e categoria FGTS. Prévia posterior sem mudanças.
+Executável macOS recompilado (o app aberto ainda era de 09/10); sondagem de abertura
+agora usa HTTP direto em loopback, sem descoberta de proxy do sistema. Abertura real
+e preservação da inclusão conferidas no app atualizado. Bundle inclui o arquivo de
+política de certificados exigido pelo runtime Python; sem ele, SSLContext falhava
+antes de conectar ao Sheets. Verificação TLS permanece ativa.
 
 Sondagem inicial de capacidade (`packaging/containers/benchmark.py`): imagem Linux
 ARM64 em VM local de 1 GB; grupo de processos limitado a 700 MiB, sem swap e a
