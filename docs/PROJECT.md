@@ -110,6 +110,10 @@ mensal em BRL pela mesma classificação usada na exportação. A planilha calcu
 os valores das linhas 18–22 a partir da coluna de fluxo em `Transacoes`; a
 reconciliação dos 12 meses confirmou 60 células e preservou as fórmulas de 23–25.
 Aportes e resgates de cofrinho são classificados como renda fixa.
+Na aba Investimentos, a conciliação mensal usa posições BRL observadas nas duas
+datas de referência da mesma cobertura. Posições fora do fechamento ficam datadas;
+aportes de renda fixa identificados em outro mês entram no ajuste de defasagem.
+Sem posições comparáveis, a variação e a diferença ficam indisponíveis.
 
 Decisões financeiras manuais de inclusão/exclusão prevalecem sobre atualizações
 da fonte e detecção de faturas em SQLite e no merge PostgreSQL. Regressões cobrem

@@ -621,6 +621,15 @@ function renderAnalysis() {
       <td>${amount(row.contributions)}</td><td>${amount(row.withdrawals)}</td><td>${amount(row.proceeds)}</td>
       <td>${amount(row.net_contributions)}</td><td><strong>${amount(row.cumulative_net_contributions)}</strong></td></tr>
   `).join("");
+  const observedAmount = (value) => value == null ? "—" : amount(value);
+  $("#analysisPortfolioReconciliation").innerHTML = (investments.portfolio_reconciliation || []).map((row) => {
+    const positionNote = !row.observed_on ? "Sem posição registrada" : row.observed_on === row.cutoff
+      ? displayDate(row.observed_on) : `${displayDate(row.observed_on)} · sem fechamento`;
+    return `<tr><th scope="row">${escapeHtml(monthLabel(row.period))}/${escapeHtml(row.period.slice(0, 4))}</th>
+      <td>${observedAmount(row.observed_balance)}<small class="investment-position-date">${escapeHtml(positionNote)}</small></td>
+      <td>${observedAmount(row.portfolio_change)}</td><td>${observedAmount(row.net_contributions)}</td>
+      <td>${observedAmount(row.timing_adjustment)}</td><td><strong>${observedAmount(row.unreconciled_change)}</strong></td></tr>`;
+  }).join("");
   const portfolio = investments.portfolio || {};
   const accountReported = investments.account_reported_balances || {};
   $("#analysisInvestmentPortfolio").textContent = portfolio.available ? amount(portfolio.balance) : "Sem posição";

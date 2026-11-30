@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -150,6 +151,40 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(rows[-1]["cumulative_net_contributions"], "750.00")
         self.assertEqual(rows[-1]["proceeds"], "4.00")
         self.assertEqual(current["summary"]["expense_total"], "0.00")
+
+    def test_reconciliation_keeps_late_investment_out_of_its_purchase_month_snapshot(self):
+        october = date(2026, 10, 31)
+        november = date(2026, 11, 30)
+        contribution = replace(
+            transaction("cash", october, "-4000", "Aplicação RDB", excluded=True),
+            source="pluggy_api", raw={"raw": {"item_id": "connection"}},
+        )
+        position = {"investment_id": "existing", "item_id": "connection", "type": "FIXED_INCOME"}
+        snapshots = [
+            {**position, "captured_on": "2026-09-15", "balance": "9900"},
+            {**position, "captured_on": "2026-10-31", "balance": "10000"},
+            {**position, "captured_on": "2026-11-30", "balance": "10100"},
+            {**position, "investment_id": "late", "captured_on": "2026-11-01", "balance": "4000",
+             "amount_original": "4000", "raw": {"purchaseDate": "2026-10-31T03:00:00.000Z"}},
+            {**position, "investment_id": "late", "captured_on": "2026-11-30", "balance": "4028"},
+        ]
+
+        def reconcile(items):
+            return analyze_periods(
+                items, start=date(2026, 8, 1), end=november, investment_snapshots=snapshots,
+            )["current"]["investments"]["portfolio_reconciliation"]
+
+        aug, sep, oct, nov = reconcile([contribution])
+        self.assertIsNone(aug["observed_balance"])
+        self.assertEqual(sep["observed_on"], "2026-09-15")
+        self.assertIsNone(oct["portfolio_change"])
+        self.assertEqual(oct["observed_balance"], "10000.00")
+        self.assertEqual(oct["net_contributions"], "4000.00")
+        self.assertEqual(nov["portfolio_change"], "4128.00")
+        self.assertEqual(nov["timing_adjustment"], "4000.00")
+        self.assertEqual(nov["unreconciled_change"], "128.00")
+        ambiguous = reconcile([contribution, replace(contribution, id="second")])[-1]
+        self.assertEqual(ambiguous["timing_adjustment"], "0.00")
 
     def test_portfolio_uses_the_latest_snapshot_of_each_asset_before_period_end(self):
         result = analyze_periods(

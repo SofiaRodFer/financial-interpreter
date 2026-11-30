@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+from bisect import bisect_right
+from calendar import monthrange
 from collections import defaultdict
 from collections.abc import Iterable
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -15,7 +17,7 @@ from financial_interpreter.modules.finance.domain import (
     normalize_description,
 )
 
-from .investment_activity import monthly_investment_activity
+from .investment_activity import classify_investment_activity, monthly_investment_activity
 
 AUTO_TRANSFER = "AUTOTRANSFERENCIA"
 NO_CATEGORY = "Sem categoria"
@@ -330,6 +332,107 @@ def _portfolio_at(snapshots: Iterable[dict[str, Any]], end: date) -> dict[str, A
     }
 
 
+def _snapshot_day(value: Any) -> date | None:
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def _investment_timing_matches(
+    transactions: Iterable[Transaction], snapshots_by_day: dict[date, list[dict[str, Any]]],
+) -> list[tuple[date, date, Decimal]]:
+    """Match unique contributions and securities by connection, purchase date and principal."""
+    cash_counts: dict[tuple[str, date, Decimal], int] = defaultdict(int)
+    for item in transactions:
+        activity = classify_investment_activity(item)
+        if item.source != "pluggy_api" or activity != ("contributions", "Renda fixa"):
+            continue
+        nested = item.raw.get("raw")
+        item_id = item.raw.get("item_id")
+        if not item_id and isinstance(nested, dict):
+            item_id = nested.get("item_id")
+        if item_id:
+            cash_counts[(str(item_id), item.occurred_on, -item.amount)] += 1
+
+    observations: dict[tuple[str, date, Decimal], list[date]] = defaultdict(list)
+    seen: set[str] = set()
+    for captured_on, snapshots in sorted(snapshots_by_day.items()):
+        for snapshot in snapshots:
+            investment_id = str(snapshot.get("investment_id") or "")
+            if not investment_id or investment_id in seen:
+                continue
+            seen.add(investment_id)
+            if snapshot.get("type") != "FIXED_INCOME":
+                continue
+            purchase_day = _snapshot_day(_snapshot_raw(snapshot).get("purchaseDate"))
+            try:
+                principal = Decimal(str(snapshot.get("amount_original") or "0"))
+                balance = Decimal(str(snapshot.get("balance") or "0"))
+            except ArithmeticError:
+                continue
+            item_id = snapshot.get("item_id")
+            if (
+                item_id and purchase_day and principal.is_finite() and principal > 0
+                and balance.is_finite() and balance > 0
+            ):
+                observations[(str(item_id), purchase_day, money(principal))].append(captured_on)
+    return [
+        (purchase_day, captured[0], amount)
+        for (item_id, purchase_day, amount), captured in observations.items()
+        if cash_counts[(item_id, purchase_day, amount)] == 1
+        and len(captured) == 1 and purchase_day < captured[0]
+    ]
+
+
+def _monthly_portfolio_reconciliation(
+    activity: list[dict[str, str]], transactions: list[Transaction],
+    snapshots: list[dict[str, Any]], start: date, end: date,
+) -> list[dict[str, Any]]:
+    """Compare observed BRL positions only when both cutoff dates were captured."""
+    by_day: dict[date, list[dict[str, Any]]] = defaultdict(list)
+    for snapshot in snapshots:
+        captured_on = _snapshot_day(snapshot.get("captured_on"))
+        if captured_on and snapshot.get("currency", "BRL") == "BRL" and not _is_account_reported_balance(snapshot):
+            by_day[captured_on].append(snapshot)
+    dates = sorted(by_day)
+    matches = _investment_timing_matches(transactions, by_day)
+
+    def pending(cutoff: date) -> Decimal:
+        return sum((amount for purchase, captured, amount in matches if purchase <= cutoff < captured), Decimal("0"))
+
+    opening = start - timedelta(days=1) if start > date.min else None
+    rows = []
+    for flow in activity:
+        first = date.fromisoformat(flow["period"] + "-01")
+        cutoff = min(end, first.replace(day=monthrange(first.year, first.month)[1]))
+        prior_index = bisect_right(dates, cutoff) - 1
+        observed = dates[prior_index] if prior_index >= 0 and dates[prior_index] >= first else None
+        observed_balance = _portfolio_at(by_day[observed], observed)["balance"] if observed else None
+        change = adjustment = remainder = None
+        if observed == cutoff and opening in by_day:
+            opening_items = {s.get("item_id") for s in by_day[opening]}
+            closing_items = {s.get("item_id") for s in by_day[cutoff]}
+            same_scope = None not in opening_items and "" not in opening_items and opening_items == closing_items
+            if same_scope:
+                opening_balance = _portfolio_at(by_day[opening], opening)["balance"]
+                change = Decimal(observed_balance) - Decimal(opening_balance)
+                adjustment = pending(opening) - pending(cutoff)
+                remainder = change - Decimal(flow["net_contributions"]) - adjustment
+        rows.append({
+            "period": flow["period"],
+            "cutoff": cutoff.isoformat(),
+            "observed_on": observed.isoformat() if observed else None,
+            "observed_balance": observed_balance,
+            "net_contributions": flow["net_contributions"],
+            "portfolio_change": _money(change) if change is not None else None,
+            "timing_adjustment": _money(adjustment) if adjustment is not None else None,
+            "unreconciled_change": _money(remainder) if remainder is not None else None,
+        })
+        opening = cutoff
+    return rows
+
+
 def _snapshot(transactions: Iterable[Transaction], start: date, end: date) -> dict[str, Any]:
     transactions = list(transactions)
     items = [transaction for transaction in transactions if _eligible(transaction)]
@@ -482,6 +585,9 @@ def analyze_periods(
         )
     current_portfolio = _portfolio_at(snapshots, end)
     current["investments"]["portfolio"] = current_portfolio
+    current["investments"]["portfolio_reconciliation"] = _monthly_portfolio_reconciliation(
+        current["investments"]["monthly_activity"], items, snapshots, start, end,
+    )
     current["investments"]["account_reported_balances"] = _account_reported_balances_at(
         snapshots, end
     )
