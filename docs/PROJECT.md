@@ -1,6 +1,6 @@
 # Projeto: requisitos, arquitetura e fila atual
 
-Atualizado em 2026-11-03. Fonte normativa curta após revisão da implementação.
+Atualizado em 2026-11-30. Fonte normativa curta após revisão da implementação.
 Histórico detalhado: `archive/2026-10-08/`; seus estados antigos não prevalecem aqui.
 
 ## Resultado esperado
@@ -104,6 +104,11 @@ do SQL pendente, inclusive criação de papéis nas migrations iniciais. `--appl
 explícito. Falta de credencial não justifica outro commit contendo só o mesmo bloqueio.
 
 ## Evidência desta revisão
+
+Análise de investimentos mostra aportes, resgates, proventos e fluxo líquido
+mensal em BRL pela mesma classificação usada na exportação. A planilha calcula
+os valores das linhas 18–22 a partir da coluna de fluxo em `Transacoes`; a
+reconciliação dos 12 meses confirmou 60 células e preservou as fórmulas de 23–25.
 
 Decisões financeiras manuais de inclusão/exclusão prevalecem sobre atualizações
 da fonte e detecção de faturas em SQLite e no merge PostgreSQL. Regressões cobrem

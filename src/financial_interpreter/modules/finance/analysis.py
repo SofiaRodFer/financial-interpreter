@@ -15,6 +15,8 @@ from financial_interpreter.modules.finance.domain import (
     normalize_description,
 )
 
+from .investment_activity import monthly_investment_activity
+
 AUTO_TRANSFER = "AUTOTRANSFERENCIA"
 NO_CATEGORY = "Sem categoria"
 REVENUE_CATEGORY = "Receitas"
@@ -329,7 +331,13 @@ def _portfolio_at(snapshots: Iterable[dict[str, Any]], end: date) -> dict[str, A
 
 
 def _snapshot(transactions: Iterable[Transaction], start: date, end: date) -> dict[str, Any]:
+    transactions = list(transactions)
     items = [transaction for transaction in transactions if _eligible(transaction)]
+    investment_months = monthly_investment_activity(transactions, start, end)
+    investment_totals = {
+        key: sum((Decimal(row[key]) for row in investment_months), Decimal("0"))
+        for key in ("contributions", "withdrawals", "proceeds", "net_contributions")
+    }
     expenses = sum(
         (abs(item.amount) for item in items if item.amount < 0), Decimal("0")
     )
@@ -339,10 +347,6 @@ def _snapshot(transactions: Iterable[Transaction], start: date, end: date) -> di
     )
     income = sum((item.amount for item in items if item.amount > 0), Decimal("0"))
     revenue = sum((item.amount for item in items if _is_revenue(item)), Decimal("0"))
-    investment_contributions = sum(
-        (abs(item.amount) for item in items if item.amount < 0 and _is_investment(item)),
-        Decimal("0"),
-    )
     investment_withdrawals = sum(
         (item.amount for item in items if item.amount > 0 and _is_investment(item)),
         Decimal("0"),
@@ -411,9 +415,8 @@ def _snapshot(transactions: Iterable[Transaction], start: date, end: date) -> di
             },
         },
         "investments": {
-            "contributions": _money(investment_contributions),
-            "withdrawals": _money(investment_withdrawals),
-            "net_contributions": _money(investment_contributions - investment_withdrawals),
+            **{key: _money(value) for key, value in investment_totals.items()},
+            "monthly_activity": investment_months,
             "count": sum(_is_investment(item) for item in items),
             "rankings": {
                 "subcategory": _rank_by_amount(

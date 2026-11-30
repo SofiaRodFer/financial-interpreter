@@ -17,10 +17,14 @@ from financial_interpreter.connectors.sheet_history import (
 )
 from financial_interpreter.infrastructure.keychain import SecretStore
 from financial_interpreter.modules.finance.domain import Transaction
+from financial_interpreter.modules.finance.investment_activity import classify_investment_activity
 
 
 class GoogleSheetsError(RuntimeError):
     pass
+
+
+INVESTMENT_FLOW_HEADER = "categoria_fluxo_investimento"
 
 
 DEFAULT_DATABASE_HEADERS = [
@@ -54,7 +58,19 @@ DEFAULT_DATABASE_HEADERS = [
     "transacao_pai",
     "exportado_em",
     "atualizado_em",
+    INVESTMENT_FLOW_HEADER,
 ]
+
+
+def _investment_flow_category(transaction: Transaction) -> str:
+    activity = classify_investment_activity(transaction)
+    return activity.category if activity and activity.kind != "proceeds" else ""
+
+
+def _exportable(transaction: Transaction, headers: Iterable[str]) -> bool:
+    return transaction.exportable or (
+        INVESTMENT_FLOW_HEADER in headers and bool(_investment_flow_category(transaction))
+    )
 
 
 @dataclass(frozen=True)
@@ -326,7 +342,7 @@ class GoogleSheetsClient:
                 else:
                     updates.append((row_number, row))
                     changes["updated"].append(transaction.id)
-            elif transaction.exportable:
+            elif _exportable(transaction, headers):
                 new_rows.append(row)
                 changes["inserted"].append(transaction.id)
         return (
@@ -347,7 +363,7 @@ class GoogleSheetsClient:
         transaction_list = tuple(transactions)
         if dry_run:
             if self.config.worksheet not in self._metadata_titles():
-                eligible = tuple(item for item in transaction_list if item.exportable)
+                eligible = tuple(item for item in transaction_list if _exportable(item, self.config.headers))
                 return {
                     "inserted": len(eligible),
                     "updated": 0,
@@ -493,6 +509,7 @@ class GoogleSheetsClient:
             "transacao_pai": transaction.parent_id or "",
             "exportado_em": transaction.exported_at or "",
             "atualizado_em": transaction.source_updated_at or "",
+            INVESTMENT_FLOW_HEADER: _investment_flow_category(transaction),
             # Nomes legados continuam disponíveis se a aba já os possuir.
             "source": transaction.source,
             "account_id": transaction.account_id,
@@ -512,6 +529,9 @@ class GoogleSheetsClient:
             transaction,
             [header for header in DEFAULT_DATABASE_HEADERS if header not in {"exportado_em", "atualizado_em"}],
         )
+        if not values[-1]:
+            # Preserve hashes of previously exported rows without an investment flow.
+            values.pop()
         return hashlib.sha256(json.dumps(values, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
 
     @staticmethod

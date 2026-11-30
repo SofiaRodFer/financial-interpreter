@@ -279,6 +279,16 @@
           </section>
 
           <section class="analysis-section" data-analysis-panel="investments" data-analysis-mode-panel="investments">
+            <article class="analysis-chart-card">
+              <div class="chart-card-heading"><h4>Movimentação mensal de investimentos</h4></div>
+              <p class="analysis-note">O aporte líquido desconta resgates e vencimentos. O acumulado começa na data inicial do filtro. Proventos pagos em conta aparecem à parte.</p>
+              <div class="analysis-offenders-wrap">
+                <table class="investment-activity" aria-label="Movimentação mensal de investimentos em reais">
+                  <thead><tr><th scope="col">Mês</th><th scope="col">Aportes</th><th scope="col">Resgates e vencimentos</th><th scope="col">Proventos em conta</th><th scope="col">Aporte líquido</th><th scope="col">Acumulado no período</th></tr></thead>
+                  <tbody id="analysisInvestmentActivity"></tbody>
+                </table>
+              </div>
+            </article>
             <div class="analysis-section-heading"><div><span class="step-kicker">INVESTIMENTOS</span><h3>Carteira e vencimentos</h3></div><span id="analysisInvestmentCount" class="analysis-section-note"></span></div>
             <div class="planning-grid">
               <article class="planning-card accent"><span>Patrimônio investido</span><strong id="analysisInvestmentPortfolio">—</strong><small id="analysisInvestmentPortfolioNote">aguardando primeiro snapshot da Pluggy</small></article>

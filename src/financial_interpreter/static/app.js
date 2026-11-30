@@ -616,6 +616,11 @@ function renderAnalysis() {
   $("#analysisRevenueCount").textContent = `${revenue.count || 0} entradas classificadas`;
   renderRankingChart("#analysisRevenueChart", revenue.rankings?.subcategory, comparisonRevenue.rankings?.subcategory, state.analysisChartMode, "Nenhuma receita classificada neste período.");
   const investments = current.investments || {};
+  $("#analysisInvestmentActivity").innerHTML = (investments.monthly_activity || []).map((row) => `
+    <tr><th scope="row">${escapeHtml(monthLabel(row.period))}/${escapeHtml(row.period.slice(0, 4))}</th>
+      <td>${amount(row.contributions)}</td><td>${amount(row.withdrawals)}</td><td>${amount(row.proceeds)}</td>
+      <td>${amount(row.net_contributions)}</td><td><strong>${amount(row.cumulative_net_contributions)}</strong></td></tr>
+  `).join("");
   const portfolio = investments.portfolio || {};
   const accountReported = investments.account_reported_balances || {};
   $("#analysisInvestmentPortfolio").textContent = portfolio.available ? amount(portfolio.balance) : "Sem posição";

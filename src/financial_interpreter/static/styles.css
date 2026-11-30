@@ -378,6 +378,10 @@ select { appearance: none; padding-right: 36px; background-image: linear-gradien
 .timeline-column strong { font-size: 11px; }
 .timeline-column small { color: var(--muted); font-size: 9px; white-space: nowrap; }
 .analysis-offenders-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 13px; }
+.investment-activity { min-width: 640px; }
+.investment-activity th, .investment-activity td { padding: 10px 12px; }
+.investment-activity td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.investment-activity th:not(:first-child), .investment-activity td { text-align: right; }
 .analysis-offenders { min-width: 660px; border: 0; }
 .analysis-offenders th { padding: 11px 13px; background: var(--color-accent-subtle); }
 .analysis-offenders td { padding: 12px 13px; }

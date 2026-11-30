@@ -111,6 +111,20 @@ class FakeService:
 
 
 class GoogleSheetsTests(unittest.TestCase):
+    def test_excluded_investment_export_preserves_exclusion_and_ignores_salary_pix(self):
+        rows = []
+        client = GoogleSheetsClient(MemorySecretStore(), GoogleSheetsConfig("sheet-id", Path("credentials.json")))
+        client._service = FakeService(rows)
+        cofrinho = replace(self.transaction(), description="Aporte na carteira Cofrinho", amount=Decimal("-100"), excluded=True, status="excluded")
+        salary_pix = replace(cofrinho, id="salary-pix", description="PIX Saque Troco")
+        self.assertEqual(client.preview_transactions([cofrinho, salary_pix])["inserted"], 1)
+        self.assertEqual(client.sync_transactions([cofrinho, salary_pix])["inserted"], 1)
+        exported = dict(zip(rows[0], rows[1]))
+        self.assertEqual(exported["categoria_fluxo_investimento"], "Reserva Emergencial")
+        self.assertEqual(exported["desconsiderada"], "sim")
+        self.assertEqual(exported["valor"], -100)
+        self.assertEqual(client.sync_transactions([cofrinho])["unchanged"], 1)
+
     def test_native_dates_exclusions_and_incremental_changes(self):
         rows = []
         client = GoogleSheetsClient(MemorySecretStore(), GoogleSheetsConfig("sheet-id", Path("credentials.json")))

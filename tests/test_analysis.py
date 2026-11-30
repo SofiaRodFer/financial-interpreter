@@ -133,6 +133,24 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(result["investments"]["net_contributions"], "300.00")
         self.assertEqual(result["timeline"][0]["investment_contributions"], "300.00")
 
+    def test_investment_activity_counts_excluded_flows_and_keeps_proceeds_separate(self):
+        january, march = date(2026, 1, 15), date(2026, 3, 15)
+        current = analyze_periods(
+            [
+                transaction("1", january, "-500", "Aplicação RDB", excluded=True),
+                transaction("2", january, "-300", "Aporte na carteira Cofrinho", excluded=True),
+                transaction("3", march, "150", "Valor recebido de Investimentos", excluded=True),
+                transaction("4", march, "4", "Valor recebido de Investimentos", expense="Receitas", subcategory="Proventos/Investim."),
+                transaction("5", march, "-100", "Compra de Renda Variável", excluded=True),
+                transaction("6", march, "-800", "PIX Saque Troco", excluded=True),
+            ], start=date(2026, 1, 1), end=march,
+        )["current"]
+        rows = current["investments"]["monthly_activity"]
+        self.assertEqual([row["net_contributions"] for row in rows], ["800.00", "0.00", "-50.00"])
+        self.assertEqual(rows[-1]["cumulative_net_contributions"], "750.00")
+        self.assertEqual(rows[-1]["proceeds"], "4.00")
+        self.assertEqual(current["summary"]["expense_total"], "0.00")
+
     def test_portfolio_uses_the_latest_snapshot_of_each_asset_before_period_end(self):
         result = analyze_periods(
             [],
