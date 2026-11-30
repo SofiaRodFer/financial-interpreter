@@ -116,14 +116,17 @@ class GoogleSheetsTests(unittest.TestCase):
         client = GoogleSheetsClient(MemorySecretStore(), GoogleSheetsConfig("sheet-id", Path("credentials.json")))
         client._service = FakeService(rows)
         cofrinho = replace(self.transaction(), description="Aporte na carteira Cofrinho", amount=Decimal("-100"), excluded=True, status="excluded")
+        resgate = replace(cofrinho, id="resgate", description="Resgate na carteira Cofrinho", amount=Decimal("40"))
         salary_pix = replace(cofrinho, id="salary-pix", description="PIX Saque Troco")
-        self.assertEqual(client.preview_transactions([cofrinho, salary_pix])["inserted"], 1)
-        self.assertEqual(client.sync_transactions([cofrinho, salary_pix])["inserted"], 1)
-        exported = dict(zip(rows[0], rows[1]))
-        self.assertEqual(exported["categoria_fluxo_investimento"], "Reserva Emergencial")
-        self.assertEqual(exported["desconsiderada"], "sim")
-        self.assertEqual(exported["valor"], -100)
-        self.assertEqual(client.sync_transactions([cofrinho])["unchanged"], 1)
+        transactions = [cofrinho, resgate, salary_pix]
+        self.assertEqual(client.preview_transactions(transactions)["inserted"], 2)
+        self.assertEqual(client.sync_transactions(transactions)["inserted"], 2)
+        for row, amount in zip(rows[1:], (-100, 40), strict=True):
+            exported = dict(zip(rows[0], row))
+            self.assertEqual(exported["categoria_fluxo_investimento"], "Renda fixa")
+            self.assertEqual(exported["desconsiderada"], "sim")
+            self.assertEqual(exported["valor"], amount)
+        self.assertEqual(client.sync_transactions(transactions)["unchanged"], 2)
 
     def test_native_dates_exclusions_and_incremental_changes(self):
         rows = []

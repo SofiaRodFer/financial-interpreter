@@ -14,16 +14,16 @@ _CONTRIBUTION_CATEGORIES = {
     "APLICACAO CDB": "Renda fixa",
     "APLICACAO EM CDB": "Renda fixa",
     "APLICACAO EM LCI": "Renda fixa",
-    "APORTE NA CARTEIRA COFRINHO": "Reserva Emergencial",
+    "APORTE NA CARTEIRA COFRINHO": "Renda fixa",
     "COMPRA DE RENDA VARIAVEL": "Ações",
     "VALOR TRANSFERIDO PARA INVESTIMENTOS": "Outros",
 }
 _WITHDRAWAL_CATEGORIES = {
     "RESGATE RDB": "Renda fixa",
     "RESGATE CDB": "Renda fixa",
-    "RESGATE NA CARTEIRA COFRINHO": "Reserva Emergencial",
+    "RESGATE NA CARTEIRA COFRINHO": "Renda fixa",
 }
-_CATEGORIES = frozenset(_CONTRIBUTION_CATEGORIES.values())
+_CATEGORIES = {"Ações", "Renda fixa", "Reserva Emergencial", "Outros"}
 
 
 class InvestmentActivity(NamedTuple):

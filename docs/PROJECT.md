@@ -109,6 +109,7 @@ Análise de investimentos mostra aportes, resgates, proventos e fluxo líquido
 mensal em BRL pela mesma classificação usada na exportação. A planilha calcula
 os valores das linhas 18–22 a partir da coluna de fluxo em `Transacoes`; a
 reconciliação dos 12 meses confirmou 60 células e preservou as fórmulas de 23–25.
+Aportes e resgates de cofrinho são classificados como renda fixa.
 
 Decisões financeiras manuais de inclusão/exclusão prevalecem sobre atualizações
 da fonte e detecção de faturas em SQLite e no merge PostgreSQL. Regressões cobrem
