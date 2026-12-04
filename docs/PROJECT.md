@@ -1,6 +1,6 @@
 # Projeto: requisitos, arquitetura e fila atual
 
-Atualizado em 2026-11-30. Fonte normativa curta após revisão da implementação.
+Atualizado em 2026-12-03. Fonte normativa curta após revisão da implementação.
 Histórico detalhado: `archive/2026-10-08/`; seus estados antigos não prevalecem aqui.
 
 ## Resultado esperado
@@ -104,6 +104,10 @@ do SQL pendente, inclusive criação de papéis nas migrations iniciais. `--appl
 explícito. Falta de credencial não justifica outro commit contendo só o mesmo bloqueio.
 
 ## Evidência desta revisão
+
+Junções e separações gravam a substituição dos originais e as derivadas na mesma
+transação, com checagem de alterações concorrentes. A exportação marca originais
+já presentes no Sheets como consolidados e inclui somente a derivada ativa.
 
 Análise de investimentos mostra aportes, resgates, proventos e fluxo líquido
 mensal em BRL pela mesma classificação usada na exportação. A planilha calcula

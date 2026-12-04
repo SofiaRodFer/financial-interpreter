@@ -25,5 +25,9 @@ class PostgresTransactionCompositionRepository(TransactionCompositionRepository)
     def get(self, transaction_id: str) -> Transaction | None:
         return self._listing.get(transaction_id)
 
-    def upsert_many(self, transactions: Iterable[Transaction]) -> None:
-        self._writer.upsert_many(transactions, preserve_local=True)
+    def save_composition(
+        self, transactions: Iterable[Transaction], *, originals: Iterable[Transaction]
+    ) -> None:
+        self._writer.upsert_many(
+            transactions, preserve_local=False, expected={item.id: item for item in originals}
+        )

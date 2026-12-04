@@ -1,4 +1,5 @@
 from datetime import date
+from dataclasses import replace
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -85,6 +86,18 @@ def test_composition_service_rejects_missing_and_invalid_operations_without_part
             [SplitPart("Uma", Decimal("-10")), SplitPart("Duas", Decimal("-10"))],
         )
 
+    assert store.list(include_replaced=True) == before
+
+
+def test_composition_rejects_stale_originals_without_changing_any_rows(tmp_path):
+    store = TransactionStore(tmp_path / "finance.sqlite3")
+    originals = add_transactions(store)
+    store.upsert(replace(originals[1], amount=Decimal("-25.00")))
+    before = store.list(include_replaced=True)
+    with pytest.raises(ValueError, match="foi alterada"):
+        store.save_composition(
+            [replace(originals[0], status="consolidated", excluded=True)], originals=originals,
+        )
     assert store.list(include_replaced=True) == before
 
 

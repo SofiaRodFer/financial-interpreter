@@ -13,6 +13,7 @@ from financial_interpreter.modules.finance.domain import Transaction
 from financial_interpreter.modules.finance.sheet_export import (
     TransactionSheetExportService,
 )
+from financial_interpreter.modules.finance.transaction_composition import TransactionCompositionService
 from tests.test_google_sheets import FakeService
 
 
@@ -80,3 +81,31 @@ def test_export_service_preserves_preview_selection_alias_and_sync_state(tmp_pat
     assert changed["updated"] == 1
     assert changed["changes"]["updated"] == ["child"]
     assert changed["unchanged"] == 1
+
+
+def test_exporting_join_marks_exported_originals_and_skips_unsynced_originals(tmp_path):
+    store = TransactionStore(tmp_path / "finance.sqlite3")
+    first = classified_transaction("first")
+    second = replace(classified_transaction("second"), occurred_on=date(2026, 8, 2))
+    store.upsert_many([first, second])
+    rows = []
+    sheets = GoogleSheetsClient(MemorySecretStore(), GoogleSheetsConfig("test", Path("unused.json")))
+    sheets._service = FakeService(rows)
+    export = TransactionSheetExportService(store, sheets)
+    assert export.export([first.id])["inserted"] == 1
+
+    joined, _ = TransactionCompositionService(store).join([first.id, second.id], description="Compra consolidada")
+    joined = replace(joined, classification_origin="manual", expense_category=first.expense_category,
+                     transaction_category=first.transaction_category, transaction_subcategory=first.transaction_subcategory)
+    store.upsert(joined, preserve_local=False)
+    # Provider refreshes after the join must keep the originals inactive.
+    store.upsert_many([first, second])
+    assert all(store.get(item.id).parent_id == joined.id for item in (first, second))
+
+    result = export.export([joined.id])
+    assert result["changes"] == {"inserted": [joined.id], "updated": [first.id], "unchanged": []}
+    originals, consolidated = (dict(zip(rows[0], row)) for row in rows[1:])
+    assert (originals["status"], originals["desconsiderada"]) == ("consolidated", "sim")
+    assert consolidated["valor"] == -80
+    assert consolidated["desconsiderada"] == "não"
+    assert export.preview([joined.id])["unchanged"] == 2

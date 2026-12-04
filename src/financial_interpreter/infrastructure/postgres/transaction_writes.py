@@ -56,6 +56,7 @@ class PostgresTransactionWriteRepository:
         transactions: Iterable[Transaction],
         *,
         preserve_local: bool = True,
+        expected: dict[str, Transaction] | None = None,
     ) -> None:
         """Upsert related rows atomically, including deferred parent references."""
         items = list(transactions)
@@ -64,7 +65,7 @@ class PostgresTransactionWriteRepository:
 
         with self._database.owner_transaction(self._owner_id) as connection:
             self.upsert_many_in_connection(
-                connection, items, preserve_local=preserve_local
+                connection, items, preserve_local=preserve_local, expected=expected
             )
 
     def upsert_many_in_connection(
@@ -73,6 +74,7 @@ class PostgresTransactionWriteRepository:
         transactions: Iterable[Transaction],
         *,
         preserve_local: bool = True,
+        expected: dict[str, Transaction] | None = None,
     ) -> None:
         """Upsert a batch inside a caller-owned, owner-scoped transaction."""
         items = list(transactions)
@@ -91,6 +93,7 @@ class PostgresTransactionWriteRepository:
                 connection,
                 transaction,
                 preserve_local=preserve_local,
+                expected=expected.get(transaction.id) if expected else None,
             )
 
     def _upsert_in_transaction(
@@ -99,6 +102,7 @@ class PostgresTransactionWriteRepository:
         transaction: Transaction,
         *,
         preserve_local: bool,
+        expected: Transaction | None = None,
     ) -> None:
         values = [
             transaction.source_key
@@ -122,6 +126,8 @@ class PostgresTransactionWriteRepository:
             "WHERE owner_id = %s AND source_key = %s FOR UPDATE",
             (self._owner_id, transaction.source_key),
         ).fetchone()
+        if expected is not None and (row is None or transaction_from_postgres_row(row) != expected):
+            raise ValueError("Uma transação foi alterada. Atualize a lista e tente novamente.")
         if row is not None:
             existing = transaction_from_postgres_row(row)
             transaction = (

@@ -35,20 +35,23 @@ class TransactionCompositionService:
         reporting_amount: str | None = None,
         reporting_currency: str | None = None,
     ) -> tuple[Transaction, tuple[Transaction, ...]]:
-        items = [self.repository.get(item_id) for item_id in transaction_ids]
-        if any(item is None for item in items):
-            raise TransactionCompositionNotFound("Uma ou mais transações não foram encontradas")
+        items = []
+        for item_id in transaction_ids:
+            item = self.repository.get(item_id)
+            if item is None:
+                raise TransactionCompositionNotFound("Uma ou mais transações não foram encontradas")
+            items.append(item)
         try:
             consolidated, children = join_transactions(
-                [item for item in items if item is not None],
+                items,
                 description=description,
                 category=category,
                 reporting_amount=reporting_amount,
                 reporting_currency=reporting_currency,
             )
+            self.repository.save_composition([*children, consolidated], originals=items)
         except ValueError as exc:
             raise TransactionCompositionValidationError(str(exc)) from exc
-        self.repository.upsert_many([*children, consolidated])
         return consolidated, children
 
     def split(
@@ -61,7 +64,7 @@ class TransactionCompositionService:
             raise TransactionCompositionNotFound(transaction_id)
         try:
             updated, children = split_transaction(transaction, parts)
+            self.repository.save_composition([updated, *children], originals=[transaction])
         except ValueError as exc:
             raise TransactionCompositionValidationError(str(exc)) from exc
-        self.repository.upsert_many([updated, *children])
         return updated, children

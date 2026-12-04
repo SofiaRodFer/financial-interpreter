@@ -4,6 +4,7 @@ import json
 import shutil
 import sqlite3
 from collections.abc import Iterable
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -693,7 +694,25 @@ class TransactionStore:
             shutil.copy2(self.path, backup_path)
 
     def upsert(self, transaction: Transaction, *, preserve_local: bool = True) -> None:
+        self._upsert(transaction, preserve_local=preserve_local)
+
+    def save_composition(
+        self, transactions: Iterable[Transaction], *, originals: Iterable[Transaction]
+    ) -> None:
         with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            for original in originals:
+                row = connection.execute("SELECT * FROM transactions WHERE id = ?", (original.id,)).fetchone()
+                if row is None or self._from_row(row) != original:
+                    raise ValueError("Uma transação foi alterada. Atualize a lista e tente novamente.")
+            for item in transactions:
+                self._upsert(item, preserve_local=False, connection=connection)
+
+    def _upsert(
+        self, transaction: Transaction, *, preserve_local: bool,
+        connection: sqlite3.Connection | None = None,
+    ) -> None:
+        with (nullcontext(connection) if connection is not None else self._connect()) as connection:
             existing = connection.execute(
                 """
                 SELECT id, source_category, category, expense_category, transaction_category,

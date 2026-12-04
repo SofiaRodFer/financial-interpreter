@@ -92,7 +92,9 @@ class TransactionCompositionRepository(Protocol):
 
     def get(self, transaction_id: str) -> Transaction | None: ...
 
-    def upsert_many(self, transactions: Iterable[Transaction]) -> None: ...
+    def save_composition(
+        self, transactions: Iterable[Transaction], *, originals: Iterable[Transaction]
+    ) -> None: ...
 
 
 class TransactionTagRepository(Protocol):
