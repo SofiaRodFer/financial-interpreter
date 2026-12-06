@@ -1,6 +1,6 @@
 # Projeto: requisitos, arquitetura e fila atual
 
-Atualizado em 2026-12-03. Fonte normativa curta após revisão da implementação.
+Atualizado em 2026-12-06. Fonte normativa curta após revisão da implementação.
 Histórico detalhado: `archive/2026-10-08/`; seus estados antigos não prevalecem aqui.
 
 ## Resultado esperado
@@ -104,6 +104,11 @@ do SQL pendente, inclusive criação de papéis nas migrations iniciais. `--appl
 explícito. Falta de credencial não justifica outro commit contendo só o mesmo bloqueio.
 
 ## Evidência desta revisão
+
+O Sheets mantém uma única base de transações. Ao exportar um ano posterior ao
+definido em `Períodos!B2`, o exportador cria `Listas de itens <ano>` a partir do
+resumo existente com limites mensais próprios. A prévia informa as abas que serão
+criadas. As fórmulas e os lançamentos do resumo original são preservados.
 
 Junções e separações gravam a substituição dos originais e as derivadas na mesma
 transação, com checagem de alterações concorrentes. A exportação marca originais

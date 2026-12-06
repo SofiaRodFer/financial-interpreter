@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from threading import Lock
 from typing import Any, ClassVar
 
 from financial_interpreter.connectors.sheet_history import (
@@ -25,6 +27,8 @@ class GoogleSheetsError(RuntimeError):
 
 
 INVESTMENT_FLOW_HEADER = "categoria_fluxo_investimento"
+PERIOD_WORKSHEET = "Períodos"
+MONTH_BOUNDARY = re.compile(r"'Períodos'!\$?([E-P])\$?([45])(?!\d)")
 
 
 DEFAULT_DATABASE_HEADERS = [
@@ -80,6 +84,7 @@ class GoogleSheetsConfig:
     token_key: str = "google-sheets-token"
     worksheet: str = "Transacoes"
     headers: tuple[str, ...] = tuple(DEFAULT_DATABASE_HEADERS)
+    summary_worksheet: str = "Listas de itens"
 
 
 class GoogleSheetsClient:
@@ -91,6 +96,7 @@ class GoogleSheetsClient:
         self.secrets = secrets
         self.config = config
         self._service: Any | None = None
+        self._sync_lock = Lock()
 
     @staticmethod
     def _execute(request: Any, *, attempts: int = 3) -> Any:
@@ -149,24 +155,6 @@ class GoogleSheetsClient:
         if self._service is None:
             self._service = self._authorize()
         return self._service
-
-    def ensure_database_sheet(self) -> str:
-        metadata = self._execute(
-            self.service.spreadsheets()
-            .get(spreadsheetId=self.config.spreadsheet_id, fields="sheets.properties")
-        )
-        titles = {
-            sheet["properties"]["title"] for sheet in metadata.get("sheets", [])
-        }
-        if self.config.worksheet not in titles:
-            self._execute(
-                self.service.spreadsheets()
-                .batchUpdate(
-                    spreadsheetId=self.config.spreadsheet_id,
-                    body={"requests": [{"addSheet": {"properties": {"title": self.config.worksheet}}}]},
-                )
-            )
-        return self.config.worksheet
 
     def test_connection(self) -> dict[str, Any]:
         return self._execute(
@@ -262,26 +250,31 @@ class GoogleSheetsClient:
                 return effective_value[key]
         return formatted_value
 
-    def _read_values(self, worksheet: str) -> list[list[Any]]:
+    def _read_values(self, worksheet: str, cells: str = "") -> list[list[Any]]:
         result = self._execute(
             self.service.spreadsheets()
             .values()
             .get(
                 spreadsheetId=self.config.spreadsheet_id,
-                range=f"'{worksheet}'",
+                range=f"{self._a1_sheet(worksheet)}!{cells}" if cells else self._a1_sheet(worksheet),
                 valueRenderOption="UNFORMATTED_VALUE",
                 dateTimeRenderOption="SERIAL_NUMBER",
             )
         )
         return result.get("values", [])
 
-    def _metadata_titles(self) -> set[str]:
+    @staticmethod
+    def _a1_sheet(worksheet: str) -> str:
+        return "'" + worksheet.replace("'", "''") + "'"
+
+    def _worksheet_ids(self) -> dict[str, int]:
         metadata = self._execute(
             self.service.spreadsheets()
             .get(spreadsheetId=self.config.spreadsheet_id, fields="sheets.properties")
         )
         return {
-            sheet["properties"]["title"] for sheet in metadata.get("sheets", [])
+            sheet["properties"]["title"]: sheet["properties"]["sheetId"]
+            for sheet in metadata.get("sheets", [])
         }
 
     def _plan_transactions(
@@ -360,64 +353,119 @@ class GoogleSheetsClient:
         *,
         dry_run: bool = False,
     ) -> dict[str, Any]:
-        transaction_list = tuple(transactions)
-        if dry_run:
-            if self.config.worksheet not in self._metadata_titles():
-                eligible = tuple(item for item in transaction_list if _exportable(item, self.config.headers))
-                return {
-                    "inserted": len(eligible),
-                    "updated": 0,
-                    "unchanged": 0,
-                    "failed": 0,
-                    "errors": [],
-                    "would_initialize": bool(eligible),
-                    "changes": {
-                        "inserted": [transaction.id for transaction in eligible],
-                        "updated": [],
-                        "unchanged": [],
-                    },
-                }
-            worksheet = self.config.worksheet
-        else:
-            worksheet = self.ensure_database_sheet()
-        rows = self._read_values(worksheet)
-        (
-            headers,
-            new_rows,
-            updates,
-            unchanged,
-            header_changed,
-            changes,
-        ) = self._plan_transactions(rows, transaction_list)
-        result: dict[str, Any] = {
+        with self._sync_lock:
+            return self._sync_transactions(tuple(transactions), dry_run=dry_run)
+
+    def _sync_transactions(
+        self, transactions: tuple[Transaction, ...], *, dry_run: bool,
+    ) -> dict[str, Any]:
+        worksheet = self.config.worksheet
+        worksheet_ids = self._worksheet_ids() if transactions else {}
+        sheet_id = worksheet_ids.get(worksheet)
+        rows = self._read_values(worksheet) if sheet_id is not None else []
+        headers, new_rows, updates, unchanged, header_changed, changes = self._plan_transactions(rows, transactions)
+        synced_ids = {item_id for ids in changes.values() for item_id in ids}
+        years = {
+            item.occurred_on.year
+            for item in transactions
+            if item.id in synced_ids and _exportable(item, headers)
+        }
+        summaries = self._missing_summaries(worksheet_ids, years)
+        sheets_to_create = [worksheet] if sheet_id is None and new_rows else []
+        sheets_to_create.extend(summaries.values())
+
+        if not dry_run:
+            if new_rows or updates:
+                if sheet_id is None:
+                    sheet_id = self._add_worksheet(worksheet, len(headers))
+                    worksheet_ids[worksheet] = sheet_id
+                self._write_transactions(worksheet, sheet_id, headers, new_rows, updates, header_changed)
+            if summaries:
+                self._create_summaries(worksheet_ids, summaries)
+
+        return {
             "inserted": len(new_rows),
             "updated": len(updates),
             "unchanged": unchanged,
             "failed": 0,
             "errors": [],
-            "would_initialize": not rows,
+            "would_initialize": bool(new_rows and not rows),
+            "sheets_to_create": sheets_to_create,
             "changes": changes,
         }
-        if dry_run:
-            return result
-        if not rows:
+
+    def _missing_summaries(self, worksheet_ids: dict[str, int], years: set[int]) -> dict[int, str]:
+        template = self.config.summary_worksheet
+        candidates = {year: f"{template} {year}" for year in sorted(years)}
+        candidates = {year: name for year, name in candidates.items() if name not in worksheet_ids}
+        if not candidates or template not in worksheet_ids or PERIOD_WORKSHEET not in worksheet_ids:
+            return {}
+        values = self._read_values(PERIOD_WORKSHEET, "B2")
+        source_year = str(values[0][0]) if values and values[0] else ""
+        if not re.fullmatch(r"\d{4}", source_year):
+            raise GoogleSheetsError("Preencha o ano em Períodos!B2 para gerar os resumos anuais")
+        return {year: name for year, name in candidates.items() if year > int(source_year)}
+
+    def _create_summaries(self, worksheet_ids: dict[str, int], summaries: dict[int, str]) -> None:
+        template = self.config.summary_worksheet
+        grid = self.read_worksheet_grid(template)
+        next_id = max(worksheet_ids.values()) + 1
+        for sheet_id, (year, name) in enumerate(summaries.items(), start=next_id):
+            requests = self._summary_updates(grid, year, sheet_id)
+            if not requests:
+                raise GoogleSheetsError(f"A aba {template!r} não contém referências mensais a Períodos")
+            self._execute(self.service.spreadsheets().batchUpdate(
+                spreadsheetId=self.config.spreadsheet_id,
+                body={"requests": [{"duplicateSheet": {
+                    "sourceSheetId": worksheet_ids[template], "newSheetId": sheet_id, "newSheetName": name,
+                }}, *requests]},
+            ), attempts=1)
+
+    @staticmethod
+    def _summary_updates(grid: WorksheetGrid, year: int, sheet_id: int) -> list[dict[str, Any]]:
+        def boundary(match: re.Match) -> str:
+            month = ord(match[1]) - ord("E") + 1
+            start = f"DATE({year};{month};1)"
+            return start if match[2] == "4" else f"EOMONTH({start};0)"
+
+        requests: list[dict[str, Any]] = []
+        manual_month_values: list[dict[str, Any]] = []
+        for row, (values, formulas) in enumerate(zip(grid.values, grid.formulas)):
+            for col, (value, formula) in enumerate(zip(values, formulas)):
+                cell = {"sheetId": sheet_id, "rowIndex": row, "columnIndex": col}
+                if formula and (annual := MONTH_BOUNDARY.sub(boundary, formula)) != formula:
+                    requests.append({"updateCells": {
+                        "start": cell, "fields": "userEnteredValue",
+                        "rows": [{"values": [{"userEnteredValue": {"formulaValue": annual}}]}],
+                    }})
+                elif not formula and row >= 4 and 4 <= col < 16 and type(value) in (float, int):
+                    # Amounts entered by hand are actuals for the template year.
+                    manual_month_values.append({"updateCells": {
+                        "start": cell, "fields": "userEnteredValue", "rows": [{"values": [{}]}],
+                    }})
+        return requests + manual_month_values if requests else []
+
+    def _add_worksheet(self, title: str, header_count: int) -> int:
+        result = self._execute(self.service.spreadsheets().batchUpdate(
+            spreadsheetId=self.config.spreadsheet_id,
+            body={"requests": [{"addSheet": {"properties": {
+                "title": title, "gridProperties": {"columnCount": max(26, header_count)},
+            }}}]},
+        ), attempts=1)
+        return result["replies"][0]["addSheet"]["properties"]["sheetId"]
+
+    def _write_transactions(
+        self, worksheet: str, sheet_id: int, headers: list[str], new_rows: list[list[Any]],
+        updates: list[tuple[int, list[Any]]], header_changed: bool,
+    ) -> None:
+        sheet = self._a1_sheet(worksheet)
+        if header_changed:
             self._execute(
                 self.service.spreadsheets()
                 .values()
                 .update(
                     spreadsheetId=self.config.spreadsheet_id,
-                    range=f"'{worksheet}'!A1",
-                    valueInputOption="RAW",
-                    body={"values": [headers]},
-                )
-            )
-        elif header_changed:
-            self._execute(
-                self.service.spreadsheets()
-                .values()
-                .update(
-                    spreadsheetId=self.config.spreadsheet_id,
-                    range=f"'{worksheet}'!A1:{self._column_name(len(headers))}1",
+                    range=f"{sheet}!A1:{self._column_name(len(headers))}1",
                     valueInputOption="RAW",
                     body={"values": [headers]},
                 )
@@ -431,7 +479,7 @@ class GoogleSheetsClient:
                     body={
                         "valueInputOption": "RAW",
                         "data": [
-                            {"range": f"'{worksheet}'!A{row_number}:{self._column_name(len(headers))}{row_number}",
+                            {"range": f"{sheet}!A{row_number}:{self._column_name(len(headers))}{row_number}",
                              "values": [row]}
                             for row_number, row in updates
                         ],
@@ -444,22 +492,13 @@ class GoogleSheetsClient:
                 .values()
                 .append(
                     spreadsheetId=self.config.spreadsheet_id,
-                    range=f"'{worksheet}'!A1",
+                    range=f"{sheet}!A1",
                     valueInputOption="RAW",
                     insertDataOption="INSERT_ROWS",
                     body={"values": new_rows},
-                )
+                ), attempts=1,
             )
         if "data" in headers:
-            metadata = self._execute(
-                self.service.spreadsheets().get(
-                    spreadsheetId=self.config.spreadsheet_id, fields="sheets.properties"
-                )
-            )
-            sheet_id = next(
-                sheet["properties"]["sheetId"] for sheet in metadata["sheets"]
-                if sheet["properties"]["title"] == worksheet
-            )
             column = headers.index("data")
             self._execute(self.service.spreadsheets().batchUpdate(
                 spreadsheetId=self.config.spreadsheet_id,
@@ -471,7 +510,6 @@ class GoogleSheetsClient:
                     "fields": "userEnteredFormat.numberFormat",
                 }}]},
             ))
-        return result
 
     def preview_transactions(self, transactions: Iterable[Transaction]) -> dict[str, Any]:
         return self.sync_transactions(transactions, dry_run=True)

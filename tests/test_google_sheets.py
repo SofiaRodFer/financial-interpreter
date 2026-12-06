@@ -10,6 +10,7 @@ from financial_interpreter.connectors.google_sheets import (
     GoogleSheetsClient,
     GoogleSheetsConfig,
 )
+from financial_interpreter.connectors.sheet_history import WorksheetGrid
 from financial_interpreter.infrastructure.keychain import MemorySecretStore
 from financial_interpreter.modules.finance.domain import Transaction
 
@@ -64,8 +65,12 @@ class FakeValues:
 class FakeSpreadsheets:
     def __init__(self, rows):
         self._values = FakeValues(rows)
+        self.sheets = {"Transacoes": (8, self._values)}
+        self.batches = []
 
     def get(self, **kwargs):
+        if "range" in kwargs:
+            return self._range_values(kwargs["range"]).get(**kwargs)
         if kwargs.get("includeGridData"):
             return FakeRequest(
                 {
@@ -92,14 +97,44 @@ class FakeSpreadsheets:
                 }
             )
         return FakeRequest(
-            {"sheets": [{"properties": {"title": "Transacoes", "sheetId": 8}}]}
+            {"sheets": [{"properties": {"title": name, "sheetId": info[0]}}
+                        for name, info in self.sheets.items()]}
         )
 
     def values(self):
-        return self._values
+        return self
+
+    def _range_values(self, range_name):
+        title = range_name.split("!", 1)[0][1:-1].replace("''", "'")
+        return self.sheets[title][1]
+
+    def append(self, **kwargs):
+        return self._range_values(kwargs["range"]).append(**kwargs)
+
+    def update(self, **kwargs):
+        return self._range_values(kwargs["range"]).update(**kwargs)
 
     def batchUpdate(self, **kwargs):
-        return FakeRequest({})
+        body = kwargs["body"]
+        if "data" in body:
+            for change in body["data"]:
+                self._range_values(change["range"]).batchUpdate(body={"data": [change]})
+            return FakeRequest({})
+        replies = []
+        self.batches.append(body["requests"])
+        for entry in body["requests"]:
+            if "addSheet" in entry:
+                title = entry["addSheet"]["properties"]["title"]
+                assert title not in self.sheets
+                sheet_id = max((sid for sid, _ in self.sheets.values()), default=7) + 1
+                self.sheets[title] = (sheet_id, FakeValues([]))
+                replies.append({"addSheet": {"properties": {"sheetId": sheet_id}}})
+            if "duplicateSheet" in entry:
+                duplicate = entry["duplicateSheet"]
+                title = duplicate["newSheetName"]
+                assert title not in self.sheets
+                self.sheets[title] = (duplicate["newSheetId"], FakeValues([]))
+        return FakeRequest({"replies": replies})
 
 
 class FakeService:
@@ -184,6 +219,7 @@ class GoogleSheetsTests(unittest.TestCase):
                     "failed": 0,
                     "errors": [],
                     "would_initialize": False,
+                    "sheets_to_create": [],
                     "changes": {
                         "inserted": [],
                         "updated": [],
@@ -224,6 +260,45 @@ class GoogleSheetsTests(unittest.TestCase):
             self.assertEqual(GoogleSheetsClient._execute(request), {"ok": True})
         self.assertEqual(request.calls, 3)
         self.assertEqual(sleep.call_count, 2)
+
+    def test_export_keeps_one_transaction_tab_and_creates_only_missing_annual_summaries(self):
+        client = GoogleSheetsClient(MemorySecretStore(), GoogleSheetsConfig("test", Path("credentials.json")))
+        client._service = FakeService([])
+        legacy = replace(self.transaction(), occurred_on=date(2026, 12, 31), external_id="original")
+        future = replace(self.transaction(), id="next", occurred_on=date(2027, 1, 1))
+        ignored = replace(self.transaction(), id="ignored", occurred_on=date(2028, 1, 1), excluded=True)
+        service = client.service.spreadsheets()
+        sheets = service.sheets
+        sheets["Períodos"] = (9, FakeValues([[2026]]))
+        sheets["Listas de itens"] = (10, FakeValues([]))
+        values = [[None] * 5 for _ in range(24)]
+        formulas = [[None] * 5 for _ in range(24)]
+        formulas[4][4] = '=SUMIFS(Transacoes!H:H;Transacoes!D:D;">="&\'Períodos\'!E$4;Transacoes!D:D;"<="&\'Períodos\'!P$5)'
+        formulas[22][4] = "=SUM(E18:E22)"
+        values[23][4] = 123.45
+        grid = WorksheetGrid("Listas de itens", values, formulas)
+
+        preview = client.preview_transactions([legacy, future, ignored])
+        self.assertEqual(preview["sheets_to_create"], ["Listas de itens 2027"])
+        self.assertEqual(set(sheets), {"Transacoes", "Listas de itens", "Períodos"})
+        self.assertEqual(sheets["Transacoes"][1].rows, [])
+        self.assertEqual(service.batches, [])
+
+        with patch.object(client, "read_worksheet_grid", return_value=grid):
+            self.assertEqual(client.sync_transactions([legacy, future, ignored])["inserted"], 2)
+        self.assertEqual(set(sheets), {"Transacoes", "Listas de itens", "Períodos", "Listas de itens 2027"})
+        duplicate, updated, cleared = service.batches[-1]
+        self.assertEqual(duplicate["duplicateSheet"]["sourceSheetId"], 10)
+        self.assertEqual(updated["updateCells"]["rows"][0]["values"][0]["userEnteredValue"]["formulaValue"],
+                         '=SUMIFS(Transacoes!H:H;Transacoes!D:D;">="&DATE(2027;1;1);Transacoes!D:D;"<="&EOMONTH(DATE(2027;12;1);0))')
+        self.assertEqual(cleared["updateCells"]["start"], {"sheetId": 11, "rowIndex": 23, "columnIndex": 4})
+        self.assertEqual(client.sync_transactions([legacy, future, ignored])["unchanged"], 2)
+
+        corrected = replace(legacy, id="restored-id", occurred_on=date(2027, 1, 2))
+        result = client.sync_transactions([corrected, future])
+        self.assertEqual((result["inserted"], result["updated"]), (0, 1))
+        self.assertEqual(result["sheets_to_create"], [])
+        self.assertEqual(len(sheets["Transacoes"][1].rows), 3)
 
     def test_populated_sheet_updates_only_changed_row(self):
         with TemporaryDirectory() as directory:

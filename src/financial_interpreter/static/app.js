@@ -1847,7 +1847,8 @@ async function exportToSheets() {
     state.exportPreview = null;
     renderExportPreview();
     await loadTransactions();
-    showMessage(`${result.inserted || 0} incluídas e ${result.updated || 0} atualizadas no Google Sheets.`);
+    const created = result.sheets_to_create?.length ? ` Abas criadas: ${result.sheets_to_create.join(", ")}.` : "";
+    showMessage(`${result.inserted || 0} incluídas e ${result.updated || 0} atualizadas no Google Sheets.${created}`);
   } catch (error) { showMessage(`Não foi possível atualizar o Google Sheets: ${error.message}`, true); }
   finally { $("#exportBtn").disabled = false; }
 }
@@ -1861,7 +1862,7 @@ function renderExportPreview() {
     return;
   }
   const labels = {
-    inserted: { title: "Novas", description: "Serão incluídas na aba Transacoes.", empty: "Nenhuma linha nova." },
+    inserted: { title: "Novas", description: "Serão incluídas na base de transações.", empty: "Nenhuma linha nova." },
     updated: { title: "Atualizadas", description: "Já existem e terão dados alterados.", empty: "Nenhuma linha a atualizar." },
     unchanged: { title: "Sem alteração", description: "Já estão idênticas na planilha.", empty: "Nenhuma linha inalterada." },
   };
@@ -1876,7 +1877,7 @@ function renderExportPreview() {
   node.innerHTML = `
     <div class="export-preview-heading">
       <div><span class="step-kicker">PRÉVIA DE SINCRONIZAÇÃO</span><h3>Nenhum dado foi enviado ainda</h3><p>Revise o que será alterado antes de atualizar o Google Sheets.</p></div>
-      ${preview.would_initialize ? `<span class="badge pending">Aba Transacoes será criada</span>` : ""}
+      ${preview.sheets_to_create?.length ? `<span class="badge pending">Criar: ${escapeHtml(preview.sheets_to_create.join(", "))}</span>` : ""}
     </div>
     <div class="export-preview-summary">
       ${Object.entries(labels).map(([key, label]) => `<article><span>${label.title}</span><strong>${preview[key] || 0}</strong><small>${label.description}</small></article>`).join("")}
