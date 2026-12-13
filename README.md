@@ -32,13 +32,11 @@ make frontend
 make run
 ```
 
-Open `http://127.0.0.1:8765`. External integrations require their own configuration. To import the [synthetic sample](examples/synthetic-transactions.csv), stop the server and run:
+Open `http://127.0.0.1:8765`. External integrations require their own configuration. To try the workflow, open **Importar dados** and upload the [synthetic CSV](examples/synthetic-transactions.csv). For a command-line preview of the parsed records, run:
 
 ```sh
 .venv/bin/financial-interpreter import-csv --file examples/synthetic-transactions.csv
 ```
-
-Restart the server to review the imported transactions.
 
 ## Run the tests
 
